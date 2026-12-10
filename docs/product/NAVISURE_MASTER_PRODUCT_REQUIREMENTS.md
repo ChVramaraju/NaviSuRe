@@ -1,48 +1,29 @@
 # NaviSuRe Master Product Requirements
 
-**Product:** NaviSuRe (Navigation + Assurance)  
-**Team:** SyNtRax · **Competition:** ZENITH 2K26 · **Problem:** BFSI-02
+**Product:** NaviSuRe (Navigation + Assurance) · **Team:** SyNtRax · **ZENITH 2K26** · **BFSI-02:** Intelligent Life Insurance Needs Finder & Digital Advisory Platform.
 
-## Product purpose
-Help people understand their life-insurance protection needs, evaluate policy information, explore suitable options, and connect with qualified human advisors through a transparent digital advisory experience.
+Help people understand life-insurance protection needs, evaluate policy information, explore suitable options, and connect with human advisors.
 
-## Customer discovery and profile
-Collect and validate, with clear explanations and draft persistence: date of birth/age, occupation and employment, income, expenses, savings/assets/investments, loans/liabilities/EMIs, dependents and relationships, education and other long-term goals, current life cover, premium commitments, preferred policy duration, retirement age, premium budget, eligibility information, and relevant preferences. Support review, correction, missing-information prompts, and consent.
+## Discovery
+Collect age/DOB, occupation/employment, income, expenses, savings/assets/investments, loans/liabilities/EMIs, dependents and relationships, children’s education and long-term goals, current cover, premium commitments, preferred duration, retirement age, premium budget, eligibility and preferences. Provide conversational onboarding, validation, draft persistence, progress, review/correction, missing-data prompts and consent.
 
-## Financial needs and recommendations
-- Provide deterministic, versioned Human Life Value (HLV) and Needs Approach calculations.
-- Account for liabilities, future obligations, eligible assets, and existing life cover without double-counting.
-- Calculate required cover and protection gap; disclose assumptions and provenance.
-- Model premium affordability and coverage/tenure scenarios.
-- Provide hypothetical stress scenarios such as income reduction or expense increases. Never present these as guaranteed forecasts.
-- Apply eligibility and suitability hard filters before ranking.
-- Explain recommendations, exclusions, limitations, evidence, uncertainty, and reasons for non-recommendation.
-- Support insufficient-information and no-match outcomes and customer challenge/review.
-- Do not imply life insurance covers medical expenses or job loss; do not promise premiums remain affordable in every crisis.
+## Financial needs
+Deterministic, versioned HLV and Needs Approach calculations; liabilities, future obligations, eligible assets and existing cover without double counting; required cover and protection gap; affordability and coverage/tenure scenarios; explicit assumptions, missing data, uncertainty and provenance. Stress scenarios are hypothetical, not forecasts. Do not conflate life cover with health/job-loss coverage or promise crisis-proof affordability.
 
-## Signature capabilities
-**FutureShield:** scenario simulator for financial shocks, coverage, tenure, affordability, and family-protection shortfalls.  
-**PolicyLens:** independent policy-document evaluator for extraction, benefits, conditions, exclusions, comparison, evidence checks, conflict detection, and human-review flags.
+## Recommendations
+Eligibility/suitability hard filters before ranking; explain recommendations, exclusions, limitations, evidence, uncertainty and reasons for non-recommendation; no-match/insufficient-information states; customer challenge/review. ML ranking cannot decide suitability alone.
 
-## Experiences and roles
-- Customer: education/FAQs, conversational onboarding, needs analysis, recommendations, comparison, dashboard, consent/privacy controls, and advisor access.
-- Advisor: profile, specialization, availability, slots, bookings, rescheduling, cancellation, history, and follow-up.
-- Admin/operations: customer/advisor/product management, verification, document ingestion, appointments, feedback, recommendation monitoring, audit, model health, analytics, data freshness, and RBAC.
+## Signature features
+FutureShield: hypothetical financial shock, coverage, tenure, affordability and family shortfall simulator. PolicyLens: independent policy-document extraction, benefits/conditions/exclusions, comparison, evidence verification, conflict detection and human-review flags.
+
+## Experiences
+Customer education, onboarding, needs, recommendations, comparison, dashboard, privacy/consent and advisor access. Advisor profile, specialization, availability, slots, booking, reschedule/cancel, history and follow-up. Admin: customer/advisor/product management, verification, ingestion, appointments, feedback, monitoring, audit, model health, analytics, freshness and RBAC.
 
 ## Communications and voice
-Support consent-based email, in-app, WhatsApp where approved/supported, and SMS fallback. Enforce opt-out, quiet hours, and frequency caps. Voice AI calling is a mandatory architectural capability; provider, inbound/outbound scope, consent, human handoff, and applicable requirements must be verified before activation.
+Consent-based email/in-app/WhatsApp where supported and approved/SMS fallback; quiet hours, frequency caps and opt-out. Voice AI is mandatory architecturally; verify provider, inbound/outbound scope, consent, human handoff and applicable requirements before activation.
 
-## Languages
-Plan English, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi, and Gujarati. Require language-parity testing; do not assume equal model quality.
+## Languages and demo data
+Plan English, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi and Gujarati with language-parity testing. Demo fixtures: 14 fictional products, 200 synthetic profiles, 15 synthetic advisors; label all as synthetic and never claim real market data.
 
-## Hackathon fixtures
-14 fictional products, 200 synthetic customer profiles, and 15 synthetic advisors with bookable slots. Clearly label every record and screen as synthetic/demo data. Never represent these as real market data.
-
-## Non-functional requirements
-Security, privacy, accessibility (target WCAG 2.2 AA), responsive UX, explainability, auditability, observability, reliability, and testability.
-
-## Requirement traceability
-Use stable IDs: `PROD-*`, `FIN-*`, `POL-*`, `ADV-*`, `VOICE-*`, `SEC-*`, `UI-*`, `OPS-*`. Every requirement should map to implementation and acceptance evidence before release.
-
-## Out of scope until verified
-No unverified insurer integration, provider capability, regulatory approval, market premium, product availability, or production model performance may be claimed.
+## Quality
+Security, privacy, WCAG 2.2 AA target, responsive UX, explainability, auditability, observability, reliability and testability. Trace stable IDs such as FIN-*, POL-*, ADV-*, VOICE-*, SEC-*, UI-*, OPS-*.

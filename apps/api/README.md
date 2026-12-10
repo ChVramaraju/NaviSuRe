@@ -1,3 +1,3 @@
 # API application
 
-FastAPI modular backend. Domain boundaries, auth, validation, financial engine interfaces, and API contracts are defined incrementally. Do not place secrets or production data in this directory.
+FastAPI modular backend. Domain boundaries, authentication, validation, financial engine interfaces and API contracts are implemented incrementally. No secrets or production data in this directory.
