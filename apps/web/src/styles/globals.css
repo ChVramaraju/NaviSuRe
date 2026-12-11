@@ -1,0 +1,55 @@
+@import "tailwindcss";
+@import "@navisure/design-tokens/tokens.css";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --font-sans: var(--font-nsr-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-nsr-display), Georgia, "Times New Roman", serif;
+  --font-serif: var(--font-nsr-display), Georgia, "Times New Roman", serif;
+
+  --color-background: var(--nsr-bg);
+  --color-surface: var(--nsr-surface);
+  --color-card: var(--nsr-card);
+  --color-elevated: var(--nsr-elevated);
+  --color-foreground: var(--nsr-text);
+  --color-muted-foreground: var(--nsr-text-muted);
+  --color-border: var(--nsr-border-subtle);
+  --color-border-interactive: var(--nsr-border-interactive);
+  --color-primary: var(--nsr-primary);
+  --color-primary-foreground: var(--nsr-primary-fg);
+  --color-secondary: var(--nsr-secondary);
+  --color-secondary-foreground: var(--nsr-secondary-fg);
+  --color-accent: var(--nsr-accent);
+  --color-accent-foreground: var(--nsr-accent-fg);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  html,
+  body {
+    background-color: var(--nsr-bg);
+    color: var(--nsr-text);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--nsr-focus-ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

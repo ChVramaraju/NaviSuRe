@@ -1,0 +1,26 @@
+{
+  "brand": {
+    "name": "NaviSuRe",
+    "subtitle": "Navigation + Assurance",
+    "tagline": "A platform that guides people towards suitable life protection and more confident decisions."
+  },
+  "common": {
+    "syntheticNotice": "Synthetic Hackathon Fixture — Demonstration data only. Not real insurer offerings or live market advice.",
+    "stageF0Notice": "Stage F0 Engineering Foundation Shell",
+    "f1ReferenceGate": "Stage F1 visual implementation is intentionally deferred until the user-supplied visual references (logo, particle reels, landing, login) are reviewed.",
+    "theme": {
+      "label": "Theme",
+      "light": "Light",
+      "dark": "Dark",
+      "system": "System"
+    },
+    "skipToContent": "Skip to main content"
+  },
+  "navigation": {
+    "public": "Public",
+    "auth": "Authentication",
+    "customer": "Customer",
+    "advisor": "Advisor",
+    "admin": "Admin & Ops"
+  }
+}

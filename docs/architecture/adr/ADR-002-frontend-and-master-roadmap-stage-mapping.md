@@ -1,0 +1,31 @@
+# ADR-002: Frontend and Master Roadmap Stage Mapping
+
+- **Status:** Accepted
+- **Date:** 2026-12-10
+- **Workstream:** Frontend (`sanjit-frontend-deployment`) & Cross-Workstream Integration (`develop`)
+- **References:** `docs/architecture/NAVISURE_MASTER_IMPLEMENTATION_ROADMAP.md`, `NAVISURE_MASTER_FOUNDATION_SPEC.md` (§10)
+
+---
+
+## 1. Context
+The project defines two complementary stage sequences:
+1. **Master Implementation Roadmap (`Stages 0–10`)** in `docs/architecture/NAVISURE_MASTER_IMPLEMENTATION_ROADMAP.md` — governs cross-workstream system delivery across Backend, Database, ML/Agents/Automation, Voice, and Frontend.
+2. **Frontend Development Stages (`F0–F8`)** — decomposes the `apps/web` and `packages/*` frontend workstream so UI architecture, typed contracts, and testable user journeys mature ahead of and alongside backend/ML readiness without bypassing dependency gates.
+
+## 2. Decision — Stage Mapping & Dependency Gates
+
+| Frontend Stage | Focus & Deliverables | Master Roadmap Alignment | Upstream Dependencies & Integration Gate | Mock vs. Live Rule |
+|---|---|---|---|---|
+| **F0 — Engineering Foundation** | `apps/web` (Next.js 19/App Router/TS5/TW4/shadcn/Radix), shared `packages/*`, shell routing, Light/Dark/System theme system, typed API contracts, labelled mock service adapters, Vitest/RTL/Playwright/ESLint baseline. | **Stage 0** (Governance/Foundation) & **Stage 1** (Visual Foundation setup) | Requires approved `AGENTS.md`, `ADR-001`, `ADR-002`, and `NAVISURE_FRONTEND_TRACEABILITY_MATRIX.md`. | **Mocked:** Typed mock adapters with explicit synthetic/demo indicators. |
+| **F1 — Brand & Public Experience** | Permanent `NSR`/`NaviSuRe` assets, Three.js/R3F + GSAP particle intro (~10s autonomous → `NSR` → `NaviSuRe` → tagline → landing) with skip/reduced-motion/WebGL fallback, Landing page, Auth pages, Education/FAQ. | **Stage 1** (Visual Foundation) & **Stage 2** (Identity UI) | **Blocked on user visual references:** logo SVG/PNG, 2 Instagram particle reels, landing reference, login reference, and Dark Mode approval (`ADR-001`). | Auth UI wired to typed `authService` adapter (mocked until Supabase Auth live keys/project configured). |
+| **F2 — Customer Discovery & Dashboard** | Consent & privacy UI, conversational + multistep financial discovery, validation, draft persistence, profile review/missing-data prompts, Customer Dashboard. | **Stage 2** (Identity, Consent, Profile, RLS) | Aligns schema contracts with `nikhil-database` (identity/discovery tables) and `ramaraju-backend` (profile/draft APIs). | Mocked persistence/draft store until FastAPI + Supabase RLS endpoints are live. |
+| **F3 — Financial Intelligence & FutureShield** | Deterministic HLV, Needs Approach, protection-gap visualization, assumptions/provenance, calculation history, affordability/tenure matrix, FutureShield scenario simulator. | **Stage 3** (Deterministic Financial Engine) & **Stage 7** (FutureShield) | Strictly consumes backend Python engine schemas (`ramaraju-backend`). Frontend **never** executes authoritative financial math. | Mocked engine payloads clearly marked `Synthetic Demo Calculation` until Stage 3 API integration. |
+| **F4 — Insurance Discovery & PolicyLens** | 14-product synthetic catalog, eligibility/suitability filter trace, `no-match`/`insufficient-info`/challenge states, comparison table, PolicyLens document upload, extraction/OCR tracker, claim verification & citation viewer. | **Stage 4** (Catalog & Doc Intelligence), **Stage 5** (6-Model Integration), **Stage 6** (Recommendations & PolicyLens) | Contracts aligned with `ramaraju-backend` & `sanju-ml-agents-automation` (evidence chunks, NLI verification, human-review flags). | Conspicuously labelled synthetic 14-product fixtures & mock document parser until Stages 4–6 live. |
+| **F5 — Conversational AI, Voice AI & Multilingual Parity** | Unified Supervisor AI advisor chat (streaming/history/citations), Voice AI consent/mic/call/handoff/provider-unavailable UI, notification preferences, 9-language `next-intl` catalogs + parity checks. | **Stage 7** (LangGraph Advisor) & **Stage 9** (Voice, Comms & Automation) | Aligns with `sanju-ml-agents-automation` (LangGraph SSE/WS) & `apps/voice-service` provider verification. | Voice UI must surface `Provider Not Connected / Verification Required` until live provider & Indian compliance checks pass. |
+| **F6 — Advisor Experience & Appointments** | Customer advisor directory & booking/reschedule/cancel (409 conflict handling); Advisor registration, verification status, specializations, availability calendar, customer context & follow-ups. | **Stage 8** (Advisor Operations & Transactional Booking) | Database-enforced booking integrity (`nikhil-database`) + `ramaraju-backend` transactional endpoints + Google Calendar/n8n outbox (`Stage 9`). | Mocked 15 synthetic advisors & conflict simulation until Stage 8 live DB transactions. |
+| **F7 — Admin & Operations Console** | Admin dashboard: customer/advisor/verification/product/ingestion/appointment/recommendation/feedback queues, audit logs, 6-model health & metrics, data freshness, RBAC & alerts. | **Stage 5**, **Stage 6**, **Stage 8**, **Stage 10** | Server-side RBAC (`ramaraju-backend` + `nikhil-database` RLS) and ML registry/eval endpoints (`sanju-ml-agents-automation`). | Model health UI accurately distinguishes `Not Deployed / Evaluated / Synthetic` states. |
+| **F8 — Complete Live Integration & Acceptance** | Replace mock adapters with live FastAPI, Supabase SSR/Auth/Storage, LangGraph, ML worker, Voice service & notifications; run full E2E, security/RBAC, WCAG 2.2 AA, and performance verification. | **Stage 10** (Security, Acceptance, CI/CD, Deployment & Readiness) | All upstream workstreams (`ramaraju-backend`, `nikhil-database`, `sanju-ml-agents-automation`) integrated in `develop`. | Zero unlabelled mocks; every capability verified with recorded test evidence before `main` promotion. |
+
+## 3. Consequences
+- Frontend work (`F0–F7`) proceeds systematically on `sanjit-frontend-deployment` using versioned schemas in `packages/shared-schemas` and `packages/api-client` without blocking on backend completion.
+- No stage bypasses upstream verification: mock adapters and synthetic datasets remain explicitly marked until `F8` live verification succeeds.

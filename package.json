@@ -1,0 +1,19 @@
+{
+  "name": "navisure-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NaviSuRe — Intelligent Life Insurance Needs Finder & Digital Advisory Platform",
+  "packageManager": "pnpm@12.4.2",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @navisure/web dev",
+    "build": "pnpm -r --if-present build",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "test:e2e": "pnpm --filter @navisure/web test:e2e"
+  }
+}
