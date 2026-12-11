@@ -39,7 +39,7 @@ test.describe("Stage F1.2.2 Public Landing Shell", () => {
     // Auth CTA navigation preserves Stage F0 auth shells
     await page.locator("header").getByRole("link", { name: "Sign In" }).click();
     await expect(page).toHaveURL(/\/login$/);
-    await expect(page.getByText("Authentication & Identity Entry Shell")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in to NaviSuRe" })).toBeVisible();
 
     await page.goto("/");
     await page.locator("header").getByRole("link", { name: "Get Started" }).click();

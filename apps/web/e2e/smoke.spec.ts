@@ -39,7 +39,7 @@ test("Stage F0 shell routes render cleanly across viewports, themes, and synthet
 
   // Verify all Stage F0 role shells
   await page.goto("/login");
-  await expect(page.getByText("Authentication & Identity Entry Shell")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in to NaviSuRe" })).toBeVisible();
 
   await page.goto("/register");
   await expect(page.getByText("Registration & Privacy Notice Shell")).toBeVisible();
