@@ -1,0 +1,40 @@
+{
+  "id": "nvWfPolicy000003",
+  "name": "NaviSuRe 03 - PolicyLens Human Review Escalation",
+  "nodes": [
+    {
+      "id": "policylens-escalation",
+      "name": "Insufficient Evidence Escalation",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 260],
+      "webhookId": "navisure-policylens-review",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/policylens-review",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "notify-ops-queue",
+      "name": "Verify Ops Triage Readiness",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 260],
+      "parameters": {
+        "method": "GET",
+        "url": "http://navisure-api:8000/api/v1/health",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Insufficient Evidence Escalation": {
+      "main": [[{"node": "Verify Ops Triage Readiness", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

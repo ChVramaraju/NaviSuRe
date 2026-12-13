@@ -1,0 +1,29 @@
+{
+  "model_id": "ai4bharat/IndicBERTv2-MLM-only",
+  "revision_pin": "8598f13fe52443bc3fc054fcd665944560145b5c",
+  "license": "mit",
+  "dataset_provenance": "synthetic_domain_curated_only",
+  "splits": {
+    "train_count": 18,
+    "val_count": 6,
+    "test_count": 6
+  },
+  "epochs": 24,
+  "baseline_val": {
+    "accuracy": 0.1667,
+    "macro_f1": 0.0476
+  },
+  "finetuned_val": {
+    "accuracy": 0.6667,
+    "macro_f1": 0.6111
+  },
+  "baseline_test": {
+    "accuracy": 0.1667,
+    "macro_f1": 0.0476
+  },
+  "finetuned_test": {
+    "accuracy": 0.5,
+    "macro_f1": 0.4167
+  },
+  "local_checkpoint_dir": "C:\\Users\\Cheku\\Projects\\NaviSuRe\\models\\cache\\indicbert-intent-ft"
+}

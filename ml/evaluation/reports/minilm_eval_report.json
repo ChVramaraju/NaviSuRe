@@ -1,0 +1,37 @@
+{
+  "model_id": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+  "revision_pin": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+  "license": "apache-2.0",
+  "dataset_provenance": "synthetic_domain_curated_only",
+  "splits": {
+    "train_count": 12,
+    "val_count": 4,
+    "test_count": 4
+  },
+  "epochs": 3,
+  "baseline_val": {
+    "binary_accuracy": 1.0,
+    "positive_cosine_mean": 0.5946,
+    "negative_cosine_mean": 0.3577,
+    "margin": 0.2369
+  },
+  "finetuned_val": {
+    "binary_accuracy": 1.0,
+    "positive_cosine_mean": 0.6684,
+    "negative_cosine_mean": 0.3566,
+    "margin": 0.3118
+  },
+  "baseline_test": {
+    "binary_accuracy": 0.5,
+    "positive_cosine_mean": 0.3667,
+    "negative_cosine_mean": 0.3968,
+    "margin": -0.0302
+  },
+  "finetuned_test": {
+    "binary_accuracy": 0.75,
+    "positive_cosine_mean": 0.4488,
+    "negative_cosine_mean": 0.402,
+    "margin": 0.0468
+  },
+  "local_checkpoint_dir": "C:\\Users\\Cheku\\Projects\\NaviSuRe\\models\\cache\\minilm-insurance-ft"
+}
