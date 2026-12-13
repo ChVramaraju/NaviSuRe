@@ -1,0 +1,313 @@
+"""PolicyLens Document Upload, Extraction, Evidence Verification & Escalation Endpoints (`POL-001`, `POL-002`)."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from navisure_docintel import parse_policy_bytes, verify_claim_against_chunks
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_current_principal, get_rls_session
+from app.core.security import AuthenticatedPrincipal
+
+router = APIRouter(prefix="/policy-lens", tags=["policylens"])
+
+
+class ClaimVerificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claim_text: str = Field(..., min_length=5, max_length=600)
+
+
+async def _require_policylens_consent(db: AsyncSession, user_id: str) -> None:
+    granted = (
+        await db.execute(
+            text(
+                "SELECT public.navisure_has_consent(CAST(:uid AS uuid), 'policy_document_intelligence'::public.consent_purpose);"
+            ),
+            {"uid": user_id},
+        )
+    ).scalar_one()
+    if not granted:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Active 'policy_document_intelligence' consent is required to upload or analyze policy documents.",
+        )
+
+
+@router.post("/documents", status_code=status.HTTP_201_CREATED)
+async def upload_and_parse_policy_document(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+    file: Annotated[UploadFile, File()],
+) -> dict[str, object]:
+    """Validate PDF/DOCX magic bytes & 15 MiB limit, parse clauses with provenance, and persist under RLS."""
+    await _require_policylens_consent(db, str(principal.user_id))
+    raw_bytes = await file.read()
+    mime_type = file.content_type or "application/octet-stream"
+    file_name = file.filename or "uploaded_policy.pdf"
+
+    try:
+        parsed = parse_policy_bytes(file_name, mime_type, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+    doc_code = f"doc-{secrets.token_hex(6)}"
+    doc_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                INSERT INTO public.policy_documents (
+                  document_code, owner_user_id, file_name, mime_type, file_size_bytes,
+                  checksum, publisher, source_url, document_version, parser_version,
+                  extraction_status, conflicts_detected, missing_information, data_origin
+                )
+                VALUES (
+                  :dcode, :uid, :fname, :mime, :fsize,
+                  :cksum, 'Customer Uploaded Policy', 'urn:navisure:upload:' || :dcode,
+                  'customer-upload-1.0', :pver,
+                  'completed'::public.policylens_extraction_status,
+                  :conflicts, :missing, 'live_verified'
+                )
+                RETURNING id, document_code, file_name, checksum, parser_version, extraction_status::text AS extraction_status, created_at
+                """
+                ),
+                {
+                    "dcode": doc_code,
+                    "uid": str(principal.user_id),
+                    "fname": parsed.file_name,
+                    "mime": parsed.mime_type,
+                    "fsize": parsed.file_size_bytes,
+                    "cksum": parsed.checksum,
+                    "pver": parsed.parser_version,
+                    "conflicts": parsed.conflicts_detected,
+                    "missing": parsed.missing_information,
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+    doc_id = str(doc_row["id"])
+
+    section_id_by_idx: dict[int, str] = {}
+    for sec in parsed.sections:
+        sec_row = (
+            (
+                await db.execute(
+                    text(
+                        """
+                    INSERT INTO public.policy_document_sections (
+                      document_id, section_index, section_name, category,
+                      verbatim_wording, plain_language_summary, page_number,
+                      section_ref, parser_version, extraction_confidence, review_status
+                    )
+                    VALUES (
+                      CAST(:did AS uuid), :sidx, :sname, :cat, :verb, :sum, :pg, :sref, :pver, :conf, :rstat
+                    )
+                    RETURNING id
+                    """
+                    ),
+                    {
+                        "did": doc_id,
+                        "sidx": sec.section_index,
+                        "sname": sec.section_name,
+                        "cat": sec.category,
+                        "verb": sec.verbatim_wording,
+                        "sum": sec.plain_language_summary,
+                        "pg": sec.page_number,
+                        "sref": sec.section_ref,
+                        "pver": parsed.parser_version,
+                        "conf": sec.extraction_confidence,
+                        "rstat": "verified"
+                        if sec.extraction_confidence >= 0.8
+                        else "requires_human_review",
+                    },
+                )
+            )
+            .mappings()
+            .one()
+        )
+        section_id_by_idx[sec.section_index] = str(sec_row["id"])
+
+    for ch in parsed.chunks:
+        await db.execute(
+            text(
+                """
+                INSERT INTO public.evidence_chunks (
+                  document_id, section_id, chunk_index, chunk_text,
+                  page_number, section_ref, checksum
+                )
+                VALUES (
+                  CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext,
+                  :pg, :sref, :cksum
+                )
+                """
+            ),
+            {
+                "did": doc_id,
+                "sid": section_id_by_idx[ch.section_index],
+                "cidx": ch.chunk_index,
+                "ctext": ch.chunk_text,
+                "pg": ch.page_number,
+                "sref": ch.section_ref,
+                "cksum": ch.checksum,
+            },
+        )
+
+    return {
+        "document": dict(doc_row),
+        "sections_count": len(parsed.sections),
+        "chunks_count": len(parsed.chunks),
+        "missing_information": parsed.missing_information,
+    }
+
+
+@router.get("/documents")
+async def list_my_policy_documents(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    await _require_policylens_consent(db, str(principal.user_id))
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, document_code, file_name, mime_type, file_size_bytes, checksum,
+                       parser_version, extraction_status::text AS extraction_status,
+                       missing_information, created_at
+                FROM public.policy_documents
+                ORDER BY created_at DESC
+                """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+@router.post("/documents/{doc_id}/verify-claim", status_code=status.HTTP_201_CREATED)
+async def verify_policy_claim(
+    doc_id: str,
+    payload: ClaimVerificationRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Verify claim strictly against extracted document chunks; escalate unresolved claims cleanly."""
+    await _require_policylens_consent(db, str(principal.user_id))
+    doc = (
+        (
+            await db.execute(
+                text(
+                    "SELECT id, file_name FROM public.policy_documents WHERE id::text = :did OR document_code = :did"
+                ),
+                {"did": doc_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Policy document not found"
+        )
+
+    chunk_rows = (
+        (
+            await db.execute(
+                text(
+                    "SELECT chunk_text, page_number, section_ref FROM public.evidence_chunks WHERE document_id = :did ORDER BY chunk_index"
+                ),
+                {"did": str(doc["id"])},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    chunks = [(r["chunk_text"], r["page_number"], r["section_ref"]) for r in chunk_rows]
+    outcome = verify_claim_against_chunks(payload.claim_text, chunks)
+
+    db_verdict = (
+        outcome.verdict
+        if outcome.verdict in ("supported", "contradicted")
+        else "unknown_requires_review"
+    )
+    excerpt_text = " | ".join(outcome.supporting_quotes) if outcome.supporting_quotes else None
+
+    ver_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                INSERT INTO public.policy_claim_verifications (
+                  document_id, requested_by, claim_text, verdict,
+                  verbatim_policy_excerpt, ai_explanation, requires_human_review, citation_metadata
+                )
+                VALUES (
+                  CAST(:did AS uuid), :uid, :claim, CAST(:verdict AS public.claim_verdict),
+                  :excerpt, :expl, :req_rev, CAST(:cit AS jsonb)
+                )
+                RETURNING id, verdict::text AS verdict, ai_explanation AS explanation,
+                          requires_human_review, citation_metadata, created_at
+                """
+                ),
+                {
+                    "did": str(doc["id"]),
+                    "uid": str(principal.user_id),
+                    "claim": outcome.claim_text,
+                    "verdict": db_verdict,
+                    "excerpt": excerpt_text,
+                    "expl": outcome.explanation,
+                    "req_rev": outcome.requires_human_review,
+                    "cit": json.dumps({"page_refs": outcome.page_refs}),
+                },
+            )
+        )
+        .mappings()
+        .one()
+    )
+
+    review_case_code: str | None = None
+    if outcome.requires_human_review:
+        review_case_code = f"plrev-{secrets.token_hex(5)}"
+        cited = ", ".join(outcome.page_refs) if outcome.page_refs else "unverified"
+        await db.execute(
+            text(
+                """
+                INSERT INTO public.policylens_human_reviews (
+                  review_code, document_id, claim_verification_id, customer_user_id,
+                  claim_text, cited_section, verdict_baseline
+                )
+                VALUES (
+                  :ccode, CAST(:did AS uuid), :vid, :uid,
+                  :claim, :cited, CAST(:vbase AS public.claim_verdict)
+                )
+                """
+            ),
+            {
+                "ccode": review_case_code,
+                "did": str(doc["id"]),
+                "vid": str(ver_row["id"]),
+                "uid": str(principal.user_id),
+                "claim": payload.claim_text[:240],
+                "cited": cited,
+                "vbase": db_verdict,
+            },
+        )
+
+    return {
+        "verification": dict(ver_row),
+        "requires_human_review": outcome.requires_human_review,
+        "escalated_review_case_code": review_case_code,
+    }

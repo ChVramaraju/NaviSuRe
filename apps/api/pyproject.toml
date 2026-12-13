@@ -1,0 +1,55 @@
+[project]
+name = "navisure-api"
+version = "0.1.0"
+description = "NaviSuRe modular FastAPI backend, deterministic financial engine, and suitability intelligence"
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.32.0",
+  "pydantic>=2.10.0",
+  "pydantic-settings>=2.6.0",
+  "sqlalchemy[asyncio]>=2.0.36",
+  "asyncpg>=0.30.0",
+  "psycopg[binary]>=3.2.0",
+  "pyjwt[crypto]>=2.10.0",
+  "httpx>=0.28.0",
+  "pypdf>=7.0.0",
+  "python-docx>=1.1.0",
+  "google-genai>=1.0.0",
+  "langgraph>=1.0.0",
+  "langchain-core>=1.0.0",
+  "python-multipart>=0.0.12",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
+  "ruff>=0.8.0",
+  "mypy>=1.13.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = false
+warn_return_any = true
+warn_unused_ignores = true
+mypy_path = ["../../document-intelligence", "../.."]
+
+[[tool.mypy.overrides]]
+module = ["torch", "torch.*", "transformers", "transformers.*", "sentence_transformers", "sentence_transformers.*", "sklearn", "sklearn.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "../../document-intelligence", "../.."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
