@@ -38,7 +38,7 @@ jobs:
         env:
           CI_DATABASE_URL: postgresql://postgres:ci_local_password@127.0.0.1:5432/navisure_ci
         run: |
-          if [ -d apps/api ] && [ -d agents ] && [ -d database ]; then
+          if [ -f apps/api/pyproject.toml ] && [ -f agents/supervisor/__init__.py ] && [ -f database/migrations/0001_extensions_and_enums.sql ]; then
             cd apps/api
             ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation
             mypy app
@@ -55,8 +55,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 22
