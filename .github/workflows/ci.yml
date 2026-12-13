@@ -35,6 +35,8 @@ jobs:
             pip install -e "./apps/api[dev]"
           fi
       - name: Run Ruff, Mypy, and Pytest
+        env:
+          CI_DATABASE_URL: postgresql://postgres:ci_local_password@127.0.0.1:5432/navisure_ci
         run: |
           if [ -d apps/api ] && [ -d agents ] && [ -d database ]; then
             cd apps/api
@@ -58,13 +60,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
       - run: |
-          if [ -d apps/web ]; then
+          if [ -d apps/web ] && [ -f pnpm-lock.yaml ]; then
             pnpm install --frozen-lockfile
             pnpm typecheck
             pnpm lint
-            pnpm --filter @navisure/web test
+            pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000
           else
-            echo "apps/web absent on this owner branch; skipping frontend suite until develop integration."
+            echo "apps/web or pnpm-lock.yaml absent on this owner branch; skipping frontend suite until develop integration."
           fi

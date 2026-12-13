@@ -37,6 +37,20 @@ class Settings(BaseSettings):
     gemini_api_key: str = Field(default="")
     gemini_model: str = Field(default="gemini-3.5-flash-lite")
 
+    olostep_api_key: str = Field(default="")
+    resend_api_key: str = Field(default="")
+    resend_from_email: str = Field(default="NaviSuRe <onboarding@resend.dev>")
+
+    n8n_webhook_base_url: str = Field(default="http://127.0.0.1:55678/webhook")
+    n8n_webhook_secret: str = Field(default="")
+    ml_worker_url: str = Field(default="http://127.0.0.1:58002")
+
+    google_oauth_client_id: str = Field(default="")
+    google_calendar_enabled: bool = Field(default=False)
+    sms_provider_enabled: bool = Field(default=False)
+    whatsapp_provider_enabled: bool = Field(default=False)
+    telephony_provider_enabled: bool = Field(default=False)
+
     financial_engine_version: str = Field(default="navisure-fin-engine-2026.1")
 
     @property

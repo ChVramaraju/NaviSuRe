@@ -9,14 +9,14 @@
 The approved Customer, Advisor, and Admin workspaces were preserved untouched (`git diff --name-only apps/web/src apps/web/messages apps/web/e2e packages` empty).
 - `pnpm typecheck`: Passed (all workspace packages and `apps/web`).
 - `pnpm lint`: Passed (`eslint .`, 0 errors).
-- `pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000`: **28 test files passed (28), 117 tests passed (117)** (standalone run without multi-worker JSDOM/pytest CPU contention).
+- `pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000`: **28 test files passed (28), 117 tests passed (117)**.
 
 ---
 
 ## 2. Database & Live Cloud Integration (Supabase + Local PostgreSQL 18 + pgvector)
-- **Migrations & Seed Parity:** `database/migrations/0001..0011` and `supabase/migrations/202612130001..202612130011` verified hash-identical.
-- **Database Foundation Tests (`apps/api/.venv/Scripts/python.exe -m unittest -v database/tests/test_database_foundation.py`):** **Ran 7 tests in 54.190s — OK**:
-  - `test_01_supabase_migration_parity_and_seed_counts`
+- **Migrations & Seed Parity:** `database/migrations/0001..0012` and `supabase/migrations/202612130001..202612130012` verified hash-identical. Migration `0012` adds Advisor KYC governance columns & self-verification blocks (`enforce_advisor_column_governance`), `p_advisors_self_insert`, `p_appt_events_insert`, `ingestion_jobs` Olostep diff/disposition columns, `p_ingestion_jobs_admin_insert`, `p_model_evals_admin_write`, and `p_outbox_customer_or_admin_insert`.
+- **Database Foundation Tests (`apps/api/.venv/Scripts/python.exe -m unittest -v database/tests/test_database_foundation.py`):** **Ran 7 tests in 58.302s — OK**:
+  - `test_01_supabase_migration_parity_and_seed_counts` (`12` migrations in parity + seeded synthetic products/profiles/advisors)
   - `test_02_rls_enabled_and_forced_on_every_table` (`52/52` forced RLS tables)
   - `test_03_auth_provisioning_anti_escalation_and_anti_lockout`
   - `test_04_financial_and_catalog_domain_invariants`
@@ -24,56 +24,59 @@ The approved Customer, Advisor, and Admin workspaces were preserved untouched (`
   - `test_06_rls_isolation_consent_redaction_and_worm_audit`
   - `test_07_backup_restore_and_clean_rollback`
 - **Live Supabase Cloud (`navisure-platform`, ref `gnqvmhqrrsasevomqvci`, `ap-south-1`):**
-  - Applied `202612130001..202612130011` + `supabase/seed.sql`, pushed `supabase/config.toml` (6-digit OTP + `custom_access_token` hook), and configured private `policy-documents` Storage bucket.
-  - Verified `/api/v1/health/ready` -> `200 {"status": "ready", "database": "connected", "pgvector": true}` and `/api/v1/products` -> `200` (`14` synthetic products) against live Supabase Cloud (`db.*.supabase.com`).
+  - Applied `202612130001..202612130012` (`supabase db push --remote --yes`), pushed `supabase/config.toml` (6-digit OTP + `custom_access_token` hook), and configured private `policy-documents` Storage bucket.
+  - Auth template drafts created in `supabase/templates/{confirm_signup,magic_link,reset_password}.html` with `{{ .Token }}` (live Email auth enabled; Custom SMTP disabled pending custom DNS domain).
 
 ---
 
-## 3. Backend, Deterministic Engine, PolicyLens & 11-Journey Integration
+## 3. Backend, Auth/KYC, Olostep Ingestion, External Comms & Security Suites
 - **Static & Type Checks (in `apps/api`):**
-  - `ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation`: **All checks passed**.
-  - `mypy app`: **Success: no issues found in 25 source files**.
-- **Pytest Integration Suite (`pytest -v` in `apps/api`):** **15 passed in 47.02s**:
+  - `ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation ../../apps/ml-worker`: **All checks passed**.
+  - `mypy app`: **Success: no issues found in 29 source files**.
+- **Pytest Integration Suite (`pytest -v` in `apps/api`):** **17 passed in 52.66s**:
   - `test_api_end_to_end_security_financial_and_concurrency`: Passed
   - `test_frontend_live_contracts_and_journeys_end_to_end` (all 11 journeys via live HTTP contracts & PostgreSQL 18 RLS): Passed
   - `test_financial_engine.py` (5 deterministic HLV/Needs/RealEstate/EmployerCover/Scenario/FutureShield tests): Passed
   - `test_recommendations_rules.py` (3 hard-filter before ML ranking tests): Passed
-  - `test_subsystems_doc_ai_ml_automation_voice.py` (5 PolicyLens, LangGraph+Gemini, ML license governance, n8n HMAC/quiet-hours, Voice `423 Locked` tests): Passed
-- **Frontend Bridge Fixes Applied:**
-  - Aligned `identity_consent.py` and `frontend_bridge.py` inserts with canonical `public.privacy_requests` columns (`user_id`, `request_type` `dpdp_export` | `account_deletion`, `status`, `notes`).
-  - Added additive RLS insert migration `0011_customer_workflow_rls_inserts.sql` for owner-scoped `recommendation_audit_findings`, `policy_document_sections`, `evidence_chunks`, and `policy_claim_verifications`.
-  - Fixed asyncpg `time` parameter serialization using `datetime.time.fromisoformat(...)` in `notifications_ops.py`.
+  - `test_security_olostep_automation_ml.py` (2 tests):
+    - `test_negative_security_advisor_kyc_and_admin_governance`: forged roles/expired/tampered JWTs (`401`/`403`), pre-consent signup OTP block (`400`), locked Google OAuth (`423`), Advisor KYC onboarding -> pending slot block -> Admin verification -> slot publish -> booking -> atomic reschedule & cancel -> anti-self-demotion (`409`) -> pre-mutation WORM audit log.
+    - `test_olostep_ingestion_review_and_n8n_hmac_idempotency`: live `ingestion_jobs` creation, admin diff inspection, explicit human disposition approval, signed `X-NaviSuRe-Signature` webhook verification, duplicate idempotency replay, and outbox bounded retry / `dead_letter` handling.
+  - `test_subsystems_doc_ai_ml_automation_voice.py` (5 tests): PolicyLens DOCX/magic-byte check, LangGraph 6-specialist supervisor + prompt injection block + live Gemini synthesis, ML manifest `cc-by-nc-sa-4.0` block + 5 commercially cleared models, quiet-hours + signed webhooks, and Voice `423 Locked`.
+- **Live Provider Verification:**
+  - **Olostep:** `OLOSTEP_API_KEY` provisioned; live scrape of `https://irdai.gov.in/life-insurers` returned HTTP `200` (`11,566` chars markdown verified on latest probe; `21,759` chars on initial scrape).
+  - **Resend:** Scoped `navisure-local-dev` `RESEND_API_KEY` provisioned; `GET https://api.resend.com/domains` returned `200` (`data: []`, unverified custom domain; `onboarding@resend.dev` sandbox ready).
 
 ---
 
-## 4. Docker Compose Stack & Live n8n Automation
-- Built `navisure-api:local` (`infrastructure/docker/Dockerfile.api`) and `navisure-voice:local` (`infrastructure/docker/Dockerfile.voice`) and started the 5-container stack (`navisure-pgvector`, `navisure-redis`, `navisure-n8n`, `navisure-api`, `navisure-voice`).
-- Verified live HTTP endpoints:
+## 4. Docker Compose Stack, Live 8-Workflow n8n & Local ML Worker
+- **6 Running Services Verified Live:** `navisure-pgvector` (`55433`), `navisure-redis` (`56379`), `navisure-n8n` (`55678`, backed by persistent `n8n_data` volume), `navisure-api` (`58000`), `navisure-voice` (`58001`), and `apps/ml-worker` (`127.0.0.1:58002`).
+- **API & Voice Endpoints:**
   - `GET http://127.0.0.1:58000/api/v1/health/ready` -> `200` (`pgvector: true`)
-  - `GET http://127.0.0.1:58000/api/v1/products` -> `200` (`14` products)
+  - `GET http://127.0.0.1:58000/api/v1/products` -> `200` (`14` synthetic products)
+  - `GET http://127.0.0.1:58000/api/v1/auth/google/start` -> `423 Locked`
   - `OPTIONS http://127.0.0.1:58000/api/v1/products` (`Origin: http://127.0.0.1:3000`) -> `200` (`access-control-allow-origin: http://127.0.0.1:3000`)
-  - `GET http://127.0.0.1:58001/health` -> `200` (`telephony_locked: true`, `human_handoff_required: true`)
   - `POST http://127.0.0.1:58001/api/v1/voice/sessions` -> `423 Locked`
-  - `GET http://127.0.0.1:55678/healthz` -> `200`
-  - Live n8n webhook triggers (`/webhook/navisure/appointment-booked`, `/webhook/navisure/consent-revoked`, `/webhook/navisure/policylens-review`): all **3 returned HTTP `200`** reaching `navisure-api:8000`.
+- **All 8 n8n Workflows (`01..08`) Live-Verified (`http://127.0.0.1:55678/webhook/...` -> `http://navisure-api:8000/api/v1/automation/n8n-event`):**
+  - All 8 webhooks (`appointment-booked`, `consent-revoked`, `policylens-review`, `customer-registered`, `appointment-reminder`, `olostep-refresh`, `notification-dispatch`, `operational-alert`) returned HTTP `200` (`signature_verified: true`), recorded `8/8` signature-verified rows in `public.webhook_deliveries`, returned `duplicate: true` on replay, and rejected tampered signatures (`401` upstream -> n8n `500` without recording delivery).
 
 ---
 
-## 5. AI Agents & 6-Model Hugging Face Governance / Fine-Tuning
-- **LangGraph Supervisor (`agents/supervisor` + `agents/specialists.py`):** Verified all 6 bounded specialists (`financial_discovery`, `life_cover_affordability`, `insurance_discovery`, `policy_auditor`, `customer_advisory`, `appointment_followup`), prompt-injection guardrail blocking (`blocked_injection: true`), PolicyLens document isolation, and live Gemini `gemini-3.5-flash-lite` synthesis.
-- **Fine-Tuned & Benchmarked Hugging Face Models (`ml/evaluation/reports/`, local checkpoints in gitignored `models/cache/`, registry `ml/registry/model_manifest.json` with `deployed: false`):**
-  1. `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (`apache-2.0`, rev `e8f8c211226b894fcb81acc59f3b34ba3efd5f42`) — fine-tuned 3 epochs on `synthetic_domain_curated_only` (`12/4/4` splits): val cosine margin `0.2369 -> 0.3118`; test binary accuracy `0.50 -> 0.75`, cosine margin `-0.0302 -> +0.0468`.
-  2. `ai4bharat/IndicBERTv2-MLM-only` (`mit`, rev `8598f13fe52443bc3fc054fcd665944560145b5c`) — fine-tuned 24 epochs on `synthetic_domain_curated_only` (`18/6/6` splits): val accuracy `0.1667 -> 0.6667` (`macro_f1: 0.0476 -> 0.6111`), test accuracy `0.1667 -> 0.5000` (`macro_f1: 0.0476 -> 0.4167`).
-  3. `BAAI/bge-reranker-base` (`mit`, rev `2cfc18c9415c912f9d8155881c133215df768a70`) — benchmarked on `synthetic_pipeline_only`: `669.9 ms`, `ranking_correct: true`.
-  4. `facebook/bart-large-mnli` (`mit`, rev `d7645e127eaf1aefc7862fd59a17a5aa8558b8ce`) — benchmarked on `synthetic_pipeline_only`: `2834.2 ms`, entailment prob `0.9767` vs `0.0004` unsupported (`calibration_correct: true`).
-  5. `google/flan-t5-base` (`apache-2.0`, rev `7bcac572ce56db69c1ea7c8af255c5d7c9672fc2`) — benchmarked on `synthetic_pipeline_only`: `1251.9 ms`, summary generation verified.
-  6. `microsoft/layoutlmv3-base` (`cc-by-nc-sa-4.0`, rev `cfbbbff0762e6aab37086fdd4739ad14fe7d5db4`) — config verified; `commercial_fine_tuning_allowed: false` legally enforces non-commercial restriction (no commercial fine-tuning or production deployment).
+## 5. AI Agents, Local ML Serving & Generalization Benchmarks
+- **LangGraph 6-Specialist Evaluation (`ml/evaluation/benchmark_specialists.py` -> `ml/evaluation/reports/specialists_eval_report.json`):**
+  - Routing accuracy across all 6 specialists (`financial_discovery`, `life_cover_affordability`, `insurance_discovery`, `policy_auditor`, `customer_advisory`, `appointment_followup`): **6/6 (`1.0`)**, `injection_blocked: true`, live `gemini:gemini-3.5-flash-lite` synthesis.
+- **Commercially Cleared Local ML Worker (`http://127.0.0.1:58002`, `ml/registry/model_manifest.json`):**
+  1. `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (`minilm-insurance-ft`): live `/v1/embed` `200` (`dim=384`); OOD generalization (`ml/evaluation/benchmark_generalization.py`) cosine margin `0.2247 -> 0.2649` (`accuracy_at_0_45: 0.6667`).
+  2. `ai4bharat/IndicBERTv2-MLM-only` (`indicbert-intent-ft`): live `/v1/classify-intent` `200`; OOD accuracy `0.50`, `macro_f1: 0.3611` (small curated synthetic dataset limitation disclosed).
+  3. `BAAI/bge-reranker-base`: live `/v1/rerank` `200` (`+3.1774` vs `-7.5401`); OOD accuracy `1.0`.
+  4. `facebook/bart-large-mnli`: live `/v1/verify-claim-nli` `200` (`unknown_requires_review` on partial contradiction/neutral); OOD accuracy `0.6667`.
+  5. `google/flan-t5-base`: live `/v1/summarize` `200`; OOD `summary_non_empty: true`.
+  6. `microsoft/layoutlmv3-base` (`cc-by-nc-sa-4.0`): `deployed: false`, `status: "not_deployed"`, live `/v1/layout-parse` returns `HTTP 403`; replaced by commercial `navisure_docintel`.
 
 ---
 
 ## 6. External Credentials / Human Owner Actions Required for Live Production
-The following external capabilities intentionally remain gated / unprovisioned until human owner authorization and external credentials are supplied:
-1. **Hugging Face Hub Write Token:** `huggingface.co/settings/tokens` requires interactive human password verification (`/security-checkup`) if private model-hub uploads are desired later (all 6 model weights remain public and cached locally).
-2. **Production Telephony, SMS OTP & WhatsApp Business APIs:** External provider accounts, DND/TRAI registration, and DLT/WhatsApp templates are unprovisioned; Voice telephony remains locked (`423 Locked`) and WhatsApp remains disabled (`whatsapp_otp_and_alerts_locked`).
-3. **Production SMTP Credentials & Web Domain Deployment:** Supabase built-in email quota applies to free tier until custom SMTP credentials are added; production Vercel/Cloudflare/GCP hosting deployment is pending owner production environment provisioning.
-4. **Insurer APIs & Regulatory Sign-Off:** All 14 products, 200 customer profiles, and 15 advisors remain clearly labeled synthetic demonstration fixtures pending live insurer partnerships, actuarial sign-off, and IRDAI compliance review.
+1. **Google Cloud Console 2SV/MFA & OAuth / Calendar:** Account `chekurivramaraju@gmail.com` requires owner 2-Step Verification setup before Google OAuth Client ID/Secret and Google Calendar API credentials can be created; `/api/v1/auth/google/start` honestly returns `423 Locked`.
+2. **Custom Domain DNS & Production SMTP (`Resend` / `Supabase`):** `resend.com` has `0` verified domains (`onboarding@resend.dev` sandbox only); custom SMTP activation in Supabase (unlocking custom `{{ .Token }}` OTP templates in `supabase/templates/`) requires owner DNS domain verification.
+3. **Production Telephony, SMS OTP & WhatsApp Business APIs:** External provider accounts, DND/TRAI registration, and DLT/WhatsApp templates are unprovisioned; Voice telephony returns `423 Locked` and SMS/WhatsApp remain disabled (`whatsapp_otp_and_alerts_locked`).
+4. **Cloud ML Hosting & HF Hub Write Token:** 5 commercial HF models are live-deployed locally on `127.0.0.1:58002` (`cloud_production_deployed: false`); cloud GPU/container deployment and optional private HF Hub pushes require cloud infrastructure provisioning and human `/security-checkup` token creation.
+5. **Insurer APIs & Regulatory Sign-Off:** All 14 products, 200 customer profiles, and 15 advisors remain clearly labeled synthetic demonstration fixtures pending live insurer partnerships, actuarial sign-off, and IRDAI compliance review.

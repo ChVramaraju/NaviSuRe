@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import time
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,8 +11,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
 from app.core.deps import get_current_principal, get_rls_session, require_roles
 from app.core.security import AuthenticatedPrincipal
+from app.services.comms_providers import (
+    dispatch_resend_email,
+    evaluate_external_channel_readiness,
+)
 
 router = APIRouter(tags=["notifications-and-ops"])
 
@@ -200,9 +205,8 @@ async def list_admin_audit_logs(
             await db.execute(
                 text(
                     """
-                SELECT id, event_code, actor_role::text AS actor_role, category,
-                       action_summary, target_entity, rationale, data_origin::text AS data_origin,
-                       created_at
+                SELECT id, actor_role::text AS actor_role, actor_name, category,
+                       action_label, target_resource_id, reason, created_at
                 FROM public.audit_logs
                 ORDER BY created_at DESC
                 LIMIT 100
@@ -263,19 +267,19 @@ async def update_product_publication_state(
         text(
             """
             INSERT INTO public.audit_logs (
-              event_code, actor_user_id, actor_role, category, action_summary,
-              target_entity, rationale, confirmation_verified, data_origin
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
             )
             VALUES (
-              'pub-' || encode(gen_random_bytes(5), 'hex'),
-              :uid, 'admin'::public.app_role, 'catalog_publication',
+              :uid, 'admin'::public.app_role, :aname, 'catalog_publication',
               'Updated product publication_state to ' || :tstate,
-              :pcode, :rat, true, 'live_verified'
+              :pcode, :rat, true
             )
             """
         ),
         {
             "uid": str(admin.user_id),
+            "aname": admin.email or str(admin.user_id),
             "tstate": payload.target_state,
             "pcode": product_code,
             "rat": payload.rationale,
@@ -307,3 +311,317 @@ async def list_model_registry(
         .all()
     )
     return [dict(r) for r in rows]
+
+
+class AdvisorChecklistPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    checklist_reviewed: bool
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+class AdvisorVerificationDecisionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["verified", "rejected", "suspended"]
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+class UserRoleUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["customer", "advisor", "ops", "admin"]
+    active: bool = True
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+class TestEmailDispatchPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to_email: str = Field(..., min_length=5, max_length=254)
+    subject: str = Field(default="NaviSuRe Platform Operational Notification", min_length=3, max_length=160)
+    body_text: str = Field(default="NaviSuRe transactional email provider check.", min_length=5, max_length=1000)
+
+
+@router.post("/admin/advisors/{advisor_id}/ops-checklist")
+async def update_advisor_ops_checklist(
+    advisor_id: str,
+    payload: AdvisorChecklistPayload,
+    actor: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Ops or Admin checklist review toggle ONLY; cannot alter verification_stage."""
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.advisors
+                SET checklist_reviewed = :chk
+                WHERE id::text = :aid OR advisor_code = :aid
+                RETURNING id, advisor_code, checklist_reviewed, verification_stage::text AS verification_stage
+                """
+                ),
+                {"chk": payload.checklist_reviewed, "aid": advisor_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Advisor not found")
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, CAST(:arole AS public.app_role), :aname, 'advisor_verification',
+              'Updated advisor ops checklist_reviewed=' || :chk_txt,
+              :acode, :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(actor.user_id),
+            "arole": actor.role,
+            "aname": actor.email or str(actor.user_id),
+            "chk_txt": str(payload.checklist_reviewed).lower(),
+            "acode": str(row["advisor_code"]),
+            "rat": payload.rationale,
+        },
+    )
+    return dict(row)
+
+
+@router.post("/admin/advisors/{advisor_id}/decision")
+async def admin_decide_advisor_verification(
+    advisor_id: str,
+    payload: AdvisorVerificationDecisionPayload,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Admin-only governance decision: approve, reject, or suspend advisor with WORM audit."""
+    kyc_status = {
+        "verified": "verified",
+        "rejected": "rejected",
+        "suspended": "rejected",
+    }[payload.decision]
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.advisors
+                SET verification_stage = CAST(:stg AS public.advisor_verification_stage),
+                    kyc_review_status = :kyc,
+                    last_decision_reason = :rat,
+                    verified_at = CASE WHEN :stg = 'verified' THEN now() ELSE verified_at END
+                WHERE id::text = :aid OR advisor_code = :aid
+                RETURNING id, advisor_code, user_id, verification_stage::text AS verification_stage,
+                          kyc_review_status, verified_at
+                """
+                ),
+                {"stg": payload.decision, "kyc": kyc_status, "rat": payload.rationale, "aid": advisor_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Advisor not found")
+
+    if row["user_id"] is not None:
+        if payload.decision == "verified":
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO public.user_roles (user_id, role, is_active, assigned_reason, assigned_by)
+                    VALUES (:uid, 'advisor'::public.app_role, true, :rat, :admin_id)
+                    ON CONFLICT (user_id, role) DO UPDATE
+                      SET is_active = true, assigned_reason = EXCLUDED.assigned_reason, assigned_by = EXCLUDED.assigned_by
+                    """
+                ),
+                {"uid": str(row["user_id"]), "rat": payload.rationale, "admin_id": str(admin.user_id)},
+            )
+        elif payload.decision in ("rejected", "suspended"):
+            await db.execute(
+                text(
+                    "UPDATE public.user_roles SET is_active = false WHERE user_id = :uid AND role = 'advisor'::public.app_role"
+                ),
+                {"uid": str(row["user_id"])},
+            )
+
+    if payload.decision == "suspended":
+        await db.execute(
+            text(
+                """
+                UPDATE public.appointments
+                SET conflict_state = 'advisor_suspended_reassignment'
+                WHERE advisor_id = :aid AND status IN ('requested', 'confirmed', 'rescheduled')
+                """
+            ),
+            {"aid": str(row["id"])},
+        )
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'advisor_verification',
+              'Admin set advisor stage=' || :stg, :acode, :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": admin.email or str(admin.user_id),
+            "stg": payload.decision,
+            "acode": str(row["advisor_code"]),
+            "rat": payload.rationale,
+        },
+    )
+    return dict(row)
+
+
+@router.post("/admin/users/{user_id}/role")
+async def admin_update_user_role(
+    user_id: str,
+    payload: UserRoleUpdatePayload,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Admin-only RBAC management enforced by anti-self-demotion + PostgreSQL anti-self-lockout."""
+    if str(admin.user_id) == str(user_id) and payload.role == "admin" and not payload.active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Anti-Self-Lockout Guard: active administrator cannot demote their own admin role.",
+        )
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'rbac_change',
+              'Admin set role=' || :r || ' active=' || :act,
+              :tuid, :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": admin.email or str(admin.user_id),
+            "r": payload.role,
+            "act": str(payload.active).lower(),
+            "tuid": user_id,
+            "rat": payload.rationale,
+        },
+    )
+
+    try:
+        if payload.active:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO public.user_roles (user_id, role, is_active, assigned_reason, assigned_by)
+                    VALUES (CAST(:uid AS uuid), CAST(:r AS public.app_role), true, :rat, :admin_id)
+                    ON CONFLICT (user_id, role) DO UPDATE
+                      SET is_active = true,
+                          assigned_reason = EXCLUDED.assigned_reason,
+                          assigned_by = EXCLUDED.assigned_by
+                    """
+                ),
+                {
+                    "uid": user_id,
+                    "r": payload.role,
+                    "rat": payload.rationale,
+                    "admin_id": str(admin.user_id),
+                },
+            )
+        else:
+            res = await db.execute(
+                text(
+                    """
+                    UPDATE public.user_roles
+                    SET is_active = false,
+                        assigned_reason = :rat,
+                        assigned_by = :admin_id
+                    WHERE user_id = CAST(:uid AS uuid) AND role = CAST(:r AS public.app_role)
+                    RETURNING id
+                    """
+                ),
+                {
+                    "uid": user_id,
+                    "r": payload.role,
+                    "rat": payload.rationale,
+                    "admin_id": str(admin.user_id),
+                },
+            )
+            if res.first() is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="User role assignment not found"
+                )
+    except IntegrityError as exc:
+        orig = exc.orig
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(
+            getattr(orig, "__cause__", None), "sqlstate", None
+        )
+        if sqlstate == "23514":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Anti-Self-Lockout Guard: cannot deactivate or remove the final active admin.",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Role update rejected"
+        ) from exc
+
+    return {"user_id": user_id, "role": payload.role, "active": payload.active}
+
+
+@router.get("/admin/communications/readiness")
+async def get_admin_communications_readiness(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, dict[str, object]]:
+    """Return honest runtime readiness and blockers across email, SMS, WhatsApp, Google, Telephony."""
+    return evaluate_external_channel_readiness(settings)
+
+
+@router.post("/admin/communications/send-test-email")
+async def admin_send_resend_email(
+    payload: TestEmailDispatchPayload,
+    _admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Dispatch real transactional email via Resend API when RESEND_API_KEY is configured."""
+    res = await dispatch_resend_email(
+        settings=settings,
+        to_email=payload.to_email,
+        subject=payload.subject,
+        html_body=f"<p>{payload.body_text}</p>",
+        text_body=payload.body_text,
+    )
+    if not res.delivered:
+        code = (
+            status.HTTP_423_LOCKED
+            if res.status == "held_unprovisioned"
+            else status.HTTP_502_BAD_GATEWAY
+        )
+        raise HTTPException(status_code=code, detail=res.reason)
+    return {
+        "delivered": res.delivered,
+        "provider": res.provider,
+        "external_id": res.external_id,
+        "status": res.status,
+    }

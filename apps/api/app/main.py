@@ -12,12 +12,14 @@ from fastapi.responses import JSONResponse
 from app.api.v1 import (
     advisors_bookings,
     ai_advisor,
+    automation_webhooks,
     catalog_recommendations,
     discovery,
     financial,
     frontend_bridge,
     health,
     identity_consent,
+    ingestion,
     notifications_ops,
     policylens,
 )
@@ -70,6 +72,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(advisors_bookings.router, prefix=api_prefix)
     app.include_router(notifications_ops.router, prefix=api_prefix)
     app.include_router(policylens.router, prefix=api_prefix)
+    app.include_router(ingestion.router, prefix=api_prefix)
+    app.include_router(automation_webhooks.router, prefix=api_prefix)
     app.include_router(ai_advisor.router, prefix=api_prefix)
     app.include_router(frontend_bridge.router, prefix=api_prefix)
 
