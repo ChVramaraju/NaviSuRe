@@ -5,6 +5,8 @@
 *.pem
 *.key
 secrets/
+supabase/.temp/
+supabase/.branches/
 
 # Python
 __pycache__/
