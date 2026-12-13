@@ -1,0 +1,70 @@
+name: NaviSuRe CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, ramaraju-backend, sanjit-frontend-deployment, nikhil-database, sanju-ml-agents-automation]
+
+jobs:
+  backend-and-database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18-trixie
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_local_password
+          POSTGRES_DB: navisure_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python backend & test dependencies
+        run: |
+          if [ -d apps/api ]; then
+            python -m pip install --upgrade pip
+            pip install -e "./apps/api[dev]"
+          fi
+      - name: Run Ruff, Mypy, and Pytest
+        run: |
+          if [ -d apps/api ] && [ -d agents ] && [ -d database ]; then
+            cd apps/api
+            ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation
+            mypy app
+            pytest -v
+          elif [ -d apps/api ]; then
+            cd apps/api
+            ruff check --config pyproject.toml app tests
+          else
+            echo "apps/api absent on this owner branch; skipping backend suite until develop integration."
+          fi
+
+  frontend-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: |
+          if [ -d apps/web ]; then
+            pnpm install --frozen-lockfile
+            pnpm typecheck
+            pnpm lint
+            pnpm --filter @navisure/web test
+          else
+            echo "apps/web absent on this owner branch; skipping frontend suite until develop integration."
+          fi
