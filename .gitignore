@@ -5,6 +5,8 @@
 *.pem
 *.key
 secrets/
+supabase/.temp/
+supabase/.branches/
 
 # Python
 __pycache__/
@@ -24,6 +26,9 @@ out/
 dist/
 .turbo/
 coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/
 
 # Editors/OS
 .vscode/
