@@ -54,16 +54,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: |
-          if [ -d apps/web ] && [ -f pnpm-lock.yaml ]; then
-            pnpm install --frozen-lockfile
-            pnpm typecheck
-            pnpm lint
-            pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000
+      - name: Check frontend workspace presence
+        id: check_fe
+        run: |
+          if [ -f apps/web/package.json ] && [ -f pnpm-lock.yaml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
           else
+            echo "present=false" >> "$GITHUB_OUTPUT"
             echo "apps/web or pnpm-lock.yaml absent on this owner branch; skipping frontend suite until develop integration."
           fi
+      - uses: pnpm/action-setup@v4
+        if: steps.check_fe.outputs.present == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.check_fe.outputs.present == 'true'
+        with:
+          node-version: 22
+      - if: steps.check_fe.outputs.present == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm lint
+          pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000
