@@ -1,0 +1,36 @@
+{
+  "bge_reranker": {
+    "model_id": "BAAI/bge-reranker-base",
+    "revision_pin": "2cfc18c9415c912f9d8155881c133215df768a70",
+    "license": "mit",
+    "latency_ms": 669.9,
+    "positive_score": -3.488,
+    "negative_score": -10.0574,
+    "ranking_correct": true
+  },
+  "bart_large_mnli": {
+    "model_id": "facebook/bart-large-mnli",
+    "revision_pin": "d7645e127eaf1aefc7862fd59a17a5aa8558b8ce",
+    "license": "mit",
+    "latency_ms": 2834.2,
+    "entailment_prob_supported_claim": 0.9767,
+    "entailment_prob_unsupported_claim": 0.0004,
+    "calibration_correct": true
+  },
+  "flan_t5_base": {
+    "model_id": "google/flan-t5-base",
+    "revision_pin": "7bcac572ce56db69c1ea7c8af255c5d7c9672fc2",
+    "license": "apache-2.0",
+    "latency_ms": 1251.9,
+    "generated_summary": "The primary real estate is excluded from liquid cover offsets."
+  },
+  "layoutlmv3_base": {
+    "model_id": "microsoft/layoutlmv3-base",
+    "revision_pin": "cfbbbff0762e6aab37086fdd4739ad14fe7d5db4",
+    "license": "cc-by-nc-sa-4.0",
+    "commercial_fine_tuning_allowed": false,
+    "architectures": null,
+    "governance_status": "pretrained_config_verified_commercial_blocked_nc_license"
+  },
+  "dataset_provenance": "synthetic_pipeline_only"
+}
