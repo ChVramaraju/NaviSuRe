@@ -24,6 +24,9 @@ out/
 dist/
 .turbo/
 coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/
 
 # Editors/OS
 .vscode/

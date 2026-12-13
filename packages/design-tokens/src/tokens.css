@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light;
+
+  /* Approved Core Interface Tokens (ADR-001) */
+  --nsr-brand-burgundy: #713b4a;
+  --nsr-brand-ivory: #f7f1eb;
+  --nsr-brand-gold: #d8b991;
+  --nsr-brand-plum: #80617c;
+  --nsr-brand-rose: #e9dcd5;
+  --nsr-brand-espresso: #463a39;
+
+  /* Light Theme Semantic Tokens */
+  --nsr-bg: #f7f1eb;
+  --nsr-surface: #fffdfb;
+  --nsr-card: #fffdfb;
+  --nsr-elevated: #e9dcd5;
+  --nsr-text: #463a39;
+  --nsr-text-muted: #635453;
+  --nsr-border-subtle: #e9dcd5;
+  --nsr-border-interactive: #8e7977;
+
+  --nsr-primary: #713b4a;
+  --nsr-primary-fg: #f7f1eb;
+  --nsr-secondary: #80617c;
+  --nsr-secondary-fg: #f7f1eb;
+  --nsr-accent: #d8b991;
+  --nsr-accent-fg: #463a39;
+  --nsr-focus-ring: #713b4a;
+
+  --nsr-success-text: #166534;
+  --nsr-success-bg: #ecfdf5;
+  --nsr-warning-text: #854d0e;
+  --nsr-warning-bg: #fefce8;
+  --nsr-error-text: #9f1239;
+  --nsr-error-bg: #fff1f2;
+  --nsr-info-text: #5b21b6;
+  --nsr-info-bg: #f5f3ff;
+}
+
+/* Approved Dark Theme Tokens (ADR-001) */
+[data-theme="dark"],
+.dark {
+  color-scheme: dark;
+
+  --nsr-bg: #171213;
+  --nsr-surface: #211a1c;
+  --nsr-card: #2a2124;
+  --nsr-elevated: #33282b;
+  --nsr-text: #f7f1eb;
+  --nsr-text-muted: #d3c3be;
+  --nsr-border-subtle: #463a39;
+  --nsr-border-interactive: #866f74;
+
+  --nsr-primary: #9e566a;
+  --nsr-primary-fg: #fffdfb;
+  --nsr-secondary: #80617c;
+  --nsr-secondary-fg: #f7f1eb;
+  --nsr-accent: #d8b991;
+  --nsr-accent-fg: #171213;
+  --nsr-focus-ring: #e5c8a3;
+
+  --nsr-success-text: #6ee7b7;
+  --nsr-success-bg: #122920;
+  --nsr-warning-text: #fcd34d;
+  --nsr-warning-bg: #2b2111;
+  --nsr-error-text: #fda4af;
+  --nsr-error-bg: #31151b;
+  --nsr-info-text: #c4b5fd;
+  --nsr-info-bg: #221c33;
+}
