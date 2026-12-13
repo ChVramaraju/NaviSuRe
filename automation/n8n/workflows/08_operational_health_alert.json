@@ -1,0 +1,52 @@
+{
+  "id": "nvWfOpsAlert0008",
+  "name": "NaviSuRe 08 - Operational Health & Dead-Letter Alert",
+  "nodes": [
+    {
+      "id": "ops-webhook",
+      "name": "Operational Alert Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 260],
+      "webhookId": "navisure-operational-alert",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/operational-alert",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "ops-reconcile",
+      "name": "Verify HMAC and Escalate Ops Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 260],
+      "parameters": {
+        "method": "POST",
+        "url": "http://navisure-api:8000/api/v1/automation/n8n-event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Operational Alert Webhook": {
+      "main": [[{"node": "Verify HMAC and Escalate Ops Alert", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

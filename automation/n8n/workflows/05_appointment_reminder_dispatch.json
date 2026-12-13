@@ -1,0 +1,79 @@
+{
+  "id": "nvWfRemind000005",
+  "name": "NaviSuRe 05 - Appointment Reminder Dispatch",
+  "nodes": [
+    {
+      "id": "remind-webhook",
+      "name": "Appointment Reminder Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 200],
+      "webhookId": "navisure-appointment-reminder",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/appointment-reminder",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "remind-schedule",
+      "name": "Hourly Appointment Reminder Poll",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 380],
+      "parameters": {
+        "rule": {
+          "interval": [{"field": "hours", "hoursInterval": 1}]
+        }
+      }
+    },
+    {
+      "id": "remind-reconcile",
+      "name": "Verify HMAC and Dispatch Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [560, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "http://navisure-api:8000/api/v1/automation/n8n-event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "remind-health",
+      "name": "Check API Health on Schedule",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [560, 380],
+      "parameters": {
+        "method": "GET",
+        "url": "http://navisure-api:8000/api/v1/health/ready",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Appointment Reminder Webhook": {
+      "main": [[{"node": "Verify HMAC and Dispatch Reminder", "type": "main", "index": 0}]]
+    },
+    "Hourly Appointment Reminder Poll": {
+      "main": [[{"node": "Check API Health on Schedule", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -17,21 +17,33 @@
       }
     },
     {
-      "id": "dispatch-check",
-      "name": "Verify API Readiness & Dispatch Acknowledgement",
+      "id": "reconcile-outbox",
+      "name": "Verify HMAC and Reconcile Booking Outbox",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [520, 260],
+      "position": [540, 260],
       "parameters": {
-        "method": "GET",
-        "url": "http://navisure-api:8000/api/v1/health",
+        "method": "POST",
+        "url": "http://navisure-api:8000/api/v1/automation/n8n-event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
         "options": {}
       }
     }
   ],
   "connections": {
     "Signed Outbox Webhook": {
-      "main": [[{"node": "Verify API Readiness & Dispatch Acknowledgement", "type": "main", "index": 0}]]
+      "main": [[{"node": "Verify HMAC and Reconcile Booking Outbox", "type": "main", "index": 0}]]
     }
   },
   "settings": {

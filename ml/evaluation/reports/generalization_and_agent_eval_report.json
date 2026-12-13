@@ -1,0 +1,45 @@
+{
+  "evaluation_scope": "out_of_distribution_generalization_all_six_models",
+  "dataset_provenance": "curated_ood_benchmark_not_training_data",
+  "models": {
+    "minilm_l12": {
+      "sample_count": 6,
+      "base": {
+        "accuracy_at_0_45": 0.6667,
+        "positive_cosine_mean": 0.5297,
+        "negative_cosine_mean": 0.305,
+        "cosine_margin": 0.2247
+      },
+      "finetuned": {
+        "accuracy_at_0_45": 0.6667,
+        "positive_cosine_mean": 0.5826,
+        "negative_cosine_mean": 0.3178,
+        "cosine_margin": 0.2649
+      }
+    },
+    "indicbert_v2": {
+      "sample_count": 6,
+      "accuracy": 0.5,
+      "macro_f1": 0.3611
+    },
+    "bge_reranker_base": {
+      "cases": 2,
+      "pairwise_accuracy": 1.0
+    },
+    "bart_large_mnli": {
+      "cases": 3,
+      "verdict_accuracy": 0.6667
+    },
+    "flan_t5_base": {
+      "latency_ms": 11458.3,
+      "summary_non_empty": true,
+      "sample_summary": "Obtain a rider's insurance policy."
+    },
+    "layoutlmv3_base": {
+      "model_id": "microsoft/layoutlmv3-base",
+      "license": "cc-by-nc-sa-4.0",
+      "commercial_deployment_blocked": true,
+      "hidden_size": 768
+    }
+  }
+}

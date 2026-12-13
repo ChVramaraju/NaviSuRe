@@ -12,7 +12,9 @@
       "gated": false,
       "fine_tuning_priority": "Priority 1: Insurance domain adaptation across 9 Indian languages",
       "dataset_provenance_status": "synthetic_pipeline_only",
-      "status": "fine_tuned_evaluated"
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/embed)",
+      "cloud_production_deployed": false
     },
     {
       "model_id": "BAAI/bge-reranker-base",
@@ -24,7 +26,9 @@
       "gated": false,
       "fine_tuning_priority": "Pretrained integrate & benchmark first",
       "dataset_provenance_status": "synthetic_pipeline_only",
-      "status": "pretrained_evaluated"
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/rerank)",
+      "cloud_production_deployed": false
     },
     {
       "model_id": "facebook/bart-large-mnli",
@@ -36,7 +40,9 @@
       "gated": false,
       "fine_tuning_priority": "Pretrained calibrate threshold & evaluate",
       "dataset_provenance_status": "synthetic_pipeline_only",
-      "status": "pretrained_evaluated"
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/verify-claim-nli)",
+      "cloud_production_deployed": false
     },
     {
       "model_id": "google/flan-t5-base",
@@ -48,7 +54,9 @@
       "gated": false,
       "fine_tuning_priority": "Pretrained baseline evaluation",
       "dataset_provenance_status": "synthetic_pipeline_only",
-      "status": "pretrained_evaluated"
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/summarize)",
+      "cloud_production_deployed": false
     },
     {
       "model_id": "microsoft/layoutlmv3-base",
@@ -73,7 +81,9 @@
       "gated": false,
       "fine_tuning_priority": "Priority 2: Adapt with consented Indic advisory intents",
       "dataset_provenance_status": "synthetic_pipeline_only",
-      "status": "fine_tuned_evaluated"
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/classify-intent)",
+      "cloud_production_deployed": false
     }
   ]
 }

@@ -1,0 +1,55 @@
+{
+  "total_specialists": 6,
+  "routing_accuracy": 1.0,
+  "injection_blocked": true,
+  "results": [
+    {
+      "expected": "financial_discovery",
+      "actual": "financial_discovery",
+      "matched": true,
+      "tool_name": "identify_missing_information",
+      "provider_used": "gemini:gemini-3.5-flash-lite",
+      "non_empty_reply": true
+    },
+    {
+      "expected": "life_cover_affordability",
+      "actual": "life_cover_affordability",
+      "matched": true,
+      "tool_name": "calculate_protection_gap",
+      "provider_used": "gemini:gemini-3.5-flash-lite",
+      "non_empty_reply": true
+    },
+    {
+      "expected": "insurance_discovery",
+      "actual": "insurance_discovery",
+      "matched": true,
+      "tool_name": "filter_eligibility_and_rank",
+      "provider_used": "gemini:gemini-3.5-flash-lite",
+      "non_empty_reply": true
+    },
+    {
+      "expected": "policy_auditor",
+      "actual": "policy_auditor",
+      "matched": true,
+      "tool_name": "verify_policy_claim",
+      "provider_used": "gemini:gemini-3.5-flash-lite",
+      "non_empty_reply": true
+    },
+    {
+      "expected": "customer_advisory",
+      "actual": "customer_advisory",
+      "matched": true,
+      "tool_name": "explain_customer_guidance",
+      "provider_used": "gemini:gemini-3.5-flash-lite",
+      "non_empty_reply": true
+    },
+    {
+      "expected": "appointment_followup",
+      "actual": "appointment_followup",
+      "matched": true,
+      "tool_name": "find_verified_advisor_slots",
+      "provider_used": "gemini:gemini-3.5-flash-lite",
+      "non_empty_reply": true
+    }
+  ]
+}
