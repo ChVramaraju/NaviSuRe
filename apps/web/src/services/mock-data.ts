@@ -48,8 +48,25 @@ export const MOCK_CONSENTS: ConsentRecord[] = [
     purpose: "ai_advisory",
     granted: true,
     updatedAt: SYNTHETIC_RETRIEVAL_TS,
-    version: "1.0.0-draft",
-    explanation: "Allow the unified AI advisor to explain calculations and retrieve policy evidence.",
+    version: "1.1.0-draft",
+    explanation:
+      "Allow the unified AI advisor to explain deterministic financial calculations, AI-assisted insurance recommendation trade-offs, per-recommendation Q&A, and retrieved policy evidence.",
+  },
+  {
+    purpose: "insurance_suitability_matching",
+    granted: false,
+    updatedAt: SYNTHETIC_RETRIEVAL_TS,
+    version: "1.1.0-draft",
+    explanation:
+      "Allow NaviSuRe to evaluate your submitted profile against documented insurance eligibility rules and suitability criteria for personalized product discovery and recommendations.",
+  },
+  {
+    purpose: "policy_document_intelligence",
+    granted: false,
+    updatedAt: SYNTHETIC_RETRIEVAL_TS,
+    version: "1.1.0-draft",
+    explanation:
+      "Allow NaviSuRe PolicyLens to ingest, extract, verify claims against, and explain your uploaded policy documents with evidence provenance.",
   },
   {
     purpose: "voice_calling",
@@ -57,6 +74,63 @@ export const MOCK_CONSENTS: ConsentRecord[] = [
     updatedAt: SYNTHETIC_RETRIEVAL_TS,
     version: "1.0.0-draft",
     explanation: "Voice calling remains disabled until explicit consent and verified provider readiness.",
+  },
+  {
+    purpose: "email_notifications",
+    granted: true,
+    updatedAt: SYNTHETIC_RETRIEVAL_TS,
+    version: "1.0.0-draft",
+    explanation: "Optional email updates for calculation snapshots, reminders, and review notes.",
+  },
+  {
+    purpose: "sms_notifications",
+    granted: false,
+    updatedAt: SYNTHETIC_RETRIEVAL_TS,
+    version: "1.0.0-draft",
+    explanation: "Optional SMS fallback alerts when email or in-app delivery is unavailable.",
+  },
+  {
+    purpose: "whatsapp_notifications",
+    granted: false,
+    updatedAt: SYNTHETIC_RETRIEVAL_TS,
+    version: "1.0.0-draft",
+    explanation: "WhatsApp notifications remain disabled until provider templates and compliance are verified.",
+  },
+];
+
+export interface SyntheticCustomerActivityItem {
+  id: string;
+  title: string;
+  category: "discovery" | "calculation" | "policylens" | "consent";
+  summary: string;
+  timestamp: string;
+  dataOrigin: "synthetic_demo";
+}
+
+export const SYNTHETIC_CUSTOMER_ACTIVITY: SyntheticCustomerActivityItem[] = [
+  {
+    id: "syn-act-1",
+    title: "Synthetic Discovery Snapshot Loaded",
+    category: "discovery",
+    summary: "Demo fixture profile at 85% completion with 2 missing confirmations flagged.",
+    timestamp: SYNTHETIC_RETRIEVAL_TS,
+    dataOrigin: "synthetic_demo",
+  },
+  {
+    id: "syn-act-2",
+    title: "Deterministic Needs Fixture Logged",
+    category: "calculation",
+    summary: "Fixture protection gap INR 1,83,50,000 computed by mock engine 0.0.0-f0-mock-fixture.",
+    timestamp: SYNTHETIC_RETRIEVAL_TS,
+    dataOrigin: "synthetic_demo",
+  },
+  {
+    id: "syn-act-3",
+    title: "PolicyLens Excerpt Flagged Unknown",
+    category: "policylens",
+    summary: "Job-loss claim on synthetic-sample-term-policy.pdf marked Unknown / Requires Human Review.",
+    timestamp: SYNTHETIC_RETRIEVAL_TS,
+    dataOrigin: "synthetic_demo",
   },
 ];
 

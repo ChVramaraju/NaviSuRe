@@ -4,6 +4,7 @@ import Link from "next/link";
 import { LocaleSwitcher } from "@/components/navigation/locale-switcher";
 import { ThemeToggle } from "@/components/navigation/theme-toggle";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { cn } from "@/lib/cn";
 import { PUBLIC_AUTH_LINKS, PUBLIC_SECTION_NAV } from "../content/navigation";
 import { useActiveSection } from "../hooks/useActiveSection";
@@ -11,13 +12,17 @@ import { MobileNavDrawer } from "./MobileNavDrawer";
 
 const SECTION_IDS = PUBLIC_SECTION_NAV.map((item) => item.id);
 
-/**
- * Sticky public navigation bar for `/` featuring the authoritative NSR emblem,
- * smooth section anchor links, integrated theme/locale controls, auth CTAs,
- * and an accessible Radix mobile navigation drawer.
- */
 export function PublicHeader() {
   const { activeId, isScrolled } = useActiveSection(SECTION_IDS, "hero");
+  const { m } = useAppMessages();
+
+  const navLabels: Record<string, string> = {
+    hero: m.landing.nav.home,
+    about: m.landing.nav.about,
+    features: m.landing.nav.features,
+    "how-it-works": m.landing.nav.howItWorks,
+    trust: m.landing.nav.trust,
+  };
 
   return (
     <header
@@ -37,28 +42,30 @@ export function PublicHeader() {
           <span aria-hidden="true">
             <BrandEmblem size="sm" priority />
           </span>
-          <span className="text-lg font-semibold tracking-tight text-foreground">NaviSuRe</span>
+          <span className="text-lg font-semibold tracking-tight text-foreground">{m.brand.name}</span>
         </Link>
 
         <nav
           aria-label="Public landing navigation"
-          className="hidden items-center gap-0.5 xl:flex 2xl:gap-1"
+          className="hidden min-w-0 overflow-hidden items-center gap-0.5 xl:flex 2xl:gap-1"
         >
           {PUBLIC_SECTION_NAV.map((item) => {
             const isActive = activeId === item.id;
+            const resolvedLabel = navLabels[item.id] ?? item.label;
             return (
               <a
                 key={item.id}
                 href={item.href}
+                title={resolvedLabel}
                 aria-current={isActive ? "location" : undefined}
                 className={cn(
-                  "whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors 2xl:px-2.5 2xl:text-sm",
+                  "truncate rounded-lg px-1.5 py-1.5 text-[12px] font-medium transition-colors min-[1400px]:px-2 min-[1400px]:text-[13px]",
                   isActive
                     ? "bg-elevated font-semibold text-foreground"
                     : "text-muted-foreground hover:bg-elevated/60 hover:text-foreground",
                 )}
               >
-                {item.label}
+                {resolvedLabel}
               </a>
             );
           })}
@@ -76,14 +83,14 @@ export function PublicHeader() {
             href={PUBLIC_AUTH_LINKS.signIn.href}
             className="hidden h-9 items-center justify-center whitespace-nowrap rounded-lg border border-border-interactive bg-surface px-3 text-sm font-medium text-foreground transition-colors hover:bg-elevated md:inline-flex"
           >
-            {PUBLIC_AUTH_LINKS.signIn.label}
+            {m.landing.nav.signIn}
           </Link>
 
           <Link
             href={PUBLIC_AUTH_LINKS.getStarted.href}
             className="hidden h-9 items-center justify-center whitespace-nowrap rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 sm:inline-flex"
           >
-            {PUBLIC_AUTH_LINKS.getStarted.label}
+            {m.landing.nav.getStarted}
           </Link>
 
           <div className="flex items-center xl:hidden">

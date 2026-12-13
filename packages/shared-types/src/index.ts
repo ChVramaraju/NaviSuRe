@@ -27,6 +27,8 @@ export interface AuthProviderCapabilities {
 export type ConsentPurpose =
   | "financial_analysis"
   | "ai_advisory"
+  | "insurance_suitability_matching"
+  | "policy_document_intelligence"
   | "voice_calling"
   | "email_notifications"
   | "sms_notifications"

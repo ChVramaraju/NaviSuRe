@@ -3,13 +3,12 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/landingMotion";
 
-/**
- * Section 9 — Final Call to Action: Calm brand-anchored closing invitation
- * over open ambient space linking directly into registration and sign-in routes.
- */
 export function FinalCtaSection() {
+  const { m } = useAppMessages();
+
   return (
     <section
       id="cta"
@@ -26,22 +25,21 @@ export function FinalCtaSection() {
 
           <EditorialReveal>
             <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-              Begin at Your Own Pace
+              {m.landing.finalCta.eyebrow}
             </p>
           </EditorialReveal>
 
           <HeadlineWordReveal
+            key={m.landing.finalCta.headline}
             as="h2"
             id="final-cta-heading"
-            text="Your family's financial future deserves thoughtful planning."
+            text={m.landing.finalCta.headline}
             className="mt-3 font-display text-[1.75rem] font-medium tracking-[-0.02em] text-foreground sm:text-4xl lg:leading-[1.14]"
           />
 
           <EditorialReveal>
             <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground">
-              Map your household responsibilities, explore transparent protection estimates, test
-              future possibilities with FutureShield, and read policy wording with clarity before
-              making any commitment.
+              {m.landing.finalCta.body}
             </p>
           </EditorialReveal>
 
@@ -51,7 +49,7 @@ export function FinalCtaSection() {
                 href="/register"
                 className="group inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
               >
-                Get Started
+                {m.landing.finalCta.primaryCta}
                 <ArrowRight
                   className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
                   aria-hidden="true"
@@ -61,7 +59,7 @@ export function FinalCtaSection() {
                 href="/login"
                 className="inline-flex h-11 items-center justify-center rounded-lg border border-border-interactive bg-surface px-6 text-sm font-medium text-foreground transition-colors hover:bg-elevated"
               >
-                Sign In
+                {m.landing.finalCta.secondaryCta}
               </Link>
             </div>
           </EditorialReveal>

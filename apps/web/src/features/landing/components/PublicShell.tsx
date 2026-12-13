@@ -2,20 +2,12 @@
 
 import { Info } from "lucide-react";
 import type { ReactNode } from "react";
-import { useSyncExternalStore } from "react";
 import { LOCALE_METADATA } from "@navisure/shared-config";
-import { useUiStore } from "@/stores/ui-store";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { AmbientNavigationCanvas } from "./AmbientNavigationCanvas";
 import { PublicFooter } from "./PublicFooter";
 import { PublicHeader } from "./PublicHeader";
 
-const emptySubscribe = () => () => {};
-
-/**
- * Dedicated public experience shell for `/` route group.
- * Layers the frozen F1.2.1 AmbientNavigationCanvas beneath sticky navigation,
- * transparent demonstration/locale disclosures, main public content, and footer.
- */
 export function PublicShell({
   children,
   serviceMode = "mock",
@@ -23,13 +15,7 @@ export function PublicShell({
   children: ReactNode;
   serviceMode?: "mock" | "live";
 }) {
-  const locale = useUiStore((state) => state.locale);
-  const hydrated = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false,
-  );
-  const activeLocale = hydrated ? locale : "en";
+  const { locale: activeLocale, m } = useAppMessages();
   const localeMeta = LOCALE_METADATA[activeLocale];
 
   return (
@@ -42,7 +28,7 @@ export function PublicShell({
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:text-primary-foreground"
       >
-        Skip to main content
+        {m.common.skipToContent}
       </a>
 
       <div
@@ -55,16 +41,14 @@ export function PublicShell({
             <Info className="h-3.5 w-3.5 shrink-0 text-primary dark:text-accent" aria-hidden="true" />
             <span>
               <strong className="font-medium text-foreground">
-                {serviceMode === "live" ? "Live Preview:" : "Interactive Demonstration:"}
+                {serviceMode === "live" ? m.landing.demoBannerLive : m.landing.demoBannerPrefix}
               </strong>{" "}
-              Illustrative scenarios and synthetic demonstration fixtures for protection guidance —
-              not live insurer quotes or regulated advice.
+              {m.landing.demoBannerBody}
             </span>
           </div>
-          {localeMeta.parityStatus === "planned" ? (
-            <span className="font-medium text-foreground">
-              {localeMeta.nativeName} ({localeMeta.englishName}) translation rolls out in Stage F5 —
-              English baseline displayed.
+          {localeMeta.parityStatus !== "baseline" ? (
+            <span className="font-medium text-foreground" data-testid="locale-active-notice">
+              {localeMeta.nativeName} ({localeMeta.englishName}) — {m.common.regulatoryTranslationNote}
             </span>
           ) : null}
         </div>

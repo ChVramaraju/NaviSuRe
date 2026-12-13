@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { AppShell } from "@/components/layout/app-shell";
+import { AdminWorkspaceShell } from "@/features/admin-portal/components/AdminWorkspaceShell";
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
-  return <AppShell sectionLabel="Admin & Operations">{children}</AppShell>;
+  return <AdminWorkspaceShell>{children}</AdminWorkspaceShell>;
 }

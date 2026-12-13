@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { HOW_IT_WORKS_STEPS } from "../content/landingContent";
 import { EDITORIAL_EASE, EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/landingMotion";
 import { cn } from "@/lib/cn";
@@ -11,6 +12,7 @@ import { cn } from "@/lib/cn";
  * featuring an animated progress track, smooth step transitions, and mobile timeline.
  */
 export function HowItWorksSection() {
+  const { m } = useAppMessages();
   const [activeIndex, setActiveIndex] = useState(0);
   const prefersReduced = useReducedMotion();
   const current = HOW_IT_WORKS_STEPS[activeIndex] ?? HOW_IT_WORKS_STEPS[0]!;
@@ -26,18 +28,19 @@ export function HowItWorksSection() {
         <SectionStagger className="max-w-2xl space-y-3">
           <EditorialReveal>
             <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-              Guided Progression
+              {m.landing.howItWorks.eyebrow}
             </p>
           </EditorialReveal>
           <HeadlineWordReveal
+            key={m.landing.howItWorks.headline}
             as="h2"
             id="how-it-works-heading"
-            text="Five structured steps from financial clarity to confident decisions."
+            text={m.landing.howItWorks.headline}
             className="font-display text-[1.75rem] font-medium tracking-[-0.02em] text-foreground sm:text-4xl lg:leading-[1.14]"
           />
           <EditorialReveal>
             <p className="text-base leading-relaxed text-muted-foreground">
-              Every step preserves your assumptions cleanly so nothing feels hurried or opaque.
+              {m.landing.howItWorks.body}
             </p>
           </EditorialReveal>
         </SectionStagger>

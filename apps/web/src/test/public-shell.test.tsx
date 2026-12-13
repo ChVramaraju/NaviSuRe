@@ -88,7 +88,7 @@ describe("Stage F1.2.2 PublicShell, PublicHeader, MobileNavDrawer & PublicFooter
 
     await user.selectOptions(within(drawer).getByLabelText("Language"), "hi");
     expect(useUiStore.getState().locale).toBe("hi");
-    expect(screen.getByText(/English baseline displayed/i)).toBeInTheDocument();
+    expect(screen.getByTestId("locale-active-notice")).toHaveTextContent(/हिन्दी|Hindi/i);
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

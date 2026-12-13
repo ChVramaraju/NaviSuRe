@@ -1,20 +1,28 @@
+"use client";
+
 import Link from "next/link";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { PUBLIC_AUTH_LINKS, PUBLIC_SECTION_NAV } from "../content/navigation";
 
-const CAPABILITY_ANCHORS = [
-  { href: "/#features", label: "Financial Discovery & Needs" },
-  { href: "/#futureshield", label: "FutureShield Scenario Simulator" },
-  { href: "/#policylens", label: "PolicyLens Clause Evaluator" },
-  { href: "/#advisor-connect", label: "Human Advisor Support" },
-] as const;
-
-/**
- * Refined visitor-facing public footer presenting NaviSuRe brand identity,
- * verified navigation links, core capability anchors, and an unobtrusive
- * non-insurer transparency note without internal roadmap cards or dead links.
- */
 export function PublicFooter() {
+  const { m } = useAppMessages();
+
+  const navLabels: Record<string, string> = {
+    hero: m.landing.nav.home,
+    about: m.landing.nav.about,
+    features: m.landing.nav.features,
+    "how-it-works": m.landing.nav.howItWorks,
+    trust: m.landing.nav.trust,
+  };
+
+  const capabilityAnchors = [
+    { href: "/#features", label: m.landing.footer.capFinancial },
+    { href: "/#futureshield", label: m.landing.footer.capFutureShield },
+    { href: "/#policylens", label: m.landing.footer.capPolicyLens },
+    { href: "/#advisor-connect", label: m.landing.footer.capAdvisors },
+  ] as const;
+
   return (
     <footer className="relative z-10 border-t border-border bg-surface text-foreground">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:py-14">
@@ -25,20 +33,20 @@ export function PublicFooter() {
                 <BrandEmblem size="md" />
               </span>
               <div>
-                <p className="text-base font-semibold tracking-tight text-foreground">NaviSuRe</p>
-                <p className="text-xs font-medium text-muted-foreground">Navigation + Assurance</p>
+                <p className="text-base font-semibold tracking-tight text-foreground">
+                  {m.brand.name}
+                </p>
+                <p className="text-xs font-medium text-muted-foreground">{m.brand.subtitle}</p>
               </div>
             </div>
             <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
-              An intelligent life-insurance needs finder and digital advisory platform helping
-              families evaluate protection gaps, understand policy wording, and prepare confident
-              conversations.
+              {m.landing.footer.desc}
             </p>
           </div>
 
           <div className="space-y-3 md:col-span-3">
             <h2 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Navigate
+              {m.landing.footer.navigateTitle}
             </h2>
             <ul className="space-y-2 text-sm">
               {PUBLIC_SECTION_NAV.map((item) => (
@@ -47,7 +55,7 @@ export function PublicFooter() {
                     href={item.href}
                     className="inline-block text-muted-foreground transition-colors hover:text-foreground"
                   >
-                    {item.label}
+                    {navLabels[item.id] ?? item.label}
                   </a>
                 </li>
               ))}
@@ -56,7 +64,7 @@ export function PublicFooter() {
                   href={PUBLIC_AUTH_LINKS.signIn.href}
                   className="inline-block font-medium text-foreground underline decoration-border-interactive underline-offset-4 transition-colors hover:text-primary dark:hover:text-accent"
                 >
-                  {PUBLIC_AUTH_LINKS.signIn.label}
+                  {m.landing.nav.signIn}
                 </Link>
               </li>
               <li>
@@ -64,7 +72,7 @@ export function PublicFooter() {
                   href={PUBLIC_AUTH_LINKS.getStarted.href}
                   className="inline-block font-semibold text-primary underline decoration-primary/40 underline-offset-4 transition-opacity hover:opacity-85 dark:text-accent dark:decoration-accent/50"
                 >
-                  {PUBLIC_AUTH_LINKS.getStarted.label}
+                  {m.landing.nav.getStarted}
                 </Link>
               </li>
             </ul>
@@ -72,10 +80,10 @@ export function PublicFooter() {
 
           <div className="space-y-3 md:col-span-4">
             <h2 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Capabilities &amp; Transparency
+              {m.landing.footer.capabilitiesTitle}
             </h2>
             <ul className="space-y-2 text-sm">
-              {CAPABILITY_ANCHORS.map((item) => (
+              {capabilityAnchors.map((item) => (
                 <li key={item.href}>
                   <Link
                     href={item.href}
@@ -87,19 +95,14 @@ export function PublicFooter() {
               ))}
             </ul>
             <p className="border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
-              NaviSuRe does not underwrite or sell insurance policies. Interactive calculations and
-              sample policy excerpts on this page are illustrative only; dedicated educational guides,
-              privacy policy, and terms documents publish separately before public launch.
+              {m.landing.footer.disclaimer}
             </p>
           </div>
         </div>
 
         <div className="mt-10 flex flex-col gap-2 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <p>NaviSuRe · Team SyNtRax · ZENITH 2K26 · BFSI-02</p>
-          <p>
-            Illustrative demonstration environment — not live insurer offerings or personalized
-            financial advice.
-          </p>
+          <p>{m.landing.footer.teamLine}</p>
+          <p>{m.landing.footer.bottomNote}</p>
         </div>
       </div>
     </footer>

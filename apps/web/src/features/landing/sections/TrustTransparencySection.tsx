@@ -1,14 +1,13 @@
 "use client";
 
 import { CheckCircle2, ShieldCheck } from "lucide-react";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { TRUST_COMMITMENTS } from "../content/landingContent";
 import { EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/landingMotion";
 
-/**
- * Section 7 — Trust, Transparency and Responsible Guidance: Staggered editorial
- * ledger paired with explicit product-honesty boundaries over open ambient space.
- */
 export function TrustTransparencySection() {
+  const { m } = useAppMessages();
+
   return (
     <section
       id="trust"
@@ -20,21 +19,21 @@ export function TrustTransparencySection() {
           <SectionStagger className="space-y-4 lg:col-span-7">
             <EditorialReveal>
               <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-                Transparency &amp; Responsible Guidance
+                {m.landing.trust.eyebrow}
               </p>
             </EditorialReveal>
             <HeadlineWordReveal
+              key={m.landing.trust.headline}
               as="h2"
               id="trust-heading"
-              text="Built to explain assumptions openly — never to pressure a decision."
+              text={m.landing.trust.headline}
               className="font-display text-[1.75rem] font-medium tracking-[-0.02em] text-foreground sm:text-4xl lg:leading-[1.14]"
             />
           </SectionStagger>
 
           <EditorialReveal standalone delay={0.12} className="lg:col-span-5">
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Trust in financial guidance requires clear boundaries: what calculations mean, where
-              exclusions sit, and where human review is mandatory.
+              {m.landing.trust.body}
             </p>
           </EditorialReveal>
         </div>
@@ -69,14 +68,10 @@ export function TrustTransparencySection() {
               />
               <div className="space-y-1.5 text-sm">
                 <h3 className="font-semibold text-foreground">
-                  Product Honesty &amp; Scope Disclosure
+                  {m.landing.trust.disclosureTitle}
                 </h3>
                 <p className="leading-relaxed text-muted-foreground">
-                  NaviSuRe does not publish invented customer counts, fabricated reviews, paid
-                  rankings, or unverified insurer logos. Interactive previews on this page use
-                  illustrative sample data; personalized discovery, recommendation pipelines,
-                  PolicyLens document uploads, and advisor scheduling connect progressively across
-                  account workspaces.
+                  {m.landing.trust.disclosureBody}
                 </p>
               </div>
             </div>

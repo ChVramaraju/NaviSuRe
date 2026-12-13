@@ -3,14 +3,13 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { ProtectionBridgeVisual } from "../components/ProtectionBridgeVisual";
 import { EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/landingMotion";
 
-/**
- * Section 1 — Hero: Immediate plain-language family protection narrative
- * with coordinated word-by-word typography reveal over the continuous ambient field.
- */
 export function HeroSection() {
+  const { m } = useAppMessages();
+
   return (
     <section
       id="hero"
@@ -25,25 +24,24 @@ export function HeroSection() {
                 <BrandEmblem size="sm" priority />
               </span>
               <span className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-                NaviSuRe · Navigation + Assurance
+                {m.landing.hero.badge}
               </span>
             </div>
           </EditorialReveal>
 
           <HeadlineWordReveal
+            key={m.landing.hero.headline}
             as="h1"
             id="hero-heading"
             immediate
             delay={0.08}
-            text="Protect What Matters. Understand What Comes Next."
+            text={m.landing.hero.headline}
             className="font-display text-4xl font-medium tracking-[-0.025em] text-foreground sm:text-5xl lg:text-[3.5rem] lg:leading-[1.06]"
           />
 
           <EditorialReveal immediate delay={0.22}>
             <p className="max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-              NaviSuRe helps individuals and families map financial responsibilities, estimate life
-              protection gaps transparently, stress-test future changes with FutureShield, inspect
-              policy clauses with PolicyLens, and connect with human advisors when needed.
+              {m.landing.hero.subtitle}
             </p>
           </EditorialReveal>
 
@@ -53,7 +51,7 @@ export function HeroSection() {
                 href="/register"
                 className="group inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground transition-all hover:opacity-92"
               >
-                Get Started
+                {m.landing.hero.primaryCta}
                 <ArrowRight
                   className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
                   aria-hidden="true"
@@ -63,15 +61,14 @@ export function HeroSection() {
                 href="/#how-it-works"
                 className="inline-flex h-11 items-center justify-center rounded-lg border border-border-interactive bg-surface/90 px-5 text-sm font-medium text-foreground transition-colors hover:bg-elevated"
               >
-                Explore How It Works
+                {m.landing.hero.secondaryCta}
               </Link>
             </div>
           </EditorialReveal>
 
           <EditorialReveal immediate delay={0.38}>
             <p className="max-w-lg border-l-2 border-accent pl-3.5 text-xs leading-relaxed text-muted-foreground">
-              An independent discovery and advisory platform — NaviSuRe does not underwrite, issue,
-              or guarantee insurance policies.
+              {m.landing.hero.disclaimer}
             </p>
           </EditorialReveal>
         </SectionStagger>

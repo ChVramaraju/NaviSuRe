@@ -4,6 +4,7 @@ import { ArrowRight, Users } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import {
   EDITORIAL_EASE,
   EditorialReveal,
@@ -38,6 +39,7 @@ const ADVISOR_CONVERSATION_TOPICS = [
  * switching over translucent warm surface preserving ambient continuity.
  */
 export function AdvisorConnectionSection() {
+  const { m } = useAppMessages();
   const [topicId, setTopicId] = useState<string>(ADVISOR_CONVERSATION_TOPICS[0]!.id);
   const prefersReduced = useReducedMotion();
   const topic =
@@ -54,20 +56,19 @@ export function AdvisorConnectionSection() {
         <SectionStagger className="space-y-5 lg:col-span-6">
           <EditorialReveal>
             <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-              Human Advisory Support
+              {m.landing.advisorConnect.eyebrow}
             </p>
           </EditorialReveal>
           <HeadlineWordReveal
+            key={m.landing.advisorConnect.headline}
             as="h2"
             id="advisor-connect-heading"
-            text="Digital clarity paired with human conversation whenever you want it."
+            text={m.landing.advisorConnect.headline}
             className="font-display text-[1.75rem] font-medium tracking-[-0.02em] text-foreground sm:text-4xl lg:leading-[1.14]"
           />
           <EditorialReveal>
             <p className="text-base leading-relaxed text-muted-foreground">
-              Intelligent tools organize numbers and clauses, while important family decisions
-              often benefit from talking things through with a human advisor. When you choose to
-              share context, your advisor conversation begins organized — not from scratch.
+              {m.landing.advisorConnect.body}
             </p>
           </EditorialReveal>
 
@@ -77,7 +78,7 @@ export function AdvisorConnectionSection() {
                 href="/register?intent=advisor"
                 className="group inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
               >
-                Connect With an Advisor
+                {m.landing.advisorConnect.cta}
                 <ArrowRight
                   className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
                   aria-hidden="true"

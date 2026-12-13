@@ -1,7 +1,9 @@
 import { cookies } from "next/headers";
 import { getRequestConfig } from "next-intl/server";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "@navisure/shared-config";
-import enMessages from "../../messages/en.json";
+import { LOCALE_MESSAGES } from "./messages";
+
+export { LOCALE_MESSAGES };
 
 export default getRequestConfig(async () => {
   const cookieStore = await cookies();
@@ -9,9 +11,8 @@ export default getRequestConfig(async () => {
   const locale: SupportedLocale =
     requested && SUPPORTED_LOCALES.includes(requested) ? requested : "en";
 
-  // Stage F0 loads English baseline messages and surfaces parity notice for non-en locales until F5.
   return {
     locale,
-    messages: enMessages,
+    messages: LOCALE_MESSAGES[locale] ?? LOCALE_MESSAGES.en,
   };
 });

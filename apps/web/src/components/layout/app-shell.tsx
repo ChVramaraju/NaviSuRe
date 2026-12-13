@@ -1,16 +1,19 @@
+"use client";
+
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { LocaleSwitcher } from "@/components/navigation/locale-switcher";
 import { ThemeToggle } from "@/components/navigation/theme-toggle";
 import { SyntheticNoticeBanner } from "@/components/shared/synthetic-notice-banner";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { getServiceMode } from "@/services/service-provider";
 
 const SHELL_NAV_LINKS = [
-  { href: "/", label: "Public" },
-  { href: "/login", label: "Auth" },
-  { href: "/dashboard", label: "Customer" },
-  { href: "/advisor/dashboard", label: "Advisor" },
-  { href: "/admin", label: "Admin" },
+  { href: "/", key: "home" },
+  { href: "/login", key: "signIn" },
+  { href: "/dashboard", key: "dashboard" },
+  { href: "/advisor/dashboard", key: "advisors" },
+  { href: "/admin", key: "admin" },
 ] as const;
 
 export function AppShell({
@@ -20,24 +23,40 @@ export function AppShell({
   children: ReactNode;
   sectionLabel: string;
 }) {
+  const { m } = useAppMessages();
   const serviceMode = getServiceMode();
 
+  const labelForNav = (key: (typeof SHELL_NAV_LINKS)[number]["key"]) => {
+    switch (key) {
+      case "home":
+        return m.navigation.public;
+      case "signIn":
+        return m.navigation.auth;
+      case "dashboard":
+        return m.navigation.customer;
+      case "advisors":
+        return m.navigation.advisor;
+      case "admin":
+        return m.navigation.admin;
+    }
+  };
+
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground">
+    <div className="relative z-0 flex min-h-screen flex-col bg-background text-foreground">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:text-primary-foreground"
       >
-        Skip to main content
+        {m.common.skipToContent}
       </a>
 
       <SyntheticNoticeBanner serviceMode={serviceMode} />
 
-      <header className="border-b border-border bg-surface">
+      <header className="relative z-10 border-b border-border bg-surface">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <Link href="/" className="text-base font-semibold tracking-tight text-foreground">
-              NaviSuRe
+              {m.brand.name}
             </Link>
             <span className="text-xs text-muted-foreground">/ {sectionLabel}</span>
           </div>
@@ -49,7 +68,7 @@ export function AppShell({
                 href={item.href}
                 className="rounded-md px-2.5 py-1 text-xs font-medium text-foreground hover:bg-elevated"
               >
-                {item.label}
+                {labelForNav(item.key)}
               </Link>
             ))}
           </nav>
@@ -65,10 +84,10 @@ export function AppShell({
         {children}
       </main>
 
-      <footer className="border-t border-border bg-surface px-4 py-4 text-xs text-muted-foreground sm:px-6">
+      <footer className="relative z-10 border-t border-border bg-surface px-4 py-4 text-xs text-muted-foreground sm:px-6">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
           <span>NaviSuRe · Team SyNtRax · ZENITH 2K26 · BFSI-02</span>
-          <span>Stage F0 Foundation Shell · WCAG 2.2 AA Target</span>
+          <span>NaviSuRe Workspace Shell · WCAG 2.2 AA Target</span>
         </div>
       </footer>
     </div>

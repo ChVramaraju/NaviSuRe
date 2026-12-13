@@ -1,13 +1,12 @@
 "use client";
 
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { PolicyLensPreview } from "../components/PolicyLensPreview";
 import { EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/landingMotion";
 
-/**
- * Section 5 — PolicyLens: Document intelligence showcase revealing source
- * excerpts alongside plain-language interpretation over open ambient canvas.
- */
 export function PolicyLensSection() {
+  const { m } = useAppMessages();
+
   return (
     <section
       id="policylens"
@@ -19,22 +18,21 @@ export function PolicyLensSection() {
           <SectionStagger className="space-y-4 lg:col-span-7">
             <EditorialReveal>
               <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-                PolicyLens · Independent Document Understanding
+                {m.landing.policylens.eyebrow}
               </p>
             </EditorialReveal>
             <HeadlineWordReveal
+              key={m.landing.policylens.headline}
               as="h2"
               id="policylens-heading"
-              text="Understand what a policy actually offers, excludes, and expects from you."
+              text={m.landing.policylens.headline}
               className="font-display text-[1.75rem] font-medium tracking-[-0.02em] text-foreground sm:text-4xl lg:leading-[1.14]"
             />
           </SectionStagger>
 
           <EditorialReveal standalone delay={0.12} className="lg:col-span-5">
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Before choosing coverage, headline payout amounts never tell the full story.
-              PolicyLens separates verbatim wording from plain-language explanation and flags
-              ambiguous text as requiring human review rather than guessing.
+              {m.landing.policylens.body}
             </p>
           </EditorialReveal>
         </div>

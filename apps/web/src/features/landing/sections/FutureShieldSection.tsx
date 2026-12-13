@@ -1,13 +1,12 @@
 "use client";
 
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { FutureShieldPreview } from "../components/FutureShieldPreview";
 import { EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/landingMotion";
 
-/**
- * Section 4 — FutureShield: Unified ADR-001 translucent architectural showcase
- * highlighting hypothetical scenario simulation across both Light and Dark themes.
- */
 export function FutureShieldSection() {
+  const { m } = useAppMessages();
+
   return (
     <section
       id="futureshield"
@@ -19,32 +18,27 @@ export function FutureShieldSection() {
           <SectionStagger className="space-y-4 lg:col-span-7">
             <EditorialReveal>
               <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-                FutureShield · Scenario Sensitivity
+                {m.landing.futureshield.eyebrow}
               </p>
             </EditorialReveal>
             <HeadlineWordReveal
+              key={m.landing.futureshield.headline}
               as="h2"
               id="futureshield-heading"
-              text="See the possibilities before life changes test your plan."
+              text={m.landing.futureshield.headline}
               className="font-display text-[1.75rem] font-medium tracking-[-0.02em] text-foreground sm:text-4xl lg:leading-[1.14]"
             />
             <EditorialReveal>
               <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
-                &ldquo;What happens to my family&apos;s financial future if my income stops or an
-                unexpected responsibility appears?&rdquo; FutureShield helps families explore
-                hypothetical income disruption, education costs, and living-expense shifts — calmly
-                and honestly, without claiming to predict the future.
+                {m.landing.futureshield.body}
               </p>
             </EditorialReveal>
           </SectionStagger>
 
           <EditorialReveal standalone delay={0.14} className="lg:col-span-5">
             <div className="rounded-xl border border-border bg-card/90 p-4 text-xs leading-relaxed text-muted-foreground shadow-xs">
-              <p className="font-semibold text-foreground">Preparedness Without Promises</p>
-              <p className="mt-1">
-                Sensitivity outputs examine how shortfalls and monthly budget margins move under
-                hypothetical stress; they never promise crisis-proof premium affordability.
-              </p>
+              <p className="font-semibold text-foreground">{m.landing.futureshield.calloutTitle}</p>
+              <p className="mt-1">{m.landing.futureshield.calloutBody}</p>
             </div>
           </EditorialReveal>
         </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { ABOUT_FAMILY_QUESTIONS } from "../content/landingContent";
 import { EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/landingMotion";
 
@@ -8,6 +9,8 @@ import { EditorialReveal, HeadlineWordReveal, SectionStagger } from "../motion/l
  * ambient canvas continuity while pairing sticky thesis copy with inquiry rows.
  */
 export function AboutSection() {
+  const { m } = useAppMessages();
+
   return (
     <section
       id="about"
@@ -19,31 +22,28 @@ export function AboutSection() {
           <SectionStagger className="space-y-5 lg:sticky lg:top-24">
             <EditorialReveal>
               <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase dark:text-accent">
-                Why NaviSuRe Exists
+                {m.landing.about.eyebrow}
               </p>
             </EditorialReveal>
 
             <HeadlineWordReveal
+              key={m.landing.about.headline}
               as="h2"
               id="about-heading"
-              text="Life protection starts with your family's reality — not a generic multiplier."
+              text={m.landing.about.headline}
               className="font-display text-[1.75rem] font-medium tracking-[-0.02em] text-foreground sm:text-4xl lg:leading-[1.14]"
             />
 
             <EditorialReveal>
               <p className="text-base leading-relaxed text-muted-foreground">
-                Most people recognize that life insurance matters, yet struggle with scattered
-                terms, arbitrary &ldquo;10× salary&rdquo; shortcuts, and dense policy brochures.
-                Choosing protection responsibly starts by organizing your household&apos;s
-                obligations, savings, and affordability first.
+                {m.landing.about.body}
               </p>
             </EditorialReveal>
 
             <EditorialReveal>
               <div className="rounded-xl border border-border bg-card/90 p-4 text-xs leading-relaxed text-muted-foreground shadow-xs">
-                <strong className="font-semibold text-foreground">Navigation + Assurance:</strong>{" "}
-                Navigation brings financial structure to life decisions; Assurance turns policy
-                clauses and protection assumptions into clear evidence you can verify.
+                <strong className="font-semibold text-foreground">{m.landing.about.calloutTitle}</strong>{" "}
+                {m.landing.about.calloutBody}
               </div>
             </EditorialReveal>
           </SectionStagger>

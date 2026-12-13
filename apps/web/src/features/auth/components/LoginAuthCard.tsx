@@ -21,6 +21,7 @@ import type { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { useAppMessages } from "@/i18n/useAppMessages";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { MOCK_AUTH_CAPABILITIES } from "@/services/mock-data";
 import { getNaviSureService } from "@/services/service-provider";
@@ -37,6 +38,7 @@ interface AuthStatusFeedback {
 }
 
 export function LoginAuthCard() {
+  const { locale, m } = useAppMessages();
   const [modeTab, setModeTab] = useState<AuthModeTab>("password");
   const [showPassword, setShowPassword] = useState(false);
   const [showRecoveryHint, setShowRecoveryHint] = useState(false);
@@ -270,10 +272,10 @@ export function LoginAuthCard() {
         </div>
 
         <h1 className="font-display text-2xl font-medium tracking-tight text-foreground sm:text-[1.75rem]">
-          Sign in to NaviSuRe
+          {m.auth.login.title}
         </h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Continue your family protection analysis, PolicyLens review, or advisor session.
+          {m.auth.login.subtitle}
         </p>
       </CardHeader>
 
@@ -300,7 +302,7 @@ export function LoginAuthCard() {
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            Email &amp; Password
+            {locale === "en" ? "Email & Password" : m.auth.login.passwordTab}
           </button>
           <button
             type="button"
@@ -318,7 +320,7 @@ export function LoginAuthCard() {
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            Verification Code
+            {m.auth.login.otpTab}
           </button>
         </div>
 
@@ -334,7 +336,7 @@ export function LoginAuthCard() {
           >
             <div className="space-y-1.5">
               <label htmlFor="login-email" className="block text-xs font-medium text-foreground">
-                Email address
+                {m.auth.login.emailLabel}
               </label>
               <div className="relative">
                 <Mail
@@ -367,7 +369,7 @@ export function LoginAuthCard() {
                   htmlFor="login-password"
                   className="block text-xs font-medium text-foreground"
                 >
-                  Password
+                  {m.auth.login.passwordLabel}
                 </label>
                 <button
                   type="button"
@@ -376,7 +378,7 @@ export function LoginAuthCard() {
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline dark:text-accent"
                 >
                   <HelpCircle className="h-3 w-3" aria-hidden="true" />
-                  <span>Forgot password?</span>
+                  <span>{locale === "en" ? "Forgot password?" : m.auth.login.forgotLink}</span>
                 </button>
               </div>
               <div className="relative">
@@ -420,9 +422,25 @@ export function LoginAuthCard() {
                 </p>
               ) : null}
               {showRecoveryHint ? (
-                <div className="rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-muted-foreground">
-                  Password reset flows activate when Supabase email delivery is connected, or sign
-                  in using the Verification Code tab.
+                <div className="rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-muted-foreground space-y-1">
+                  <p>
+                    Password reset flows activate when Supabase email delivery is connected, or sign
+                    in using the Verification Code tab.
+                  </p>
+                  <div className="flex flex-wrap gap-3 pt-0.5 font-semibold">
+                    <Link
+                      href="/forgot-password"
+                      className="text-primary underline underline-offset-2 dark:text-accent"
+                    >
+                      Open Recovery Page →
+                    </Link>
+                    <Link
+                      href="/verify-otp"
+                      className="text-primary underline underline-offset-2 dark:text-accent"
+                    >
+                      Standalone OTP Verification →
+                    </Link>
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -433,7 +451,11 @@ export function LoginAuthCard() {
               disabled={passwordForm.formState.isSubmitting}
               className="w-full"
             >
-              {passwordForm.formState.isSubmitting ? "Verifying..." : "Sign In with Email"}
+              {passwordForm.formState.isSubmitting
+                ? "..."
+                : locale === "en"
+                  ? "Sign In with Email"
+                  : m.auth.login.submit}
             </Button>
           </form>
         ) : (
@@ -587,7 +609,7 @@ export function LoginAuthCard() {
               d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2 8 2 4.55 4.28 2.87 7.62l3.41 2.64C7.09 7.85 9.34 6.05 12 6.05z"
             />
           </svg>
-          <span>{oauthBusy ? "Connecting to Google..." : "Continue with Google"}</span>
+          <span>{oauthBusy ? "..." : m.auth.login.googleCta}</span>
         </Button>
 
         {/* Honest submission / capability status banner */}
@@ -628,7 +650,7 @@ export function LoginAuthCard() {
         <div className="border-t border-border pt-3 text-center text-xs text-muted-foreground">
           <span>New to NaviSuRe? </span>
           <Link href="/register" className="font-semibold text-primary hover:underline dark:text-accent">
-            Create an account
+            {m.auth.login.registerLink}
           </Link>
         </div>
       </CardContent>

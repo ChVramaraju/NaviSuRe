@@ -42,16 +42,17 @@ test("Stage F0 shell routes render cleanly across viewports, themes, and synthet
   await expect(page.getByRole("heading", { level: 1, name: "Sign in to NaviSuRe" })).toBeVisible();
 
   await page.goto("/register");
-  await expect(page.getByText("Registration & Privacy Notice Shell")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Create your NaviSuRe account" })).toBeVisible();
 
   await page.goto("/dashboard");
-  await expect(page.getByText("Customer Workspace Foundation")).toBeVisible();
+  await expect(page.getByTestId("customer-dashboard-grid")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /Welcome back,/i })).toBeVisible();
 
   await page.goto("/advisor/dashboard");
-  await expect(page.getByText("Advisor Portal Foundation")).toBeVisible();
+  await expect(page.getByTestId("advisor-dashboard-page")).toBeVisible();
 
   await page.goto("/admin");
-  await expect(page.getByText("Administrator & Operations Foundation")).toBeVisible();
+  await expect(page.getByTestId("admin-command-centre-page")).toBeVisible();
 
   // Verify mobile viewport responsiveness (no horizontal overflow)
   await page.setViewportSize({ width: 390, height: 844 });

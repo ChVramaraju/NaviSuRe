@@ -75,12 +75,14 @@ test.describe("Stage F2 Login Experience (/login)", () => {
     // Light Mode theme switch + axe scan
     await page.getByRole("button", { name: "Light" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.waitForTimeout(250);
     const lightAxe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
     expect(lightAxe.violations).toEqual([]);
 
     // Dark Mode theme switch + axe scan
     await page.getByRole("button", { name: "Dark" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.waitForTimeout(250);
     const darkAxe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
     expect(darkAxe.violations).toEqual([]);
 

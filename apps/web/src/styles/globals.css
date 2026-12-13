@@ -53,3 +53,40 @@
     }
   }
 }
+
+@layer utilities {
+  .nsr-scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .nsr-scrollbar-none::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  /* Minimal theme-aware thin scrollbar (transparent track, subtle champagne thumb) */
+  .nsr-scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(216, 185, 145, 0.28) transparent;
+  }
+
+  .nsr-scrollbar-thin::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  .nsr-scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .nsr-scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: rgba(216, 185, 145, 0.24);
+    border-radius: 9999px;
+  }
+
+  .nsr-scrollbar-thin:hover::-webkit-scrollbar-thumb {
+    background-color: rgba(216, 185, 145, 0.48);
+  }
+}

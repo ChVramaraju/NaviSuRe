@@ -44,7 +44,7 @@ test.describe("Stage F1.2.2 Public Landing Shell", () => {
     await page.goto("/");
     await page.locator("header").getByRole("link", { name: "Get Started" }).click();
     await expect(page).toHaveURL(/\/register$/);
-    await expect(page.getByText("Registration & Privacy Notice Shell")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Create your NaviSuRe account" })).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
@@ -78,7 +78,7 @@ test.describe("Stage F1.2.2 Public Landing Shell", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
     await drawer.getByLabel("Language").selectOption("hi");
-    await expect(page.getByText(/English baseline displayed/i)).toBeVisible();
+    await expect(page.getByTestId("locale-active-notice")).toContainText(/हिन्दी|Hindi/i);
 
     const drawerAxe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
     expect(drawerAxe.violations).toEqual([]);

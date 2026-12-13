@@ -1,28 +1,23 @@
 "use client";
 
 import { Monitor, Moon, Sun } from "lucide-react";
-import { useSyncExternalStore } from "react";
 import type { ThemePreference } from "@navisure/shared-types";
-import { useUiStore } from "@/stores/ui-store";
+import { useAppMessages, useIsHydrated } from "@/i18n/useAppMessages";
 import { cn } from "@/lib/cn";
-
-const OPTIONS: Array<{ value: ThemePreference; label: string; Icon: typeof Sun }> = [
-  { value: "light", label: "Light", Icon: Sun },
-  { value: "dark", label: "Dark", Icon: Moon },
-  { value: "system", label: "System", Icon: Monitor },
-];
-
-const emptySubscribe = () => () => {};
+import { useUiStore } from "@/stores/ui-store";
 
 export function ThemeToggle() {
   const theme = useUiStore((state) => state.theme);
   const setTheme = useUiStore((state) => state.setTheme);
-  const hydrated = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false,
-  );
+  const hydrated = useIsHydrated();
+  const { m } = useAppMessages();
   const activeTheme: ThemePreference = hydrated ? theme : "system";
+
+  const options: Array<{ value: ThemePreference; label: string; Icon: typeof Sun }> = [
+    { value: "light", label: m.common.theme.light, Icon: Sun },
+    { value: "dark", label: m.common.theme.dark, Icon: Moon },
+    { value: "system", label: m.common.theme.system, Icon: Monitor },
+  ];
 
   return (
     <div
@@ -30,7 +25,7 @@ export function ThemeToggle() {
       aria-label="Theme preference"
       className="inline-flex items-center rounded-lg border border-border-interactive bg-surface p-0.5"
     >
-      {OPTIONS.map(({ value, label, Icon }) => {
+      {options.map(({ value, label, Icon }) => {
         const active = activeTheme === value;
         return (
           <button

@@ -1,9 +1,10 @@
 "use client";
 
 import { Globe, Menu, Monitor, Moon, Sun, X } from "lucide-react";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import Link from "next/link";
 import { Dialog } from "radix-ui";
-import { useState, useSyncExternalStore } from "react";
+import { useContext, useState } from "react";
 import {
   LOCALE_METADATA,
   SUPPORTED_LOCALES,
@@ -11,6 +12,7 @@ import {
 } from "@navisure/shared-config";
 import type { ThemePreference } from "@navisure/shared-types";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
+import { useAppMessages, useIsHydrated } from "@/i18n/useAppMessages";
 import { cn } from "@/lib/cn";
 import { useUiStore } from "@/stores/ui-store";
 import {
@@ -19,45 +21,45 @@ import {
   type PublicSectionNavItem,
 } from "../content/navigation";
 
-const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; Icon: typeof Sun }> = [
-  { value: "light", label: "Light", Icon: Sun },
-  { value: "dark", label: "Dark", Icon: Moon },
-  { value: "system", label: "System", Icon: Monitor },
-];
-
-const emptySubscribe = () => () => {};
-
 export interface MobileNavDrawerProps {
   activeSectionId: string;
   navItems?: readonly PublicSectionNavItem[];
 }
 
-/**
- * Accessible slide-over public navigation drawer powered by Radix Dialog
- * with keyboard focus trap, Escape dismissal, theme switcher, and locale selector.
- */
 export function MobileNavDrawer({
   activeSectionId,
   navItems = PUBLIC_SECTION_NAV,
 }: MobileNavDrawerProps) {
   const [open, setOpen] = useState(false);
+  const appRouter = useContext(AppRouterContext);
   const theme = useUiStore((state) => state.theme);
   const setTheme = useUiStore((state) => state.setTheme);
-  const locale = useUiStore((state) => state.locale);
   const setLocale = useUiStore((state) => state.setLocale);
-  const hydrated = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false,
-  );
+  const hydrated = useIsHydrated();
+  const { locale: activeLocale, m } = useAppMessages();
 
   const activeTheme: ThemePreference = hydrated ? theme : "system";
-  const activeLocale: SupportedLocale = hydrated ? locale : "en";
   const localeMeta = LOCALE_METADATA[activeLocale];
+
+  const themeOptions: Array<{ value: ThemePreference; label: string; Icon: typeof Sun }> = [
+    { value: "light", label: m.common.theme.light, Icon: Sun },
+    { value: "dark", label: m.common.theme.dark, Icon: Moon },
+    { value: "system", label: m.common.theme.system, Icon: Monitor },
+  ];
+
+  const navLabels: Record<string, string> = {
+    hero: m.landing.nav.home,
+    about: m.landing.nav.about,
+    features: m.landing.nav.features,
+    "how-it-works": m.landing.nav.howItWorks,
+    trust: m.landing.nav.trust,
+  };
 
   const handleLocaleChange = (nextLocale: SupportedLocale) => {
     setLocale(nextLocale);
     document.cookie = `nsr_locale=${nextLocale}; path=/; max-age=31536000; SameSite=Lax`;
+    document.documentElement.lang = nextLocale;
+    appRouter?.refresh();
   };
 
   return (
@@ -65,7 +67,7 @@ export function MobileNavDrawer({
       <Dialog.Trigger asChild>
         <button
           type="button"
-          aria-label="Open navigation menu"
+          aria-label={m.landing.nav.openMenu}
           aria-expanded={open}
           className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border-interactive bg-surface text-foreground transition-colors hover:bg-elevated"
         >
@@ -85,14 +87,14 @@ export function MobileNavDrawer({
                 <BrandEmblem size="sm" />
               </span>
               <Dialog.Title className="text-base font-semibold tracking-tight text-foreground">
-                NaviSuRe
+                {m.brand.name}
               </Dialog.Title>
             </div>
 
             <Dialog.Close asChild>
               <button
                 type="button"
-                aria-label="Close navigation menu"
+                aria-label={m.landing.nav.closeMenu}
                 className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border-interactive bg-background text-foreground transition-colors hover:bg-elevated"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
@@ -120,7 +122,7 @@ export function MobileNavDrawer({
                       : "font-medium text-muted-foreground hover:bg-elevated/70 hover:text-foreground",
                   )}
                 >
-                  {item.label}
+                  {navLabels[item.id] ?? item.label}
                 </a>
               );
             })}
@@ -133,14 +135,14 @@ export function MobileNavDrawer({
                 onClick={() => setOpen(false)}
                 className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
               >
-                {PUBLIC_AUTH_LINKS.getStarted.label}
+                {m.landing.nav.getStarted}
               </Link>
               <Link
                 href={PUBLIC_AUTH_LINKS.signIn.href}
                 onClick={() => setOpen(false)}
                 className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border-interactive bg-background px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-elevated"
               >
-                {PUBLIC_AUTH_LINKS.signIn.label}
+                {m.landing.nav.signIn}
               </Link>
             </div>
           </div>
@@ -148,14 +150,14 @@ export function MobileNavDrawer({
           <div className="mt-auto space-y-4 border-t border-border bg-background/60 px-4 py-5">
             <div className="space-y-2">
               <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                Appearance
+                {m.common.appearance}
               </p>
               <div
                 role="group"
                 aria-label="Mobile theme preference"
                 className="grid grid-cols-3 gap-1.5 rounded-lg border border-border-interactive bg-surface p-1"
               >
-                {THEME_OPTIONS.map(({ value, label, Icon }) => {
+                {themeOptions.map(({ value, label, Icon }) => {
                   const active = activeTheme === value;
                   return (
                     <button
@@ -183,14 +185,14 @@ export function MobileNavDrawer({
                 htmlFor="nsr-mobile-locale-select"
                 className="block text-xs font-semibold tracking-wide text-muted-foreground uppercase"
               >
-                Language
+                {m.common.languageLabel}
               </label>
               <div className="flex min-h-11 items-center gap-2 rounded-lg border border-border-interactive bg-surface px-3">
                 <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <select
                   id="nsr-mobile-locale-select"
                   name="mobile-locale"
-                  aria-label="Language"
+                  aria-label={m.common.languageLabel}
                   value={activeLocale}
                   onChange={(event) => handleLocaleChange(event.target.value as SupportedLocale)}
                   className="w-full bg-transparent py-2 text-sm font-medium text-foreground focus:outline-none"
@@ -205,10 +207,8 @@ export function MobileNavDrawer({
                   })}
                 </select>
               </div>
-              {localeMeta.parityStatus === "planned" ? (
-                <p className="text-xs text-muted-foreground">
-                  {localeMeta.englishName} catalog planned for Stage F5; English baseline is shown.
-                </p>
+              {localeMeta.parityStatus !== "baseline" ? (
+                <p className="text-xs text-muted-foreground">{m.common.regulatoryTranslationNote}</p>
               ) : null}
             </div>
           </div>
