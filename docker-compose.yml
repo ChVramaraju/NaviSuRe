@@ -40,6 +40,8 @@ services:
       N8N_DIAGNOSTICS_ENABLED: "false"
     ports:
       - "${NAVISURE_N8N_PORT:-55678}:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
 
   navisure-api:
     image: navisure-api:local
@@ -59,6 +61,13 @@ services:
       DATABASE_DIRECT_URL: postgresql://navisure_app:${NAVISURE_LOCAL_DB_PASSWORD:-navisure_local_dev_only}@navisure-db:5432/navisure
       REDIS_URL: redis://navisure-redis:6379/0
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      SUPABASE_URL: ${SUPABASE_URL:-http://localhost:54321}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-http://localhost:54321/auth/v1/.well-known/jwks.json}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OLOSTEP_API_KEY: ${OLOSTEP_API_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
     ports:
       - "${NAVISURE_API_PORT:-58000}:8000"
 
@@ -71,3 +80,6 @@ services:
     container_name: navisure-voice
     ports:
       - "${NAVISURE_VOICE_PORT:-58001}:8001"
+
+volumes:
+  n8n_data:

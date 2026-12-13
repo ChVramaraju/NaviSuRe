@@ -111,7 +111,8 @@ def test_ml_manifest_flags_layoutlmv3_non_commercial_license() -> None:
     summary = audit_model_manifest()
     assert summary.total_models == 6
     assert summary.pinned_revisions_count == 6
-    assert summary.deployed_count == 0
+    assert summary.commercial_cleared_count == 5
+    assert summary.deployed_count == 5
     assert summary.restricted_license_models == ["microsoft/layoutlmv3-base"]
 
 

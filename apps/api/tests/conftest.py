@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import secrets
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import jwt
+import psycopg
 import pytest
 
 from app.core.config import Settings
@@ -39,6 +41,26 @@ CREATE TABLE IF NOT EXISTS auth.users (
 def psql_exec(
     sql: str | None = None, *, file_path: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
+    ci_db_url = os.getenv("CI_DATABASE_URL", "").strip()
+    if ci_db_url:
+        content = file_path.read_text(encoding="utf-8") if file_path is not None else (sql or "")
+        try:
+            with psycopg.connect(ci_db_url, autocommit=True) as conn:
+                cur = conn.execute(content)
+                out = ""
+                if cur.description is not None:
+                    rows = cur.fetchall()
+                    out = "\n".join(
+                        "|".join("" if v is None else str(v) for v in row) for row in rows
+                    )
+            return subprocess.CompletedProcess(
+                args=["psycopg"], returncode=0, stdout=out, stderr=""
+            )
+        except Exception as exc:  # noqa: BLE001
+            return subprocess.CompletedProcess(
+                args=["psycopg"], returncode=1, stdout="", stderr=str(exc)
+            )
+
     cmd = [
         str(PG_BIN / "psql.exe"),
         "-X",
@@ -80,8 +102,41 @@ def mint_test_jwt(user_id: str, secret: str) -> str:
     )
 
 
+def _apply_sql_files_via_psycopg(conn_str: str) -> None:
+    """Apply auth shim, migrations 0001..0012, and seeds onto a fresh PostgreSQL DB (Ubuntu CI)."""
+    with psycopg.connect(conn_str, autocommit=True) as conn:
+        # Ensure clean idempotent schema reset on CI service
+        conn.execute(
+            "DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS auth CASCADE; CREATE SCHEMA public;"
+        )
+        conn.execute(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN CREATE ROLE postgres SUPERUSER; END IF; END $$; GRANT USAGE ON SCHEMA public TO postgres, PUBLIC;"
+        )
+        conn.execute(AUTH_LOCAL_SHIM_SQL)
+        for mig in sorted(MIGRATIONS_DIR.glob("0*.sql")):
+            conn.execute(mig.read_text(encoding="utf-8"))
+        conn.execute(SEED_FILE.read_text(encoding="utf-8"))
+
+
 @pytest.fixture(scope="session")
 def pg18_test_settings() -> Iterator[tuple[Settings, str]]:
+    ci_db_url = os.getenv("CI_DATABASE_URL", "").strip()
+    if ci_db_url:
+        jwt_secret = secrets.token_hex(32)
+        _apply_sql_files_via_psycopg(ci_db_url)
+        async_url = ci_db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        settings = Settings(
+            app_env="test",
+            database_url=async_url,
+            database_direct_url=ci_db_url,
+            supabase_jwt_secret=jwt_secret,
+        )
+        try:
+            yield settings, jwt_secret
+        finally:
+            asyncio.run(dispose_all_engines())
+        return
+
     if not (PG_BIN / "initdb.exe").exists():
         pytest.skip("PostgreSQL 18 binaries not available on host")
 
