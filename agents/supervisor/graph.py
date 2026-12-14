@@ -24,6 +24,9 @@ class AdvisorGraphState(TypedDict, total=False):
     policy_chunks: list[tuple[str, int | None, str | None]]
     financial_summary: str | None
     eligible_products_summary: list[str] | None
+    conversation_history: list[tuple[str, str]]
+    ml_intent_hint: str | None
+    ml_intent_confidence: float
     gemini_api_key: str
     gemini_model: str
 
@@ -55,7 +58,12 @@ def _supervisor_node(state: AdvisorGraphState) -> AdvisorGraphState:
         }
     return {
         "blocked_injection": False,
-        "selected_specialist": route_specialist(msg, scope),
+        "selected_specialist": route_specialist(
+            msg,
+            scope,
+            ml_intent_hint=state.get("ml_intent_hint"),
+            ml_intent_confidence=float(state.get("ml_intent_confidence") or 0.0),
+        ),
     }
 
 
@@ -88,6 +96,7 @@ def _synthesizer_node(state: AdvisorGraphState) -> AdvisorGraphState:
         user_message=state.get("user_message", ""),
         locale=state.get("locale", "en"),
         tool_output=tool_out,
+        conversation_history=state.get("conversation_history"),
         gemini_api_key=state.get("gemini_api_key", ""),
         gemini_model=state.get("gemini_model", "gemini-3.5-flash-lite"),
     )

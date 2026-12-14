@@ -54,13 +54,22 @@
     },
     {
       "id": "remind-health",
-      "name": "Check API Health on Schedule",
+      "name": "Run Scheduled Appointment Reminders",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [560, 380],
       "parameters": {
-        "method": "GET",
-        "url": "http://navisure-api:8000/api/v1/health/ready",
+        "method": "POST",
+        "url": "http://navisure-api:8000/api/v1/automation/scheduled/appointment-reminders",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Cron-Secret",
+              "value": "={{ $env.N8N_WEBHOOK_SECRET || 'navisure-local-n8n-hmac-dev-key' }}"
+            }
+          ]
+        },
         "options": {}
       }
     }
@@ -70,7 +79,7 @@
       "main": [[{"node": "Verify HMAC and Dispatch Reminder", "type": "main", "index": 0}]]
     },
     "Hourly Appointment Reminder Poll": {
-      "main": [[{"node": "Check API Health on Schedule", "type": "main", "index": 0}]]
+      "main": [[{"node": "Run Scheduled Appointment Reminders", "type": "main", "index": 0}]]
     }
   },
   "settings": {

@@ -7,6 +7,8 @@ commercial PDF/DOCX extraction.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -29,7 +31,23 @@ CACHE_DIR = ROOT_DIR / "models" / "cache"
 MINILM_FT = CACHE_DIR / "minilm-insurance-ft"
 INDICBERT_FT = CACHE_DIR / "indicbert-intent-ft"
 
-app = FastAPI(title="NaviSuRe ML Inference Worker", version="0.1.0")
+_PRELOADED_OK = False
+
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    global _PRELOADED_OK
+    if os.getenv("ML_PRELOAD_ON_STARTUP", "1") == "1":
+        _load_minilm()
+        _load_reranker()
+        _load_bart_mnli()
+        _load_flan_t5()
+        _load_indicbert_intent()
+        _PRELOADED_OK = True
+    yield
+
+
+app = FastAPI(title="NaviSuRe ML Inference Worker", version="0.1.0", lifespan=_lifespan)
 
 
 class EmbedRequest(BaseModel):
@@ -146,6 +164,7 @@ def ml_health() -> dict[str, object]:
         ],
         "minilm_finetuned_checkpoint_present": MINILM_FT.exists(),
         "indicbert_finetuned_checkpoint_present": INDICBERT_FT.exists(),
+        "models_preloaded": _PRELOADED_OK,
     }
 
 
@@ -207,8 +226,8 @@ def summarize_endpoint(payload: SummarizeRequest) -> dict[str, object]:
     tok, mdl = _load_flan_t5()
     prompt = f"Summarize this life insurance clause concisely without adding outside facts: {payload.clause_text}"
     with torch.no_grad():
-        inputs = tok(prompt, truncation=True, max_length=384, return_tensors="pt")
-        out_ids = mdl.generate(**inputs, max_new_tokens=64)
+        inputs = tok(prompt, truncation=True, max_length=256, return_tensors="pt")
+        out_ids = mdl.generate(**inputs, max_new_tokens=48, do_sample=False, num_beams=1)
         summary = tok.decode(out_ids[0], skip_special_tokens=True).strip()
     return {"model_id": "google/flan-t5-base", "summary": summary}
 

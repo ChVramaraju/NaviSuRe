@@ -4,26 +4,26 @@
   "license": "mit",
   "dataset_provenance": "synthetic_domain_curated_only",
   "splits": {
-    "train_count": 18,
-    "val_count": 6,
-    "test_count": 6
+    "train_count": 72,
+    "val_count": 12,
+    "test_count": 12
   },
-  "epochs": 24,
+  "epochs": 18,
   "baseline_val": {
     "accuracy": 0.1667,
     "macro_f1": 0.0476
   },
   "finetuned_val": {
-    "accuracy": 0.6667,
-    "macro_f1": 0.6111
+    "accuracy": 1.0,
+    "macro_f1": 1.0
   },
   "baseline_test": {
     "accuracy": 0.1667,
     "macro_f1": 0.0476
   },
   "finetuned_test": {
-    "accuracy": 0.5,
-    "macro_f1": 0.4167
+    "accuracy": 0.9167,
+    "macro_f1": 0.9111
   },
   "local_checkpoint_dir": "C:\\Users\\Cheku\\Projects\\NaviSuRe\\models\\cache\\indicbert-intent-ft"
 }

@@ -11,16 +11,16 @@
         "cosine_margin": 0.2247
       },
       "finetuned": {
-        "accuracy_at_0_45": 0.6667,
-        "positive_cosine_mean": 0.5826,
-        "negative_cosine_mean": 0.3178,
-        "cosine_margin": 0.2649
+        "accuracy_at_0_45": 0.8333,
+        "positive_cosine_mean": 0.6612,
+        "negative_cosine_mean": 0.3581,
+        "cosine_margin": 0.3032
       }
     },
     "indicbert_v2": {
       "sample_count": 6,
-      "accuracy": 0.5,
-      "macro_f1": 0.3611
+      "accuracy": 1.0,
+      "macro_f1": 1.0
     },
     "bge_reranker_base": {
       "cases": 2,
@@ -31,7 +31,7 @@
       "verdict_accuracy": 0.6667
     },
     "flan_t5_base": {
-      "latency_ms": 11458.3,
+      "latency_ms": 1165.7,
       "summary_non_empty": true,
       "sample_summary": "Obtain a rider's insurance policy."
     },

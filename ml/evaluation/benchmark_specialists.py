@@ -11,9 +11,9 @@ for extra in (ROOT, ROOT / "document-intelligence", ROOT / "apps" / "api"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
-from agents.supervisor import advisor_supervisor_graph  # noqa: E402
-
 from app.core.config import get_settings  # noqa: E402
+
+from agents.supervisor import advisor_supervisor_graph  # noqa: E402
 
 REPORT_PATH = ROOT / "ml" / "evaluation" / "reports" / "specialists_eval_report.json"
 
