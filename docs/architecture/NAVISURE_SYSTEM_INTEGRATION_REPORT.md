@@ -32,16 +32,20 @@ The approved Customer, Advisor, and Admin workspaces were preserved untouched (`
 ## 3. Backend, Auth/KYC, Olostep Ingestion, External Comms & Security Suites
 - **Static & Type Checks (in `apps/api`):**
   - `ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation ../../apps/ml-worker`: **All checks passed**.
-  - `mypy app`: **Success: no issues found in 29 source files**.
-- **Pytest Integration Suite (`pytest -v` in `apps/api`):** **17 passed in 52.66s**:
+  - `mypy app`: **Success: no issues found in 30 source files**.
+- **Pytest Integration Suite (`pytest -v` in `apps/api`):** **18 passed**:
   - `test_api_end_to_end_security_financial_and_concurrency`: Passed
   - `test_frontend_live_contracts_and_journeys_end_to_end` (all 11 journeys via live HTTP contracts & PostgreSQL 18 RLS): Passed
   - `test_financial_engine.py` (5 deterministic HLV/Needs/RealEstate/EmployerCover/Scenario/FutureShield tests): Passed
   - `test_recommendations_rules.py` (3 hard-filter before ML ranking tests): Passed
   - `test_security_olostep_automation_ml.py` (2 tests):
     - `test_negative_security_advisor_kyc_and_admin_governance`: forged roles/expired/tampered JWTs (`401`/`403`), pre-consent signup OTP block (`400`), locked Google OAuth (`423`), Advisor KYC onboarding -> pending slot block -> Admin verification -> slot publish -> booking -> atomic reschedule & cancel -> anti-self-demotion (`409`) -> pre-mutation WORM audit log.
-    - `test_olostep_ingestion_review_and_n8n_hmac_idempotency`: live `ingestion_jobs` creation, admin diff inspection, explicit human disposition approval, signed `X-NaviSuRe-Signature` webhook verification, duplicate idempotency replay, and outbox bounded retry / `dead_letter` handling.
+  - `test_olostep_ingestion_review_and_n8n_hmac_idempotency`: live `ingestion_jobs` creation, admin diff inspection, explicit human disposition approval, signed `X-NaviSuRe-Signature` webhook verification, duplicate idempotency replay, and outbox bounded retry / `dead_letter` handling.
+  - `test_ml_worker_client_integration_and_graceful_fallback`: `ml_worker_client` live response parsing (`classify-intent`, `verify-claim-nli`, `summarize`) and fail-fast offline fallback (`None`), wired into `policylens.py`, `ai_advisor.py`, and `docker-compose.yml` (`host.docker.internal:58002`).
   - `test_subsystems_doc_ai_ml_automation_voice.py` (5 tests): PolicyLens DOCX/magic-byte check, LangGraph 6-specialist supervisor + prompt injection block + live Gemini synthesis, ML manifest `cc-by-nc-sa-4.0` block + 5 commercially cleared models, quiet-hours + signed webhooks, and Voice `423 Locked`.
+- **Combined Live Browser & CI Verification:**
+  - Live Chromium `next start` (`127.0.0.1:3000`): sequential `smoke.spec.ts` + `customer-dashboard.spec.ts` passed (`4/4`); cross-origin Chromium `fetch()` to live `navisure-api` (`58000`) returned `200` on `/api/v1/health/ready` and `/api/v1/products` (`14` products) across `/products`, `/recommendations`, `/policy-lens`, `/advisor/dashboard`, and `/admin` (`pageErrors: []`).
+  - GitHub Actions `NaviSuRe CI`: `develop` (Run `49153437537`) and `ramaraju-backend` (Run `49153437677`) both passed green across `backend-and-database` and `frontend-quality`.
 - **Live Provider Verification:**
   - **Olostep:** `OLOSTEP_API_KEY` provisioned; live scrape of `https://irdai.gov.in/life-insurers` returned HTTP `200` (`11,566` chars markdown verified on latest probe; `21,759` chars on initial scrape).
   - **Resend:** Scoped `navisure-local-dev` `RESEND_API_KEY` provisioned; `GET https://api.resend.com/domains` returned `200` (`data: []`, unverified custom domain; `onboarding@resend.dev` sandbox ready).

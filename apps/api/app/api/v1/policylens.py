@@ -12,8 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
 from app.core.deps import get_current_principal, get_rls_session
 from app.core.security import AuthenticatedPrincipal
+from app.services.ml_worker_client import verify_claim_nli_via_worker
 
 router = APIRouter(prefix="/policy-lens", tags=["policylens"])
 
@@ -203,6 +205,7 @@ async def verify_policy_claim(
     payload: ClaimVerificationRequest,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
     """Verify claim strictly against extracted document chunks; escalate unresolved claims cleanly."""
     await _require_policylens_consent(db, str(principal.user_id))
@@ -238,12 +241,20 @@ async def verify_policy_claim(
     chunks = [(r["chunk_text"], r["page_number"], r["section_ref"]) for r in chunk_rows]
     outcome = verify_claim_against_chunks(payload.claim_text, chunks)
 
+    premise_text = " | ".join(outcome.supporting_quotes or [c[0] for c in chunks[:2]])
+    ml_nli = await verify_claim_nli_via_worker(
+        settings.ml_worker_url, premise_text, payload.claim_text
+    )
+
     db_verdict = (
         outcome.verdict
         if outcome.verdict in ("supported", "contradicted")
         else "unknown_requires_review"
     )
     excerpt_text = " | ".join(outcome.supporting_quotes) if outcome.supporting_quotes else None
+    cit_meta: dict[str, object] = {"page_refs": outcome.page_refs}
+    if ml_nli is not None:
+        cit_meta["ml_nli"] = ml_nli
 
     ver_row = (
         (
@@ -270,7 +281,7 @@ async def verify_policy_claim(
                     "excerpt": excerpt_text,
                     "expl": outcome.explanation,
                     "req_rev": outcome.requires_human_review,
-                    "cit": json.dumps({"page_refs": outcome.page_refs}),
+                    "cit": json.dumps(cit_meta),
                 },
             )
         )
@@ -310,4 +321,5 @@ async def verify_policy_claim(
         "verification": dict(ver_row),
         "requires_human_review": outcome.requires_human_review,
         "escalated_review_case_code": review_case_code,
+        "ml_nli": ml_nli,
     }

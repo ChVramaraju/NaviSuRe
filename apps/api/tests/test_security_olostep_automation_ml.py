@@ -6,6 +6,7 @@ import base64
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import httpx
 import jwt
 from automation.workers.outbox_processor import (
     dispatch_signed_n8n_webhook,
@@ -15,6 +16,11 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from app.services.ml_worker_client import (
+    classify_intent_via_worker,
+    summarize_clause_via_worker,
+    verify_claim_nli_via_worker,
+)
 from app.services.olostep_ingestion import (
     extract_structured_product_from_markdown,
     validate_permitted_source_url,
@@ -321,3 +327,48 @@ def test_olostep_ingestion_review_and_n8n_hmac_idempotency(
         assert ready.json()["google_oauth"]["locked"] is True
         assert ready.json()["indian_telephony_voice"]["locked"] is True
         assert callable(dispatch_signed_n8n_webhook)
+
+
+async def test_ml_worker_client_integration_and_graceful_fallback() -> None:
+    """Verify ML worker HTTP client parses live predictions and falls back safely when offline."""
+    offline = await classify_intent_via_worker("http://127.0.0.1:59999", "Need term life cover")
+    assert offline is None
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/classify-intent":
+            return httpx.Response(
+                200,
+                json={"model_id": "ai4bharat/IndicBERTv2-MLM-only", "intent": "policy_auditor", "confidence": 0.42},
+            )
+        if request.url.path == "/v1/verify-claim-nli":
+            return httpx.Response(
+                200,
+                json={"model_id": "facebook/bart-large-mnli", "verdict": "unknown_requires_review", "probabilities": {"entailment": 0.01}},
+            )
+        return httpx.Response(
+            200,
+            json={"model_id": "google/flan-t5-base", "summary": "Plain summary."},
+        )
+
+    transport = httpx.MockTransport(_mock_handler)
+    real_async_client = httpx.AsyncClient
+
+    def _patched_client(*args: object, **kwargs: object) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        kwargs.pop("trust_env", None)
+        return real_async_client(**kwargs)  # type: ignore[arg-type]
+
+    with patch("app.services.ml_worker_client.httpx.AsyncClient", side_effect=_patched_client):
+        intent = await classify_intent_via_worker("http://ml-worker:58002", "Check exclusions in my policy")
+        nli = await verify_claim_nli_via_worker(
+            "http://ml-worker:58002",
+            "Suicide excluded first year.",
+            "Covered in month 6.",
+        )
+        summary = await summarize_clause_via_worker(
+            "http://ml-worker:58002",
+            "Pure term plans pay death benefits to nominees.",
+        )
+    assert intent is not None and intent["intent"] == "policy_auditor"
+    assert nli is not None and nli["verdict"] == "unknown_requires_review"
+    assert summary is not None and summary["summary"] == "Plain summary."

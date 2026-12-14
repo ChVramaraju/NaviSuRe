@@ -715,8 +715,9 @@ async def policylens_frontend_verify_claim(
     payload: ClaimVerificationRequest,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    res = await verify_policy_claim(analysis_id, payload, principal, db)
+    res = await verify_policy_claim(analysis_id, payload, principal, db, settings)
     v: dict[str, Any] = res["verification"]  # type: ignore[assignment]
     return {
         "claimId": str(v["id"]),

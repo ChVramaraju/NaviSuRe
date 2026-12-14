@@ -68,6 +68,9 @@ services:
       OLOSTEP_API_KEY: ${OLOSTEP_API_KEY:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
+      ML_WORKER_URL: ${ML_WORKER_URL:-http://host.docker.internal:58002}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${NAVISURE_API_PORT:-58000}:8000"
 
