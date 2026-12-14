@@ -49,7 +49,7 @@ def _eval_split(
     }
 
 
-def run_indicbert_finetune(*, epochs: int = 24) -> dict[str, object]:
+def run_indicbert_finetune(*, epochs: int = 18) -> dict[str, object]:
     torch.manual_seed(42)
     tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, revision=REVISION_PIN)
     model = AutoModelForSequenceClassification.from_pretrained(
@@ -64,9 +64,9 @@ def run_indicbert_finetune(*, epochs: int = 24) -> dict[str, object]:
     test_before = _eval_split(model, tokenizer, INTENT_TEST_SAMPLES)
 
     texts = [s[0] for s in INTENT_TRAIN_SAMPLES]
-    labels = torch.tensor([LABEL2ID[s[1]] for s in INTENT_TRAIN_SAMPLES], dtype=torch.long)
+    labels_list = [LABEL2ID[s[1]] for s in INTENT_TRAIN_SAMPLES]
 
-    # Freeze encoder first to calibrate the 6-class head stably on CPU, then fine-tune top layers
+    # Phase 1: warmup classification head cleanly on CPU; Phase 2: unfreeze top 2 transformer blocks
     for param in model.base_model.parameters():
         param.requires_grad = False
     optimizer = AdamW(
@@ -75,29 +75,54 @@ def run_indicbert_finetune(*, epochs: int = 24) -> dict[str, object]:
         weight_decay=0.01,
     )
 
-    model.train()
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    best_val_f1 = -1.0
+    batch_size = 12
+
     for epoch in range(epochs):
-        if epoch == 16:
+        if epoch == 5:
             for name, param in model.named_parameters():
-                if "encoder.layer.11" in name or "classifier" in name or "pooler" in name:
+                if (
+                    "encoder.layer.10" in name
+                    or "encoder.layer.11" in name
+                    or "classifier" in name
+                    or "pooler" in name
+                ):
                     param.requires_grad = True
             optimizer = AdamW(
                 [p for p in model.parameters() if p.requires_grad],
-                lr=2e-4,
+                lr=8e-5,
                 weight_decay=0.01,
             )
-        enc = tokenizer(texts, padding=True, truncation=True, max_length=64, return_tensors="pt")
-        out = model(**enc, labels=labels)
-        optimizer.zero_grad()
-        out.loss.backward()
-        optimizer.step()
 
-    val_after = _eval_split(model, tokenizer, INTENT_VAL_SAMPLES)
-    test_after = _eval_split(model, tokenizer, INTENT_TEST_SAMPLES)
+        perm = torch.randperm(len(texts)).tolist()
+        model.train()
+        for start in range(0, len(perm), batch_size):
+            batch_idx = perm[start : start + batch_size]
+            batch_texts = [texts[i] for i in batch_idx]
+            batch_labels = torch.tensor([labels_list[i] for i in batch_idx], dtype=torch.long)
+            enc = tokenizer(
+                batch_texts, padding=True, truncation=True, max_length=96, return_tensors="pt"
+            )
+            out = model(**enc, labels=batch_labels)
+            optimizer.zero_grad()
+            out.loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            optimizer.step()
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(str(OUTPUT_DIR))
-    tokenizer.save_pretrained(str(OUTPUT_DIR))
+        val_metrics = _eval_split(model, tokenizer, INTENT_VAL_SAMPLES)
+        if epoch >= 5 and val_metrics["macro_f1"] >= best_val_f1:
+            best_val_f1 = val_metrics["macro_f1"]
+            model.save_pretrained(str(OUTPUT_DIR))
+            tokenizer.save_pretrained(str(OUTPUT_DIR))
+
+    if not (OUTPUT_DIR / "config.json").exists():
+        model.save_pretrained(str(OUTPUT_DIR))
+        tokenizer.save_pretrained(str(OUTPUT_DIR))
+
+    best_model = AutoModelForSequenceClassification.from_pretrained(str(OUTPUT_DIR), local_files_only=True)
+    val_after = _eval_split(best_model, tokenizer, INTENT_VAL_SAMPLES)
+    test_after = _eval_split(best_model, tokenizer, INTENT_TEST_SAMPLES)
 
     report = {
         "model_id": MODEL_ID,

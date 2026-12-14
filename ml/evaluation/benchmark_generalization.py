@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import sys
@@ -170,6 +171,8 @@ def main() -> None:
         "base": _cosine_eval(minilm_base, OOD_SEMANTIC_PAIRS),
         "finetuned": _cosine_eval(minilm_ft, OOD_SEMANTIC_PAIRS),
     }
+    del minilm_base, minilm_ft
+    gc.collect()
 
     # 2. IndicBERT OOD generalization
     label_to_id = {lbl: idx for idx, lbl in enumerate(INTENT_LABELS)}
@@ -187,6 +190,8 @@ def main() -> None:
         "accuracy": round(float(accuracy_score(y_true, preds)), 4),
         "macro_f1": round(float(f1_score(y_true, preds, average="macro", zero_division=0)), 4),
     }
+    del tok_i, mdl_i
+    gc.collect()
 
     # 3. BGE Reranker individual evaluation
     bge_path = _local("BAAI/bge-reranker-base")
@@ -203,6 +208,8 @@ def main() -> None:
         "cases": len(OOD_RERANK_CASES),
         "pairwise_accuracy": round(rerank_hits / len(OOD_RERANK_CASES), 4),
     }
+    del tok_r, mdl_r
+    gc.collect()
 
     # 4. BART-Large MNLI individual evaluation
     bart_path = _local("facebook/bart-large-mnli")
@@ -220,6 +227,8 @@ def main() -> None:
         "cases": len(OOD_NLI_CASES),
         "verdict_accuracy": round(nli_hits / len(OOD_NLI_CASES), 4),
     }
+    del tok_n, mdl_n
+    gc.collect()
 
     # 5. Flan-T5 individual summary evaluation
     t5_path = _local("google/flan-t5-base")
@@ -241,6 +250,8 @@ def main() -> None:
         "summary_non_empty": len(flan_summary) > 10,
         "sample_summary": flan_summary,
     }
+    del tok_t, mdl_t
+    gc.collect()
 
     # 6. LayoutLMv3 license verification
     l_cfg = AutoConfig.from_pretrained(_local("microsoft/layoutlmv3-base"), local_files_only=offline)
