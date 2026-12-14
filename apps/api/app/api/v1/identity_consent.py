@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import secrets
 from typing import Annotated, Literal
 
 import httpx
@@ -11,7 +13,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.deps import get_current_principal, get_rls_session
+from app.core.database import open_service_session
+from app.core.deps import get_current_principal, get_public_session, get_rls_session
+from app.core.rate_limit import revoke_bearer_token
 from app.core.security import AuthenticatedPrincipal
 
 router = APIRouter(tags=["identity-and-consent"])
@@ -74,6 +78,18 @@ class PasswordRecoveryRequest(BaseModel):
     redirect_to: str = Field(default="http://localhost:3000/reset-password", max_length=300)
 
 
+class TokenRefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(..., min_length=8, max_length=2048)
+
+
+class PasswordResetCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
 @router.get("/auth/me")
 async def get_auth_me(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
@@ -107,7 +123,7 @@ async def get_auth_me(
 
 @router.get("/auth/capabilities")
 async def get_auth_capabilities(
-    db: Annotated[AsyncSession, Depends(get_rls_session)],
+    db: Annotated[AsyncSession, Depends(get_public_session)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
     cfg = (
@@ -139,6 +155,16 @@ async def get_auth_capabilities(
     }
 
 
+def _require_supabase_configured(settings: Settings) -> None:
+    if not settings.supabase_url.strip() or not (
+        settings.supabase_anon_key.strip() or settings.supabase_service_role_key.strip()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Supabase Auth URL or API key not configured in backend.",
+        )
+
+
 def _supabase_auth_headers(settings: Settings, bearer: str | None = None) -> dict[str, str]:
     key = settings.supabase_anon_key or settings.supabase_service_role_key
     headers = {"apikey": key, "Content-Type": "application/json"}
@@ -158,13 +184,7 @@ async def send_email_otp(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Explicit DPDP Terms and Privacy consent is required before creating an account.",
         )
-    if not settings.supabase_url or not (
-        settings.supabase_anon_key or settings.supabase_service_role_key
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Supabase Auth URL or API key not configured in backend.",
-        )
+    _require_supabase_configured(settings)
 
     body: dict[str, object] = {
         "email": payload.email.strip().lower(),
@@ -200,12 +220,22 @@ async def send_email_otp(
     }
 
 
+@router.post("/auth/otp/resend")
+async def resend_email_otp(
+    payload: OtpSendRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Explicit OTP resend endpoint respecting pre-consent signup gate and cooldown."""
+    return await send_email_otp(payload, settings)
+
+
 @router.post("/auth/otp/verify")
 async def verify_email_otp(
     payload: OtpVerifyRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
     """Verify 6-digit email OTP code via Supabase GoTrue without minting client roles."""
+    _require_supabase_configured(settings)
     async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
         resp = await client.post(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/verify",
@@ -240,6 +270,7 @@ async def login_with_password(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
     """Authenticate email/password against Supabase GoTrue (authoritative role stays DB-owned)."""
+    _require_supabase_configured(settings)
     async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
         resp = await client.post(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/token?grant_type=password",
@@ -260,12 +291,39 @@ async def login_with_password(
     }
 
 
+@router.post("/auth/refresh")
+async def refresh_auth_session(
+    payload: TokenRefreshRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Exchange a valid Supabase refresh token for fresh access & refresh tokens."""
+    _require_supabase_configured(settings)
+    async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
+        resp = await client.post(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/token?grant_type=refresh_token",
+            headers=_supabase_auth_headers(settings),
+            json={"refresh_token": payload.refresh_token},
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token.",
+        )
+    data = resp.json()
+    return {
+        "access_token": data.get("access_token"),
+        "refresh_token": data.get("refresh_token"),
+        "expires_in": data.get("expires_in"),
+        "token_type": data.get("token_type", "bearer"),
+    }
+
+
 @router.post("/auth/logout")
 async def logout_session(
     authorization: Annotated[str | None, Header()] = None,
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> dict[str, object]:
-    """Revoke active Supabase Auth session bearer token cleanly."""
+    """Revoke active Supabase Auth session bearer token locally and upstream."""
     token = (
         authorization.removeprefix("Bearer ").strip()
         if authorization and authorization.startswith("Bearer ")
@@ -275,12 +333,18 @@ async def logout_session(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token for logout."
         )
-    async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
-        resp = await client.post(
-            f"{settings.supabase_url.rstrip('/')}/auth/v1/logout",
-            headers=_supabase_auth_headers(settings, bearer=token),
-        )
-    return {"logged_out": resp.status_code < 400, "provider_status": resp.status_code}
+    await revoke_bearer_token(token, settings)
+    provider_status = 204
+    if settings.supabase_url.strip() and (
+        settings.supabase_anon_key.strip() or settings.supabase_service_role_key.strip()
+    ):
+        async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
+            resp = await client.post(
+                f"{settings.supabase_url.rstrip('/')}/auth/v1/logout",
+                headers=_supabase_auth_headers(settings, bearer=token),
+            )
+            provider_status = resp.status_code
+    return {"logged_out": True, "revoked_locally": True, "provider_status": provider_status}
 
 
 @router.post("/auth/recover")
@@ -288,9 +352,19 @@ async def request_password_recovery(
     payload: PasswordRecoveryRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Non-enumerating password recovery dispatch via Supabase Auth."""
+    """Non-enumerating password recovery dispatch via Supabase Auth with origin check."""
+    _require_supabase_configured(settings)
+    allowed = tuple(o.rstrip("/") for o in settings.cors_origin_list)
+    if allowed and not any(
+        payload.redirect_to.startswith(f"{origin}/") or payload.redirect_to == origin
+        for origin in allowed
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="redirect_to must belong to an authorized frontend origin.",
+        )
     async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
-        await client.post(
+        resp = await client.post(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/recover",
             headers=_supabase_auth_headers(settings),
             json={
@@ -298,10 +372,47 @@ async def request_password_recovery(
                 "redirect_to": payload.redirect_to,
             },
         )
+    if resp.status_code == 429:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Recovery cooldown active. Please wait before retrying.",
+        )
     return {
         "accepted": True,
         "message": "If an account exists for that email address, recovery instructions have been queued.",
     }
+
+
+@router.post("/auth/reset-password")
+async def complete_password_reset(
+    payload: PasswordResetCompleteRequest,
+    authorization: Annotated[str | None, Header()] = None,
+    settings: Settings = Depends(get_settings),  # noqa: B008
+) -> dict[str, object]:
+    """Update password using an authenticated Supabase recovery or active user token."""
+    _require_supabase_configured(settings)
+    token = (
+        authorization.removeprefix("Bearer ").strip()
+        if authorization and authorization.startswith("Bearer ")
+        else ""
+    )
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid recovery or session bearer token is required.",
+        )
+    async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
+        resp = await client.put(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
+            headers=_supabase_auth_headers(settings, bearer=token),
+            json={"password": payload.new_password},
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not update password; recovery session may have expired.",
+        )
+    return {"password_updated": True}
 
 
 @router.get("/auth/google/start")
@@ -363,6 +474,7 @@ async def update_my_consent(
     payload: ConsentUpdateRequest,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
     tmpl = (
         (
@@ -435,6 +547,30 @@ async def update_my_consent(
             "surf": payload.source_surface,
         },
     )
+
+    if not payload.granted:
+        async with open_service_session(settings) as svc_db:
+            await svc_db.execute(
+                text(
+                    """
+                    INSERT INTO public.outbox_events (
+                      idempotency_key, aggregate_type, aggregate_id, event_type,
+                      channel, template_key, recipient_user_id, status, payload
+                    )
+                    VALUES (
+                      :ikey, 'consent', :uid, 'consent.revoked',
+                      'in_app', 'dpdp_consent_revoked', :uid, 'pending',
+                      CAST(:pjson AS jsonb)
+                    )
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    """
+                ),
+                {
+                    "ikey": f"consent-rev-{principal.user_id}-{purpose}-{secrets.token_hex(4)}",
+                    "uid": str(principal.user_id),
+                    "pjson": json.dumps({"purpose": purpose, "surface": payload.source_surface}),
+                },
+            )
 
     return {
         "purpose": purpose,

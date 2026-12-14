@@ -8,6 +8,11 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.core.config import get_settings
+from docx import Document as DocxDocument
+from fastapi.testclient import TestClient
+from navisure_docintel import parse_policy_bytes, verify_claim_against_chunks
+
 from agents.specialists import detect_prompt_injection, route_specialist
 from agents.supervisor import advisor_supervisor_graph
 from automation.workers.outbox_processor import (
@@ -15,12 +20,7 @@ from automation.workers.outbox_processor import (
     sign_webhook_payload,
     verify_webhook_signature,
 )
-from docx import Document as DocxDocument
-from fastapi.testclient import TestClient
 from ml.evaluation.evaluator import audit_model_manifest
-from navisure_docintel import parse_policy_bytes, verify_claim_against_chunks
-
-from app.core.config import get_settings
 
 
 def _make_sample_docx_bytes(paragraphs: list[str]) -> bytes:

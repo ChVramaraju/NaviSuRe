@@ -5,10 +5,9 @@ from __future__ import annotations
 import asyncio
 
 import httpx
-from conftest import mint_test_jwt, psql_exec
-
 from app.core.config import Settings
 from app.main import create_app
+from conftest import mint_test_jwt, psql_exec
 
 
 async def test_api_end_to_end_security_financial_and_concurrency(

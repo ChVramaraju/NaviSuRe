@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
 from app.core.deps import get_current_principal, get_public_session, get_rls_session
 from app.core.security import AuthenticatedPrincipal
 from app.domain.recommendations import (
@@ -18,6 +19,7 @@ from app.domain.recommendations import (
     ProductCatalogCandidate,
     evaluate_suitability_and_rank,
 )
+from app.services.ml_worker_client import rerank_passages_via_worker
 
 router = APIRouter(tags=["catalog-and-recommendations"])
 
@@ -92,8 +94,9 @@ async def evaluate_recommendations(
     payload: RecommendationEvaluateRequest,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Run deterministic hard eligibility/suitability filters first; persist auditable run & candidates."""
+    """Run DB-backed deterministic hard filters FIRST; optional BGE rerank ONLY on eligible items."""
     consented = (
         await db.execute(
             text(
@@ -162,6 +165,21 @@ async def evaluate_recommendations(
         for r in prod_rows
     ]
 
+    rule_row = (
+        (
+            await db.execute(
+                text(
+                    "SELECT COALESCE(MAX(min_monthly_income_inr), 20000) AS floor_inr FROM public.eligibility_rules WHERE active = true AND min_monthly_income_inr > 0"
+                )
+            )
+        )
+        .mappings()
+        .first()
+    )
+    db_income_floor = (
+        Decimal(str(rule_row["floor_inr"])) if rule_row and rule_row["floor_inr"] else Decimal("20000")
+    )
+
     evaluation = evaluate_suitability_and_rank(
         EligibilityCustomerInput(
             age_years=payload.age_years,
@@ -171,7 +189,20 @@ async def evaluate_recommendations(
             preferred_tenure_years=payload.preferred_tenure_years,
         ),
         candidates_in,
+        min_monthly_income_floor_inr=db_income_floor,
     )
+
+    rerank_telemetry: dict[str, object] | None = None
+    if len(evaluation.ranked_candidates) >= 2:
+        passages = [
+            f"{c.product_name} ({c.insurer_name}): {c.suitability_summary} {' '.join(c.why_recommended)}"
+            for c in evaluation.ranked_candidates
+        ]
+        rerank_telemetry = await rerank_passages_via_worker(
+            settings.ml_worker_url,
+            f"Term life protection cover {payload.required_cover_inr} INR tenure {payload.preferred_tenure_years} years",
+            passages,
+        )
 
     run_code = f"rec-{secrets.token_hex(6)}"
     rec_run = (
@@ -250,6 +281,8 @@ async def evaluate_recommendations(
         "outcome_state": evaluation.outcome_state,
         "missing_information_reasons": evaluation.missing_information_reasons,
         "hard_filters_count": len(evaluation.hard_filter_results),
+        "db_income_floor_inr": float(db_income_floor),
+        "ml_rerank": rerank_telemetry,
         "ranked_candidates": [
             {
                 "product_code": c.product_code,

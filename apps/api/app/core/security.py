@@ -42,18 +42,43 @@ def _get_jwks_client(jwks_url: str) -> PyJWKClient:
 
 
 def decode_bearer_token(token: str, settings: Settings) -> dict[str, Any]:
-    """Validate JWT signature, expiration, and subject.
+    """Validate JWT signature, expiration, audience, issuer (when present), and subject.
 
     Supports both asymmetric Supabase JWKS (`ES256`/`RS256`) and HMAC secret (`HS256`)
     when configured, rejecting `none` algorithm or forged claims cleanly.
     """
     try:
         header = jwt.get_unverified_header(token)
+        unverified_claims = jwt.decode(
+            token,
+            options={
+                "verify_signature": False,
+                "verify_exp": False,
+                "verify_aud": False,
+                "verify_iss": False,
+            },
+        )
     except jwt.InvalidTokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Malformed bearer token header",
+            detail="Malformed bearer token",
         ) from exc
+
+    decode_kwargs: dict[str, Any] = {}
+    if "aud" in unverified_claims and settings.supabase_jwt_audience:
+        decode_kwargs["audience"] = settings.supabase_jwt_audience
+        decode_kwargs["options"] = {"verify_aud": True}
+    else:
+        decode_kwargs["options"] = {"verify_aud": False}
+
+    supa_url = settings.supabase_url.strip().rstrip("/")
+    if (
+        "iss" in unverified_claims
+        and supa_url
+        and "localhost" not in supa_url
+        and "127.0.0.1" not in supa_url
+    ):
+        decode_kwargs["issuer"] = f"{supa_url}/auth/v1"
 
     alg = str(header.get("alg", ""))
     if alg in ("ES256", "RS256"):
@@ -61,12 +86,7 @@ def decode_bearer_token(token: str, settings: Settings) -> dict[str, Any]:
             signing_key = _get_jwks_client(settings.supabase_jwks_url).get_signing_key_from_jwt(
                 token
             )
-            return jwt.decode(
-                token,
-                signing_key.key,
-                algorithms=[alg],
-                options={"verify_aud": False},
-            )
+            return jwt.decode(token, signing_key.key, algorithms=[alg], **decode_kwargs)
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -79,7 +99,7 @@ def decode_bearer_token(token: str, settings: Settings) -> dict[str, Any]:
                 token,
                 settings.supabase_jwt_secret,
                 algorithms=["HS256"],
-                options={"verify_aud": False},
+                **decode_kwargs,
             )
         except jwt.InvalidTokenError as exc:
             raise HTTPException(
@@ -153,7 +173,7 @@ async def lookup_db_principal(db: AsyncSession, claims: dict[str, Any]) -> Authe
         )
 
     acct_status = str(row["account_status"])
-    if acct_status in ("suspended", "deactivated"):
+    if acct_status in ("suspended", "deactivated", "deletion_requested"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Account is {acct_status}",

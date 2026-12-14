@@ -25,6 +25,7 @@ from app.api.v1 import (
 )
 from app.core.config import Settings, get_settings
 from app.core.database import dispose_all_engines
+from app.core.rate_limit import RateLimitAndAuditMiddleware
 
 
 @asynccontextmanager
@@ -50,6 +51,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-Id"],
     )
+
+    app.add_middleware(RateLimitAndAuditMiddleware, settings=cfg)
 
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):

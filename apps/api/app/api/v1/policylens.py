@@ -13,9 +13,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.database import open_service_session
 from app.core.deps import get_current_principal, get_rls_session
 from app.core.security import AuthenticatedPrincipal
-from app.services.ml_worker_client import verify_claim_nli_via_worker
+from app.services.ml_worker_client import embed_texts_via_worker, verify_claim_nli_via_worker
 
 router = APIRouter(prefix="/policy-lens", tags=["policylens"])
 
@@ -46,6 +47,7 @@ async def _require_policylens_consent(db: AsyncSession, user_id: str) -> None:
 async def upload_and_parse_policy_document(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
     file: Annotated[UploadFile, File()],
 ) -> dict[str, object]:
     """Validate PDF/DOCX magic bytes & 15 MiB limit, parse clauses with provenance, and persist under RLS."""
@@ -76,7 +78,7 @@ async def upload_and_parse_policy_document(
                   :dcode, :uid, :fname, :mime, :fsize,
                   :cksum, 'Customer Uploaded Policy', 'urn:navisure:upload:' || :dcode,
                   'customer-upload-1.0', :pver,
-                  'completed'::public.policylens_extraction_status,
+                  CAST(:ext_status AS public.policylens_extraction_status),
                   :conflicts, :missing, 'live_verified'
                 )
                 RETURNING id, document_code, file_name, checksum, parser_version, extraction_status::text AS extraction_status, created_at
@@ -90,6 +92,7 @@ async def upload_and_parse_policy_document(
                     "fsize": parsed.file_size_bytes,
                     "cksum": parsed.checksum,
                     "pver": parsed.parser_version,
+                    "ext_status": "completed" if parsed.sections else "requires_review",
                     "conflicts": parsed.conflicts_detected,
                     "missing": parsed.missing_information,
                 },
@@ -140,37 +143,111 @@ async def upload_and_parse_policy_document(
         )
         section_id_by_idx[sec.section_index] = str(sec_row["id"])
 
-    for ch in parsed.chunks:
-        await db.execute(
-            text(
-                """
-                INSERT INTO public.evidence_chunks (
-                  document_id, section_id, chunk_index, chunk_text,
-                  page_number, section_ref, checksum
-                )
-                VALUES (
-                  CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext,
-                  :pg, :sref, :cksum
-                )
-                """
-            ),
-            {
-                "did": doc_id,
-                "sid": section_id_by_idx[ch.section_index],
-                "cidx": ch.chunk_index,
-                "ctext": ch.chunk_text,
-                "pg": ch.page_number,
-                "sref": ch.section_ref,
-                "cksum": ch.checksum,
-            },
+    embed_res = (
+        await embed_texts_via_worker(
+            settings.ml_worker_url, [ch.chunk_text for ch in parsed.chunks]
         )
+        if parsed.chunks
+        else None
+    )
+    embeddings = (
+        embed_res.get("embeddings")
+        if isinstance(embed_res, dict) and isinstance(embed_res.get("embeddings"), list)
+        else None
+    )
+    has_pgvec = bool(
+        (await db.execute(text("SELECT public.navisure_has_pgvector()"))).scalar_one()
+    )
+    for idx, ch in enumerate(parsed.chunks):
+        vec_literal: str | None = None
+        if has_pgvec and isinstance(embeddings, list) and idx < len(embeddings):
+            emb_row = embeddings[idx]
+            if isinstance(emb_row, list) and len(emb_row) == 384:
+                vec_literal = "[" + ",".join(f"{float(v):.6f}" for v in emb_row) + "]"
+        if vec_literal is not None:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO public.evidence_chunks (
+                      document_id, section_id, chunk_index, chunk_text,
+                      page_number, section_ref, checksum, embedding
+                    )
+                    VALUES (
+                      CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext,
+                      :pg, :sref, :cksum, CAST(:emb AS vector(384))
+                    )
+                    """
+                ),
+                {
+                    "did": doc_id,
+                    "sid": section_id_by_idx[ch.section_index],
+                    "cidx": ch.chunk_index,
+                    "ctext": ch.chunk_text,
+                    "pg": ch.page_number,
+                    "sref": ch.section_ref,
+                    "cksum": ch.checksum,
+                    "emb": vec_literal,
+                },
+            )
+        else:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO public.evidence_chunks (
+                      document_id, section_id, chunk_index, chunk_text,
+                      page_number, section_ref, checksum
+                    )
+                    VALUES (
+                      CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext,
+                      :pg, :sref, :cksum
+                    )
+                    """
+                ),
+                {
+                    "did": doc_id,
+                    "sid": section_id_by_idx[ch.section_index],
+                    "cidx": ch.chunk_index,
+                    "ctext": ch.chunk_text,
+                    "pg": ch.page_number,
+                    "sref": ch.section_ref,
+                    "cksum": ch.checksum,
+                },
+            )
 
     return {
         "document": dict(doc_row),
         "sections_count": len(parsed.sections),
         "chunks_count": len(parsed.chunks),
+        "used_ocr": parsed.used_ocr,
+        "embeddings_populated": bool(embeddings),
         "missing_information": parsed.missing_information,
     }
+
+
+@router.delete("/documents/{doc_id}")
+async def delete_my_policy_document(
+    doc_id: str,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Delete an owner-uploaded policy document and cascading sections/chunks under RLS."""
+    row = (
+        (
+            await db.execute(
+                text(
+                    "DELETE FROM public.policy_documents WHERE (id::text = :did OR document_code = :did) AND owner_user_id = :uid RETURNING id, document_code"
+                ),
+                {"did": doc_id, "uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Policy document not found"
+        )
+    return {"deleted": True, "document_code": row["document_code"]}
 
 
 @router.get("/documents")
@@ -251,6 +328,23 @@ async def verify_policy_claim(
         if outcome.verdict in ("supported", "contradicted")
         else "unknown_requires_review"
     )
+    req_human_review = outcome.requires_human_review
+    if isinstance(ml_nli, dict):
+        raw_probs = ml_nli.get("probabilities")
+        if isinstance(raw_probs, dict):
+            contra_p = float(raw_probs.get("contradiction") or 0.0)
+            entail_p = float(raw_probs.get("entailment") or 0.0)
+            if contra_p >= 0.55 or ml_nli.get("verdict") == "contradicted":
+                db_verdict = "contradicted"
+                req_human_review = True
+            elif (
+                db_verdict == "supported"
+                and contra_p > entail_p + 0.10
+                and not payload.claim_text.strip().endswith("?")
+            ):
+                db_verdict = "unknown_requires_review"
+                req_human_review = True
+
     excerpt_text = " | ".join(outcome.supporting_quotes) if outcome.supporting_quotes else None
     cit_meta: dict[str, object] = {"page_refs": outcome.page_refs}
     if ml_nli is not None:
@@ -280,7 +374,7 @@ async def verify_policy_claim(
                     "verdict": db_verdict,
                     "excerpt": excerpt_text,
                     "expl": outcome.explanation,
-                    "req_rev": outcome.requires_human_review,
+                    "req_rev": req_human_review,
                     "cit": json.dumps(cit_meta),
                 },
             )
@@ -290,7 +384,7 @@ async def verify_policy_claim(
     )
 
     review_case_code: str | None = None
-    if outcome.requires_human_review:
+    if req_human_review:
         review_case_code = f"plrev-{secrets.token_hex(5)}"
         cited = ", ".join(outcome.page_refs) if outcome.page_refs else "unverified"
         await db.execute(
@@ -316,10 +410,33 @@ async def verify_policy_claim(
                 "vbase": db_verdict,
             },
         )
+        async with open_service_session(settings) as svc_db:
+            await svc_db.execute(
+                text(
+                    """
+                    INSERT INTO public.outbox_events (
+                      idempotency_key, aggregate_type, aggregate_id, event_type,
+                      channel, template_key, recipient_user_id, status, payload
+                    )
+                    VALUES (
+                      :ikey, 'policylens_review', :vid, 'policylens.escalation_queued',
+                      'in_app', 'policylens_human_review_queued', :uid, 'pending',
+                      CAST(:pjson AS jsonb)
+                    )
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    """
+                ),
+                {
+                    "ikey": f"plrev-{review_case_code}",
+                    "vid": str(ver_row["id"]),
+                    "uid": str(principal.user_id),
+                    "pjson": json.dumps({"review_case_code": review_case_code, "verdict": db_verdict}),
+                },
+            )
 
     return {
         "verification": dict(ver_row),
-        "requires_human_review": outcome.requires_human_review,
+        "requires_human_review": req_human_review,
         "escalated_review_case_code": review_case_code,
         "ml_nli": ml_nli,
     }

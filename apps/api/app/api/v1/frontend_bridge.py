@@ -115,7 +115,7 @@ async def put_customer_profile(
             SET full_name = :fname,
                 preferred_locale = CAST(:loc AS public.supported_locale),
                 theme_preference = CAST(:thm AS public.theme_preference),
-                city_band = :city
+                city_band = COALESCE(:city, city_band)
             WHERE id = :uid
             """
         ),
@@ -124,9 +124,29 @@ async def put_customer_profile(
             "fname": payload.fullName,
             "loc": loc,
             "thm": theme,
-            "city": payload.cityBand,
+            "city": payload.cityBand or payload.model_dump().get("cityAndLocation"),
         },
     )
+    extra = payload.model_dump()
+    if any(extra.get(k) is not None for k in ("occupation", "employmentStatus")):
+        emp_val = extra.get("employmentStatus")
+        allowed_emp = ("salaried", "self_employed", "business_owner", "homemaker", "retired", "student", "other")
+        safe_emp = emp_val if emp_val in allowed_emp else None
+        await db.execute(
+            text(
+                """
+                UPDATE public.customer_profiles
+                SET occupation = COALESCE(:occ, occupation),
+                    employment_status = COALESCE(:emp, employment_status)
+                WHERE user_id = :uid
+                """
+            ),
+            {
+                "uid": str(principal.user_id),
+                "occ": extra.get("occupation"),
+                "emp": safe_emp,
+            },
+        )
     return {"status": "saved_live", "updatedAt": datetime.now(UTC).isoformat()}
 
 
@@ -225,6 +245,56 @@ async def export_customer_privacy_bundle(
         .mappings()
         .all()
     )
+    profiles = (
+        (
+            await db.execute(
+                text("SELECT user_id, profile_code, age_years, occupation, employment_status, updated_at FROM public.customer_profiles WHERE user_id = :uid"),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    dependents = (
+        (
+            await db.execute(
+                text("SELECT id, relationship, age_years, financially_dependent FROM public.customer_dependents WHERE user_id = :uid"),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    fin_runs = (
+        (
+            await db.execute(
+                text("SELECT id, run_code, assumption_profile, net_required_cover_inr, protection_gap_inr, created_at FROM public.financial_calculation_runs WHERE user_id = :uid ORDER BY created_at DESC LIMIT 20"),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    policy_docs = (
+        (
+            await db.execute(
+                text("SELECT id, document_code, file_name, checksum, extraction_status::text AS extraction_status, created_at FROM public.policy_documents WHERE owner_user_id = :uid"),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    appts = (
+        (
+            await db.execute(
+                text("SELECT id, appointment_code, status::text AS status, starts_at, ends_at FROM public.appointments WHERE customer_user_id = :uid"),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
     await db.execute(
         text(
             "INSERT INTO public.privacy_requests (user_id, request_type, status, notes) VALUES (:uid, 'dpdp_export', 'completed', :nt)"
@@ -238,6 +308,11 @@ async def export_customer_privacy_bundle(
         "accountProfile": dict(user_row) if user_row else {},
         "platformAcknowledged": True,
         "consents": [dict(c) for c in consents],
+        "discoveryProfiles": [dict(p) for p in profiles],
+        "dependents": [dict(d) for d in dependents],
+        "financialRuns": [dict(f) for f in fin_runs],
+        "policyDocuments": [dict(pd) for pd in policy_docs],
+        "appointments": [dict(a) for a in appts],
     }
 
 
@@ -373,7 +448,113 @@ async def list_products_for_frontend(
         }
         for r in rows
     ]
-    return {"dataOrigin": "live_verified", "products": products}
+    has_synth = any(p["isSyntheticFixture"] for p in products)
+    has_real = any(not p["isSyntheticFixture"] for p in products)
+    catalog_origin = (
+        "mixed" if (has_synth and has_real) else ("live_verified" if has_real else "synthetic_demo")
+    )
+    return {"dataOrigin": catalog_origin, "products": products}
+
+
+@router.post("/recommendations/{run_id}/qa")
+async def recommendation_plan_qa(
+    run_id: str,
+    payload: dict[str, Any],
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Evidence-grounded Q&A on a specific product inside a recommendation run."""
+    has_ai = (
+        await db.execute(
+            text(
+                "SELECT public.navisure_has_consent(CAST(:uid AS uuid), 'ai_advisory'::public.consent_purpose)"
+            ),
+            {"uid": str(principal.user_id)},
+        )
+    ).scalar_one()
+    question = str(payload.get("question", "")).strip() or "Explain key suitability & exclusions."
+    product_id = str(payload.get("productId", "")).strip() or "syn-prod-01"
+    if not has_ai:
+        return {
+            "turnId": f"qa-{secrets.token_hex(4)}",
+            "productId": product_id,
+            "question": question,
+            "answer": "Grant 'ai_advisory' consent in Privacy Settings to unlock AI explanations.",
+            "status": "paused_consent_required",
+            "citations": [],
+            "underwritingCaveat": "Subject to Insurer Medical & Financial Underwriting",
+            "dataOrigin": "live_verified_llm",
+            "createdAt": datetime.now(UTC).isoformat(),
+        }
+
+    prod = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT p.product_code, p.product_name, ins.display_name AS insurer_name,
+                           pv.source_url, pv.product_version, pv.checksum,
+                           pv.key_benefits, pv.key_exclusions
+                    FROM public.insurance_products p
+                    JOIN public.insurers ins ON ins.id = p.insurer_id
+                    JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
+                    WHERE p.product_code = :pid OR p.id::text = :pid
+                    LIMIT 1
+                    """
+                ),
+                {"pid": product_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    summary_lines = (
+        [
+            f"{prod['product_name']} ({prod['insurer_name']}) benefits: {', '.join(prod['key_benefits'] or [])}. "
+            f"Exclusions: {', '.join(prod['key_exclusions'] or [])}."
+        ]
+        if prod
+        else None
+    )
+    from agents.supervisor import advisor_supervisor_graph
+
+    res = advisor_supervisor_graph.invoke(
+        {
+            "user_message": question,
+            "locale": "en",
+            "scope": "customer_advisor",
+            "eligible_products_summary": summary_lines,
+            "gemini_api_key": settings.gemini_api_key,
+            "gemini_model": settings.gemini_model,
+        }
+    )
+    citations = (
+        [
+            {
+                "publisher": prod["insurer_name"],
+                "sourceUrl": prod["source_url"],
+                "documentTitle": f"{prod['product_name']} Summary",
+                "productVersion": prod["product_version"],
+                "retrievalTimestamp": datetime.now(UTC).isoformat(),
+                "checksum": prod["checksum"],
+                "reviewStatus": "verified",
+            }
+        ]
+        if prod
+        else []
+    )
+    return {
+        "turnId": f"qa-{secrets.token_hex(4)}",
+        "productId": product_id,
+        "question": question,
+        "answer": res["assistant_reply"],
+        "status": "answered_with_evidence" if citations else "unknown_requires_review",
+        "citations": citations,
+        "underwritingCaveat": "Subject to Insurer Medical & Financial Underwriting",
+        "dataOrigin": "live_verified_llm",
+        "createdAt": datetime.now(UTC).isoformat(),
+    }
 
 
 @router.post("/recommendations/{run_id}/challenge", status_code=status.HTTP_201_CREATED)
@@ -501,7 +682,7 @@ async def policylens_frontend_upload(
                 VALUES (
                   :dcode, :uid, :fname, :mime, :fsize, :spath,
                   :cksum, 'Customer Uploaded Policy', 'urn:navisure:upload:' || :dcode,
-                  'customer-upload-1.0', :pver, 'completed'::public.policylens_extraction_status,
+                  'customer-upload-1.0', :pver, CAST(:ext_status AS public.policylens_extraction_status),
                   :conflicts, :missing, 'live_verified'
                 )
                 RETURNING id, document_code, extraction_status::text AS extraction_status
@@ -516,6 +697,7 @@ async def policylens_frontend_upload(
                     "spath": storage_path,
                     "cksum": parsed.checksum,
                     "pver": parsed.parser_version,
+                    "ext_status": "completed" if parsed.sections else "requires_review",
                     "conflicts": parsed.conflicts_detected,
                     "missing": parsed.missing_information,
                 },
@@ -594,6 +776,29 @@ async def policylens_frontend_upload(
         "extractionStatus": doc_row["extraction_status"],
         "dataOrigin": "live_verified",
     }
+
+
+@router.get("/policylens/analyses")
+async def list_policylens_analyses(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    await _require_policylens_consent(db, str(principal.user_id))
+    docs = (
+        (
+            await db.execute(
+                text(
+                    "SELECT id FROM public.policy_documents ORDER BY created_at DESC LIMIT 30"
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    items: list[dict[str, object]] = []
+    for d in docs:
+        items.append(await get_policylens_analysis(str(d["id"]), principal, db))
+    return items
 
 
 @router.get("/policylens/analyses/{analysis_id}")

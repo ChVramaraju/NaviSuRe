@@ -7,11 +7,10 @@ import json
 from decimal import Decimal
 
 import httpx
-from conftest import mint_test_jwt, psql_exec
-from docx import Document as DocxDocument
-
 from app.core.config import Settings
 from app.main import create_app
+from conftest import mint_test_jwt, psql_exec
+from docx import Document as DocxDocument
 
 
 def _make_docx(lines: list[str]) -> bytes:
@@ -104,7 +103,7 @@ async def test_frontend_live_contracts_and_journeys_end_to_end(
         prods = await client.get("/api/v1/products")
         assert prods.status_code == 200
         p_body = prods.json()
-        assert p_body["dataOrigin"] == "live_verified"
+        assert p_body["dataOrigin"] == "synthetic_demo"
         assert len(p_body["products"]) == 14
         assert p_body["products"][0]["isSyntheticFixture"] is True
 

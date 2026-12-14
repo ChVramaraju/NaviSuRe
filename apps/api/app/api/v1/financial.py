@@ -103,15 +103,8 @@ async def create_financial_calculation_run(
         )
 
     run_code = f"calc-{secrets.token_hex(6)}"
-    db_affordability = (
-        "stretched"
-        if result.affordability_band == "budget_not_provided"
-        else result.affordability_band
-    )
-    est_premium = Decimal("0.00")
-    for item in result.breakdown:
-        if item.item_key == "living_support_pv":
-            est_premium = payload.annual_premium_budget_inr.value or Decimal("0.00")
+    db_affordability = result.affordability_band
+    est_premium = result.indicative_annual_premium_mid_inr
 
     row = (
         (

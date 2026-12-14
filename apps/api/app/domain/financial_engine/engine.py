@@ -351,6 +351,7 @@ def calculate_financial_needs(req: FinancialCalculationRequest) -> FinancialCalc
         else None,
         net_required_cover_inr=net_required_before_cover,
         protection_gap_inr=protection_gap,
+        indicative_annual_premium_mid_inr=indicative_mid_premium,
         affordability_band=affordability_band,
         missing_inputs=missing_inputs,
         unknown_inputs=unknown_inputs,
@@ -468,7 +469,7 @@ def simulate_futureshield(req: FutureShieldRequest) -> FutureShieldResult:
 
     annual_prem = _estimate_term_premium_inr(
         cover_inr=req.proposed_cover_inr,
-        age_years=35,
+        age_years=req.age_years,
         tenure_years=req.tenure_years,
         band_factor=Decimal("1.00"),
     )

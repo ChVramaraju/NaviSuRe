@@ -6,12 +6,12 @@ import json
 import secrets
 from typing import Annotated, Literal
 
-from agents.supervisor import advisor_supervisor_graph
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agents.supervisor import advisor_supervisor_graph
 from app.core.config import Settings, get_settings
 from app.core.deps import get_current_principal, get_rls_session
 from app.core.security import AuthenticatedPrincipal
@@ -72,6 +72,23 @@ async def advisor_conversation_turn(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Active 'policy_document_intelligence' consent is required for PolicyLens AI.",
             )
+        doc_meta = (
+            (
+                await db.execute(
+                    text(
+                        "SELECT id FROM public.policy_documents WHERE id = CAST(:did AS uuid)"
+                    ),
+                    {"did": payload.policy_document_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if not doc_meta:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Policy document not found or not accessible under your account.",
+            )
         doc_rows = (
             (
                 await db.execute(
@@ -109,9 +126,67 @@ async def advisor_conversation_turn(
         else None
     )
 
+    product_rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT p.product_code, p.product_name, ins.display_name AS insurer_name,
+                           p.category::text AS category, p.data_origin::text AS data_origin,
+                           pv.min_entry_age, pv.max_entry_age, pv.max_sum_assured_inr
+                    FROM public.insurance_products p
+                    JOIN public.insurers ins ON ins.id = p.insurer_id
+                    JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
+                    ORDER BY p.is_synthetic_fixture DESC, p.product_name ASC
+                    LIMIT 6
+                    """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    eligible_products_summary = [
+        f"{r['product_name']} ({r['insurer_name']}, {r['category']}, origin={r['data_origin']}, "
+        f"age {r['min_entry_age']}-{r['max_entry_age']}, max cover INR {r['max_sum_assured_inr']})"
+        for r in product_rows
+    ] or None
+
     persona = "policylens_ai" if payload.scope == "policylens" else "unified_advisor"
     conv_id = payload.conversation_id
-    if not conv_id:
+    conversation_history: list[tuple[str, str]] = []
+    if conv_id:
+        existing_conv = (
+            await db.execute(
+                text("SELECT id FROM public.ai_conversations WHERE id = CAST(:cid AS uuid)"),
+                {"cid": conv_id},
+            )
+        ).first()
+        if not existing_conv:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation not found or not accessible.",
+            )
+        hist_rows = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        SELECT role, content
+                        FROM public.ai_messages
+                        WHERE conversation_id = CAST(:cid AS uuid)
+                        ORDER BY created_at DESC
+                        LIMIT 6
+                        """
+                    ),
+                    {"cid": conv_id},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        conversation_history = [(str(r["role"]), str(r["content"])) for r in reversed(hist_rows)]
+    else:
         conv_row = (
             (
                 await db.execute(
@@ -142,6 +217,9 @@ async def advisor_conversation_turn(
         )
         conv_id = str(conv_row["id"])
 
+    ml_intent = await classify_intent_via_worker(settings.ml_worker_url, payload.message)
+    raw_conf = ml_intent.get("confidence", 0.0) if isinstance(ml_intent, dict) else 0.0
+    ml_conf = float(raw_conf) if isinstance(raw_conf, int | float | str) else 0.0
     graph_state = advisor_supervisor_graph.invoke(
         {
             "user_message": payload.message,
@@ -150,11 +228,14 @@ async def advisor_conversation_turn(
             "policy_document_id": payload.policy_document_id,
             "policy_chunks": policy_chunks,
             "financial_summary": fin_summary,
+            "eligible_products_summary": eligible_products_summary,
+            "conversation_history": conversation_history,
+            "ml_intent_hint": str(ml_intent["intent"]) if ml_intent else None,
+            "ml_intent_confidence": ml_conf,
             "gemini_api_key": settings.gemini_api_key,
             "gemini_model": settings.gemini_model,
         }
     )
-    ml_intent = await classify_intent_via_worker(settings.ml_worker_url, payload.message)
 
     await db.execute(
         text(

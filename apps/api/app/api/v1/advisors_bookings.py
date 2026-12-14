@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -15,7 +18,6 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.database import open_service_session
 from app.core.deps import get_current_principal, get_public_session, get_rls_session, require_roles
 from app.core.security import AuthenticatedPrincipal
 
@@ -297,10 +299,19 @@ class AdvisorFollowUpPayload(BaseModel):
     share_follow_up_with_customer: bool = False
 
 
-def _validate_kyc_document_bytes(doc_name: str, b64_content: str | None) -> tuple[str, str]:
+def _sanitize_kyc_filename(doc_name: str) -> str:
+    base = Path(doc_name.replace("\\", "/")).name
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    return cleaned or "kyc_document.pdf"
+
+
+def _validate_kyc_document_bytes(
+    doc_name: str, b64_content: str | None
+) -> tuple[str, str, bytes | None]:
+    safe_name = _sanitize_kyc_filename(doc_name)
     if not b64_content:
-        ck = hashlib.sha256(doc_name.encode("utf-8")).hexdigest()
-        return f"kyc/pending/{ck[:16]}_{doc_name}", ck
+        ck = hashlib.sha256(safe_name.encode("utf-8")).hexdigest()
+        return f"kyc/pending/{ck[:16]}_{safe_name}", ck, None
     try:
         raw = base64.b64decode(b64_content, validate=True)
     except Exception as exc:  # noqa: BLE001
@@ -325,7 +336,7 @@ def _validate_kyc_document_bytes(doc_name: str, b64_content: str | None) -> tupl
             detail="KYC document content must match PDF, DOCX, PNG, or JPEG file signatures.",
         )
     ck = hashlib.sha256(raw).hexdigest()
-    return f"kyc/{ck[:16]}_{doc_name}", ck
+    return f"kyc/{ck[:16]}_{safe_name}", ck, raw
 
 
 @router.post("/advisor/onboarding", status_code=status.HTTP_201_CREATED)
@@ -333,11 +344,31 @@ async def submit_advisor_onboarding_kyc(
     payload: AdvisorOnboardingPayload,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Submit advisor credentials and KYC document metadata; enters pending_admin_review only."""
-    kyc_path, kyc_ck = _validate_kyc_document_bytes(
+    """Submit advisor credentials and KYC document; stores binary in private Storage when configured."""
+    kyc_path, kyc_ck, raw_bytes = _validate_kyc_document_bytes(
         payload.kyc_document_name, payload.kyc_document_b64
     )
+    if (
+        raw_bytes is not None
+        and "supabase.co" in settings.supabase_url
+        and settings.supabase_service_role_key.strip()
+    ):
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
+                await client.post(
+                    f"{settings.supabase_url.rstrip('/')}/storage/v1/object/policy-documents/{kyc_path}",
+                    headers={
+                        "Authorization": f"Bearer {settings.supabase_service_role_key}",
+                        "apikey": settings.supabase_service_role_key,
+                        "Content-Type": "application/octet-stream",
+                        "x-upsert": "true",
+                    },
+                    content=raw_bytes,
+                )
+        except Exception:  # noqa: BLE001
+            pass
     existing = (
         (
             await db.execute(
@@ -622,147 +653,45 @@ async def reschedule_customer_appointment(
     payload: AppointmentReschedulePayload,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
-    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Atomically move an active appointment to another open slot on the same verified advisor."""
-    appt = (
-        (
-            await db.execute(
-                text(
-                    """
-                SELECT id, appointment_code, customer_user_id, advisor_id, slot_id, status::text AS status
-                FROM public.appointments
-                WHERE (id::text = :apid OR appointment_code = :apid)
-                  AND customer_user_id = :uid
-                """
-                ),
-                {"apid": appointment_id, "uid": str(principal.user_id)},
-            )
-        )
-        .mappings()
-        .first()
-    )
-    if appt is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
-    if appt["status"] in ("cancelled", "completed"):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Cannot reschedule appointment in status '{appt['status']}'.",
-        )
-
-    new_slot = (
-        (
-            await db.execute(
-                text(
-                    """
-                SELECT id, advisor_id, starts_at, ends_at, is_booked
-                FROM public.advisor_availability_slots
-                WHERE (id::text = :nsid OR slot_code = :nsid)
-                """
-                ),
-                {"nsid": payload.new_slot_id},
-            )
-        )
-        .mappings()
-        .first()
-    )
-    if new_slot is None or str(new_slot["advisor_id"]) != str(appt["advisor_id"]):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Target advisor slot not found"
-        )
-    if new_slot["is_booked"]:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Target advisor slot is already booked."
-        )
-
-    # Atomic slot swap executed under service context AFTER RLS ownership check
-    async with open_service_session(settings) as svc_db:
-        locked = (
-            (
-                await svc_db.execute(
-                    text(
-                        """
-                    UPDATE public.advisor_availability_slots
-                    SET is_booked = true
-                    WHERE id = :new_sid AND is_booked = false
-                    RETURNING id
-                    """
-                    ),
-                    {"new_sid": str(new_slot["id"])},
-                )
-            )
-            .mappings()
-            .first()
-        )
-        if locked is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="Target advisor slot already booked."
-            )
-        await svc_db.execute(
-            text("UPDATE public.advisor_availability_slots SET is_booked = false WHERE id = :old_sid"),
-            {"old_sid": str(appt["slot_id"])},
-        )
-
+    """Atomically reschedule appointment and swap slots in ONE PostgreSQL ACID transaction."""
     try:
-        updated = (
+        res = (
             (
                 await db.execute(
                     text(
-                        """
-                    UPDATE public.appointments
-                    SET slot_id = :nsid,
-                        starts_at = :st,
-                        ends_at = :en,
-                        status = 'rescheduled',
-                        connection_status = 'reschedule_confirmed'
-                    WHERE id = :apid
-                    RETURNING id, appointment_code, slot_id, starts_at, ends_at, status::text AS status
-                    """
+                        "SELECT public.reschedule_advisor_slot(:uid, :apid, :nsid, :rs) AS payload"
                     ),
                     {
-                        "nsid": str(new_slot["id"]),
-                        "st": new_slot["starts_at"],
-                        "en": new_slot["ends_at"],
-                        "apid": str(appt["id"]),
+                        "uid": str(principal.user_id),
+                        "apid": appointment_id,
+                        "nsid": payload.new_slot_id,
+                        "rs": payload.reason,
                     },
                 )
             )
             .mappings()
             .one()
         )
-    except IntegrityError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Target advisor slot already taken."
-        ) from exc
-
-    await db.execute(
-        text(
-            "INSERT INTO public.appointment_events (appointment_id, actor_user_id, event_type, summary) VALUES (:apid, :uid, 'customer_rescheduled', :rs)"
-        ),
-        {"apid": str(appt["id"]), "uid": str(principal.user_id), "rs": payload.reason},
-    )
-    async with open_service_session(settings) as svc_db:
-        await svc_db.execute(
-            text(
-                """
-                INSERT INTO public.outbox_events (
-                  idempotency_key, aggregate_type, aggregate_id, event_type, channel,
-                  template_key, recipient_user_id
-                )
-                VALUES (
-                  :ikey, 'appointment', :apid, 'appointment.rescheduled', 'email',
-                  'appointment_rescheduled_v1', :uid
-                )
-                ON CONFLICT (idempotency_key) DO NOTHING
-                """
-            ),
-            {
-                "ikey": f"appt-resch-{appt['id']}-{new_slot['id']}",
-                "apid": str(appt["id"]),
-                "uid": str(principal.user_id),
-            },
+    except (IntegrityError, ProgrammingError) as exc:
+        orig = getattr(exc, "orig", exc)
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(
+            getattr(orig, "__cause__", None), "sqlstate", None
         )
-    return dict(updated)
+        msg = str(orig).lower()
+        if sqlstate == "23505" or sqlstate == "23514" or "already booked" in msg:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(orig).splitlines()[0]
+            ) from exc
+        if sqlstate == "P0002" or "not found" in msg:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=str(orig).splitlines()[0]
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Reschedule failed"
+        ) from exc
+    data: dict[str, object] = dict(res["payload"])
+    return data
 
 
 @router.post("/appointments/{appointment_id}/cancel")
@@ -771,46 +700,37 @@ async def cancel_customer_appointment(
     payload: AppointmentCancelPayload,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
-    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    appt = (
-        (
-            await db.execute(
-                text(
-                    """
-                UPDATE public.appointments
-                SET status = 'cancelled',
-                    connection_status = 'cancelled_by_customer',
-                    cancellation_reason = :rs
-                WHERE (id::text = :apid OR appointment_code = :apid)
-                  AND customer_user_id = :uid
-                  AND status IN ('requested', 'confirmed', 'rescheduled')
-                RETURNING id, appointment_code, slot_id, status::text AS status
-                """
-                ),
-                {"rs": payload.reason, "apid": appointment_id, "uid": str(principal.user_id)},
+    """Atomically cancel an active appointment and release its slot in ONE transaction."""
+    try:
+        res = (
+            (
+                await db.execute(
+                    text("SELECT public.cancel_advisor_appointment(:uid, :apid, :rs) AS payload"),
+                    {
+                        "uid": str(principal.user_id),
+                        "apid": appointment_id,
+                        "rs": payload.reason,
+                    },
+                )
             )
+            .mappings()
+            .one()
         )
-        .mappings()
-        .first()
-    )
-    if appt is None:
+    except (IntegrityError, ProgrammingError) as exc:
+        orig = getattr(exc, "orig", exc)
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(
+            getattr(orig, "__cause__", None), "sqlstate", None
+        )
+        if sqlstate == "P0002" or "not found" in str(orig).lower():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Active appointment not found"
+            ) from exc
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Active appointment not found"
-        )
-
-    async with open_service_session(settings) as svc_db:
-        await svc_db.execute(
-            text("UPDATE public.advisor_availability_slots SET is_booked = false WHERE id = :sid"),
-            {"sid": str(appt["slot_id"])},
-        )
-    await db.execute(
-        text(
-            "INSERT INTO public.appointment_events (appointment_id, actor_user_id, event_type, summary) VALUES (:apid, :uid, 'customer_cancelled', :rs)"
-        ),
-        {"apid": str(appt["id"]), "uid": str(principal.user_id), "rs": payload.reason},
-    )
-    return dict(appt)
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Cancellation failed"
+        ) from exc
+    data: dict[str, object] = dict(res["payload"])
+    return data
 
 
 @router.post("/advisor/follow-ups", status_code=status.HTTP_201_CREATED)
