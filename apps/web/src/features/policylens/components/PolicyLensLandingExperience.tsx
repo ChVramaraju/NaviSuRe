@@ -66,11 +66,13 @@ export function PolicyLensLandingExperience({
     mimeType: string,
     fileSizeBytes: number,
     simulateCorruptFile = false,
+    file?: File,
   ) => {
     await uploadPolicyDocument({
       fileName,
       mimeType,
       fileSizeBytes,
+      file,
       consents,
       simulateCorruptFile,
       options: adapterOptions,
@@ -80,7 +82,7 @@ export function PolicyLensLandingExperience({
   const onFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    await handleSelectedFile(file.name, file.type || "application/pdf", file.size);
+    await handleSelectedFile(file.name, file.type || "application/pdf", file.size, false, file);
     e.target.value = "";
   };
 
@@ -89,7 +91,7 @@ export function PolicyLensLandingExperience({
     setDragActive(false);
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
-    await handleSelectedFile(file.name, file.type || "application/pdf", file.size);
+    await handleSelectedFile(file.name, file.type || "application/pdf", file.size, false, file);
   };
 
   const uploadFeedback = capabilityFeedback.upload;

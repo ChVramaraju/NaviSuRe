@@ -23,8 +23,12 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import {
+  getLiveApiBaseUrl,
+  persistBrowserLiveSessionTokens,
+} from "@/services/live-adapter";
 import { MOCK_AUTH_CAPABILITIES } from "@/services/mock-data";
-import { getNaviSureService } from "@/services/service-provider";
+import { getNaviSureService, getServiceMode } from "@/services/service-provider";
 
 type PasswordFormValues = z.infer<typeof loginSchema>;
 type OtpFormValues = z.infer<typeof otpVerifySchema>;
@@ -48,7 +52,7 @@ export function LoginAuthCard() {
   const [feedback, setFeedback] = useState<AuthStatusFeedback | null>(null);
   const [oauthBusy, setOauthBusy] = useState(false);
 
-  const supabaseLive = isSupabaseConfigured();
+  const supabaseLive = getServiceMode() === "live" && isSupabaseConfigured();
 
   useEffect(() => {
     let active = true;
@@ -79,9 +83,29 @@ export function LoginAuthCard() {
     },
   });
 
+  const redirectByRole = async () => {
+    let targetPath = "/dashboard";
+    try {
+      const session = await getNaviSureService().getCurrentSession();
+      if (session?.role === "admin" || session?.role === "ops") {
+        targetPath = "/admin";
+      } else if (session?.role === "advisor") {
+        targetPath = "/advisor";
+      }
+    } catch {
+      // Fallback to customer dashboard cleanly
+    }
+    if (typeof window !== "undefined") {
+      // Full navigation refreshes live session state cleanly without requiring AppRouterContext in unit tests.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign(targetPath);
+    }
+  };
+
   const handlePasswordSubmit = async (values: PasswordFormValues) => {
     setFeedback(null);
-    if (!supabaseLive) {
+    const serviceMode = getServiceMode();
+    if (!supabaseLive && serviceMode === "mock") {
       setFeedback({
         tone: "info",
         title: "Validated in Local Auth Preview",
@@ -91,33 +115,72 @@ export function LoginAuthCard() {
     }
 
     const supabase = createSupabaseBrowserClient();
-    if (!supabase) {
-      setFeedback({
-        tone: "warning",
-        title: "Auth client unavailable",
-        detail: "Supabase browser configuration was not detected.",
+    if (supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: values.email,
+        password: values.password,
       });
+
+      if (error || !data.session) {
+        setFeedback({
+          tone: "error",
+          title: "Unable to sign in",
+          detail: error?.message ?? "Please check your credentials or verify your email and try again.",
+        });
+        return;
+      }
+
+      await persistBrowserLiveSessionTokens({
+        accessToken: data.session.access_token,
+        refreshToken: data.session.refresh_token,
+      });
+      setFeedback({
+        tone: "success",
+        title: "Signed in",
+        detail: "Your session has been verified. Redirecting to your workspace…",
+      });
+      await redirectByRole();
       return;
     }
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email: values.email,
-      password: values.password,
-    });
-
-    if (error) {
-      setFeedback({
-        tone: "error",
-        title: "Unable to sign in",
-        detail: "Please check your credentials or verify your email and try again.",
-      });
-      return;
+    if (serviceMode === "live") {
+      try {
+        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ email: values.email, password: values.password }),
+        });
+        if (!res.ok) {
+          setFeedback({
+            tone: "error",
+            title: "Unable to sign in",
+            detail: "Invalid email or password credentials.",
+          });
+          return;
+        }
+        const tok = (await res.json()) as { access_token?: string; refresh_token?: string };
+        if (tok.access_token) {
+          await persistBrowserLiveSessionTokens({
+            accessToken: tok.access_token,
+            refreshToken: tok.refresh_token,
+          });
+          setFeedback({
+            tone: "success",
+            title: "Signed in",
+            detail: "Your session has been verified.",
+          });
+          await redirectByRole();
+          return;
+        }
+      } catch {
+        // Fall through to error message below
+      }
     }
 
     setFeedback({
-      tone: "success",
-      title: "Signed in",
-      detail: "Your session has been verified.",
+      tone: "warning",
+      title: "Auth client unavailable",
+      detail: "Supabase browser configuration was not detected.",
     });
   };
 
@@ -136,7 +199,8 @@ export function LoginAuthCard() {
     }
     otpForm.clearErrors("destination");
 
-    if (!supabaseLive) {
+    const serviceMode = getServiceMode();
+    if (!supabaseLive && serviceMode === "mock") {
       setOtpSentDestination(destination);
       setFeedback({
         tone: "info",
@@ -144,6 +208,39 @@ export function LoginAuthCard() {
         detail: `Local validation accepted ${destination} (${otpChannel === "email_otp" ? "Email OTP" : "Mobile OTP"}). Enter any 6-digit format (e.g. 123456) to verify the form contract.`,
       });
       return;
+    }
+
+    if (serviceMode === "live" && otpChannel === "email_otp") {
+      try {
+        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/send`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            email: destination,
+            flow: "login",
+            consent_accepted: true,
+            preferred_locale: locale,
+          }),
+        });
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { detail?: string };
+          setFeedback({
+            tone: "error",
+            title: "Could not send code",
+            detail: err.detail ?? "Email OTP dispatch failed.",
+          });
+          return;
+        }
+        setOtpSentDestination(destination);
+        setFeedback({
+          tone: "success",
+          title: "Verification code sent",
+          detail: `Check ${destination} for your 6-digit verification code.`,
+        });
+        return;
+      } catch {
+        // Fallback to direct Supabase client below
+      }
     }
 
     const supabase = createSupabaseBrowserClient();
@@ -173,7 +270,8 @@ export function LoginAuthCard() {
 
   const handleOtpSubmit = async (values: OtpFormValues) => {
     setFeedback(null);
-    if (!supabaseLive) {
+    const serviceMode = getServiceMode();
+    if (!supabaseLive && serviceMode === "mock") {
       setFeedback({
         tone: "info",
         title: "OTP Contract Validated (Preview Mode)",
@@ -182,10 +280,48 @@ export function LoginAuthCard() {
       return;
     }
 
+    if (serviceMode === "live" && values.channel === "email_otp") {
+      try {
+        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            email: values.destination,
+            token: values.code,
+            verify_type: "email",
+          }),
+        });
+        if (!res.ok) {
+          setFeedback({
+            tone: "error",
+            title: "Invalid or expired verification code",
+            detail: "Request a new 6-digit code and try again.",
+          });
+          return;
+        }
+        const data = (await res.json()) as { access_token?: string; refresh_token?: string };
+        if (data.access_token) {
+          await persistBrowserLiveSessionTokens({
+            accessToken: data.access_token,
+            refreshToken: data.refresh_token,
+          });
+          setFeedback({
+            tone: "success",
+            title: "Verified & Signed In",
+            detail: "Your one-time code was verified.",
+          });
+          await redirectByRole();
+          return;
+        }
+      } catch {
+        // Fall through to Supabase client
+      }
+    }
+
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
 
-    const { error } =
+    const { data, error } =
       values.channel === "email_otp"
         ? await supabase.auth.verifyOtp({
             email: values.destination,
@@ -207,11 +343,18 @@ export function LoginAuthCard() {
       return;
     }
 
+    if (data.session?.access_token) {
+      await persistBrowserLiveSessionTokens({
+        accessToken: data.session.access_token,
+        refreshToken: data.session.refresh_token,
+      });
+    }
     setFeedback({
       tone: "success",
       title: "Verified & Signed In",
       detail: "Your one-time code was verified.",
     });
+    await redirectByRole();
   };
 
   const handleGoogleSignIn = async () => {
@@ -233,7 +376,8 @@ export function LoginAuthCard() {
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: typeof window !== "undefined" ? `${window.location.origin}/dashboard` : undefined,
+        redirectTo:
+          typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : undefined,
       },
     });
     setOauthBusy(false);

@@ -1,6 +1,7 @@
 import { otpVerifySchema } from "@navisure/shared-schemas";
 import type { AuthProviderCapabilities } from "@navisure/shared-types";
-import { isSupabaseConfigured } from "@/lib/supabase/client";
+import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { getNaviSureService, getServiceMode } from "@/services/service-provider";
 
 export type RegistrationContactChannel = "email" | "mobile";
@@ -73,6 +74,8 @@ export interface RegistrationCompletionInput {
   fullName: string;
   contactChannel: RegistrationContactChannel;
   destination: string;
+  password?: string;
+  preferredLocale?: string;
   verificationMode: "live_provider" | "simulated_preview";
   consentAccepted: boolean;
 }
@@ -214,6 +217,94 @@ export async function completeRegistrationWithConsent(
       message:
         "Simulated Registration Preview complete. No account, credential, or session was created because Local Preview (NEXT_PUBLIC_SERVICE_MODE=mock) is active.",
     };
+  }
+
+  if (
+    getServiceMode() === "live" &&
+    input.contactChannel === "email" &&
+    (input.password || isSupabaseConfigured())
+  ) {
+    try {
+      const supabase = createSupabaseBrowserClient();
+      if (supabase && input.password) {
+        const { data, error } = await supabase.auth.signUp({
+          email: input.destination,
+          password: input.password,
+          options: {
+            data: {
+              full_name: input.fullName,
+              preferred_locale: input.preferredLocale ?? "en",
+            },
+          },
+        });
+        if (error) {
+          return {
+            ok: false,
+            code: "provider_error",
+            message: error.message,
+          };
+        }
+        if (data.session?.access_token) {
+          await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/customer/consents`, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${data.session.access_token}`,
+            },
+            body: JSON.stringify({
+              consents: [
+                { purpose: "financial_analysis", granted: true },
+                { purpose: "email_notifications", granted: true },
+              ],
+            }),
+          }).catch(() => undefined);
+        }
+        return {
+          ok: true,
+          mode: "live_provider",
+          accountCreated: Boolean(data.user),
+          completedAt: new Date().toISOString(),
+          nextRoute: "/dashboard",
+          message:
+            "Consented account created via Supabase Auth. Check your email inbox to confirm verification.",
+        };
+      }
+
+      const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          email: input.destination,
+          flow: "signup",
+          consent_accepted: true,
+          full_name: input.fullName,
+          preferred_locale: input.preferredLocale ?? "en",
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        return {
+          ok: false,
+          code: "provider_error",
+          message: err.detail ?? "Unable to dispatch post-consent registration OTP.",
+        };
+      }
+      return {
+        ok: true,
+        mode: "live_provider",
+        accountCreated: true,
+        completedAt: new Date().toISOString(),
+        nextRoute: "/dashboard",
+        message:
+          "Consent recorded and 6-digit verification code sent to your email. Verify via /verify-otp or your inbox to activate your session.",
+      };
+    } catch {
+      return {
+        ok: false,
+        code: "provider_unavailable",
+        message: "Live authentication service unreachable while finalizing consented registration.",
+      };
+    }
   }
 
   return {

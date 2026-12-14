@@ -54,6 +54,7 @@ interface PolicyLensState {
     fileName: string;
     mimeType: string;
     fileSizeBytes: number;
+    file?: File;
     consents: ConsentRecord[];
     simulateCorruptFile?: boolean;
     options?: PolicyLensAdapterOptions;

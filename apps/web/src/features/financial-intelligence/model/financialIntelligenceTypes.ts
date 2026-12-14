@@ -137,6 +137,9 @@ export interface ScenarioComparisonRequest {
   tenuresYears: number[];
   assumptionProfile: AssumptionProfileKind;
   coverageFocus: ScenarioCoverageFocus;
+  baselineRequiredCoverInr?: number;
+  baselineGapInr?: number;
+  customerAgeYears?: number;
 }
 
 export interface ScenarioOptionItem {
@@ -223,6 +226,15 @@ export type FinancialEngineServiceResult<T> =
 export interface FinancialAdapterCallOptions {
   serviceMode?: "mock" | "live";
   liveApiBaseUrl?: string;
+  futureShieldContext?: {
+    monthlyIncomeInr?: number;
+    monthlyHouseholdExpensesInr?: number;
+    monthlyEmiInr?: number;
+    liquidSavingsInr?: number;
+    baselineNetRequiredCoverInr?: number;
+    existingCoverInr?: number;
+    ageYears?: number;
+  };
 }
 
 export interface BackendContractDependency {

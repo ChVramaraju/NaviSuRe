@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
+import { getServiceMode } from "@/services/service-provider";
 import { normalizeMobileNumber, registerAccountStepSchema, evaluatePasswordRequirements, type RegisterAccountStepValues } from "./registerAccountSchema";
 import {
   completeRegistrationWithConsent,
@@ -87,7 +88,7 @@ export function RegisterCardShell() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [completionError, setCompletionError] = useState<string | null>(null);
   const [flowState, setFlowState] = useState<RegistrationFlowState>(INITIAL_FLOW_STATE);
-  const supabaseLive = isSupabaseConfigured();
+  const supabaseLive = getServiceMode() === "live" && isSupabaseConfigured();
 
   const form = useForm<RegisterAccountStepValues>({
     resolver: zodResolver(registerAccountStepSchema),
@@ -239,6 +240,8 @@ export function RegisterCardShell() {
         fullName: account.fullName,
         contactChannel: account.contactChannel,
         destination: account.destination,
+        password: account.password,
+        preferredLocale: locale,
         verificationMode: flowState.verificationMode ?? "simulated_preview",
         consentAccepted: true,
       });

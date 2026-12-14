@@ -67,34 +67,73 @@ export interface HttpClientConfig {
   getAccessToken?: () => Promise<string | null>;
 }
 
+let defaultAccessTokenProvider: (() => Promise<string | null>) | null = null;
+
+export function registerAccessTokenProvider(
+  provider: (() => Promise<string | null>) | null,
+): void {
+  defaultAccessTokenProvider = provider;
+}
+
+export function resolveApiEndpointUrl(baseUrl: string, path: string): string {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  if (cleanBase.endsWith("/api/v1") && cleanPath.startsWith("/api/v1/")) {
+    return `${cleanBase}${cleanPath.slice("/api/v1".length)}`;
+  }
+  return `${cleanBase}${cleanPath}`;
+}
+
 export async function apiFetchJson<T>(
   config: HttpClientConfig,
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const token = config.getAccessToken ? await config.getAccessToken() : null;
+  const tokenProvider = config.getAccessToken ?? defaultAccessTokenProvider;
+  const token = tokenProvider ? await tokenProvider() : null;
   const headers = new Headers(init?.headers);
   headers.set("Accept", "application/json");
-  if (init?.body && !headers.has("Content-Type")) {
+  const isFormDataBody = typeof FormData !== "undefined" && init?.body instanceof FormData;
+  if (init?.body && !isFormDataBody && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  if (token) {
+  if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${config.baseUrl.replace(/\/$/, "")}${path}`, {
+  const response = await fetch(resolveApiEndpointUrl(config.baseUrl, path), {
     ...init,
     headers,
   });
 
-  if (response.status === 409) {
-    throw new ApiConflictError();
-  }
-  if (response.status === 403) {
-    throw new ApiForbiddenError();
-  }
   if (!response.ok) {
-    throw new ApiClientError(`API error (${response.status})`, response.status, "HTTP_ERROR");
+    let serverDetail = "";
+    try {
+      const errJson = (await response.json()) as { detail?: unknown; message?: unknown };
+      if (typeof errJson.detail === "string") {
+        serverDetail = errJson.detail;
+      } else if (typeof errJson.message === "string") {
+        serverDetail = errJson.message;
+      }
+    } catch {
+      // Ignore non-JSON error payloads cleanly
+    }
+
+    if (response.status === 409) {
+      throw new ApiConflictError(
+        serverDetail || "Requested resource or slot is no longer available",
+      );
+    }
+    if (response.status === 403) {
+      throw new ApiForbiddenError(
+        serverDetail || "You do not have permission to perform this action",
+      );
+    }
+    throw new ApiClientError(
+      serverDetail || `API error (${response.status})`,
+      response.status,
+      response.status === 401 ? "UNAUTHORIZED" : "HTTP_ERROR",
+    );
   }
   return (await response.json()) as T;
 }

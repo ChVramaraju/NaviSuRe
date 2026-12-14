@@ -12,6 +12,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import type { AuthSession } from "@navisure/shared-types";
 import { LocaleSwitcher } from "@/components/navigation/locale-switcher";
 import { ThemeToggle } from "@/components/navigation/theme-toggle";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
@@ -20,7 +21,7 @@ import { SidebarLighthouseVisual } from "@/features/customer/components/SidebarL
 import { WorkspaceAmbientParticlesCanvas } from "@/features/customer/components/WorkspaceAmbientParticlesCanvas";
 import { useAppMessages, useIsHydrated } from "@/i18n/useAppMessages";
 import { cn } from "@/lib/cn";
-import { getServiceMode } from "@/services/service-provider";
+import { getNaviSureService, getServiceMode } from "@/services/service-provider";
 import { ADVISOR_NAV_GROUPS, ADVISOR_NAV_ITEMS } from "../config/advisorNavigation";
 import type { AdvisorPersonaPreviewMode } from "../model/advisorPortalTypes";
 import {
@@ -46,6 +47,8 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
 
   const serviceMode = getServiceMode();
   const previewSwitcherEnabled = isPersonaPreviewSwitcherEnabled(serviceMode);
+  const [liveSession, setLiveSessionState] = useState<AuthSession | null>(null);
+  const [liveSessionChecked, setLiveSessionChecked] = useState(serviceMode !== "live");
 
   const personaMode = useAdvisorPortalStore((s) => s.personaMode);
   const setPersonaMode = useAdvisorPortalStore((s) => s.setPersonaMode);
@@ -56,6 +59,27 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
   const lastActionNotice = useAdvisorPortalStore((s) => s.lastActionNotice);
   const clearFeedback = useAdvisorPortalStore((s) => s.clearFeedback);
   const syncCustomerBookingSnapshot = useAdvisorPortalStore((s) => s.syncCustomerBookingSnapshot);
+
+  useEffect(() => {
+    if (serviceMode !== "live") return;
+    let active = true;
+    getNaviSureService()
+      .getCurrentSession()
+      .then((session) => {
+        if (!active) return;
+        setLiveSessionState(session);
+        setLiveSessionChecked(true);
+        useAdvisorPortalStore.getState().setLiveSession(session);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLiveSessionState(null);
+        setLiveSessionChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [serviceMode]);
 
   // Read-only snapshot sync from frozen Customer booking store — zero mutations back to Customer store.
   useEffect(() => {
@@ -82,6 +106,9 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
   const access = resolveAdvisorPortalAccess({
     serviceMode,
     personaMode,
+    liveSessionRole:
+      liveSession?.role === "ops" ? null : (liveSession?.role ?? null),
+    liveAdvisorId: liveSession?.userId ?? null,
   });
 
   const activeProfile = advisorProfilesById[activeAdvisorId];
@@ -465,7 +492,11 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
               </div>
             )}
 
-            {!access.allowed ? (
+            {!liveSessionChecked ? (
+              <div className="rounded-2xl border border-border bg-card/90 p-6 text-xs text-muted-foreground">
+                Verifying advisor credentials and session…
+              </div>
+            ) : !access.allowed ? (
               <AdvisorAccessForbiddenState status={access.status} reason={access.reason} />
             ) : (
               <>

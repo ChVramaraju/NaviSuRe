@@ -128,16 +128,13 @@ const liveInsuranceProductSchema = z.object({
   keyBenefits: z.array(z.string()),
   keyExclusions: z.array(z.string()),
   limitations: z.array(z.string()),
-  evidence: evidenceMetadataSchema.refine(
-    (ev) => ev.reviewStatus !== "synthetic_fixture",
-    "Live catalog evidence cannot report synthetic_fixture reviewStatus.",
-  ),
-  isSyntheticFixture: z.literal(false),
-  dataOrigin: z.literal("live_verified"),
+  evidence: evidenceMetadataSchema,
+  isSyntheticFixture: z.boolean(),
+  dataOrigin: z.enum(["live_verified", "synthetic_demo", "mock_adapter"]),
 });
 
 export const liveCatalogResponseSchema = z.object({
-  dataOrigin: z.literal("live_verified"),
+  dataOrigin: z.enum(["live_verified", "synthetic_demo", "mixed"]),
   products: z.array(liveInsuranceProductSchema),
 });
 

@@ -17,6 +17,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
+import { apiFetchJson } from "@navisure/api-client";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -24,6 +25,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { AssistantVoiceOrb } from "@/features/ai-assistant/components/AssistantVoiceOrb";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import type {
   AssistantActionChip,
   AssistantConversationMessage,
@@ -67,7 +69,7 @@ function createUnifiedMessageId(prefix: "u" | "a"): string {
 export function UnifiedAiAdvisorExperience({
   serviceMode,
 }: UnifiedAiAdvisorExperienceProps) {
-  const { m } = useAppMessages();
+  const { locale, m } = useAppMessages();
   const router = useRouter();
 
   const { consents, context, gatedDiscovery } = useHydratedDiscoveryContext({
@@ -179,19 +181,63 @@ export function UnifiedAiAdvisorExperience({
     };
 
     if (serviceMode === "live") {
-      const liveUrl = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+      const liveUrl = getLiveApiBaseUrl();
       if (!liveUrl) {
         setStreaming(false);
         setOrbState("idle");
         setError(
-          "Live LangGraph Supervisor endpoint is unconfigured (Stage 7 pending). Local simulation is disabled in live mode.",
+          "Live LangGraph Supervisor endpoint is unconfigured. Local simulation is disabled in live mode.",
         );
         return;
       }
-      // Future SSE/WS endpoint hook
-      setStreaming(false);
-      setOrbState("idle");
-      setError("Live Supervisor streaming endpoint connection pending Stage 7 deployment.");
+      try {
+        const backendConvId = /^[0-9a-f-]{36}$/i.test(activeThread.threadId)
+          ? activeThread.threadId
+          : undefined;
+        const turnRes = await apiFetchJson<{
+          conversation_id: string;
+          selected_specialist: string;
+          tool_name: string;
+          provider_used: string;
+          requires_human_review: boolean;
+          assistant_reply: string;
+        }>({ baseUrl: liveUrl }, "/api/v1/ai/advisor/turn", {
+          method: "POST",
+          body: JSON.stringify({
+            message: trimmed,
+            locale,
+            scope: "customer_advisor",
+            conversation_id: backendConvId,
+          }),
+        });
+        const liveReply: AssistantConversationMessage = {
+          messageId: createUnifiedMessageId("a"),
+          role: "assistant",
+          content: turnRes.assistant_reply,
+          createdAt: new Date().toISOString(),
+          inputMode: mode,
+          dataOrigin: "live_verified_llm",
+          evidence: {
+            verdictLabel: turnRes.requires_human_review
+              ? "Unknown / Requires Review"
+              : "Supported",
+            verbatimQuotes: [],
+            aiExplanationNote: `Supervisor routed via ${turnRes.selected_specialist} (${turnRes.tool_name} · ${turnRes.provider_used}).`,
+            observationsOrConflicts: [],
+            missingOrUnsupported: [],
+          },
+        };
+        setStreamedWordsPreview(null);
+        setStreaming(false);
+        setInput("");
+        setOrbState("idle");
+        const shortTitle = trimmed.length > 34 ? `${trimmed.slice(0, 34)}…` : trimmed;
+        appendTurn(activeThread.threadId, userMsg, liveReply, shortTitle);
+      } catch (err) {
+        setStreaming(false);
+        setOrbState("idle");
+        setError(err instanceof Error ? err.message : "Live AI advisor turn failed.");
+      }
       return;
     }
 

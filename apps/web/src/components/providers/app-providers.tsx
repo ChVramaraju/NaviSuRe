@@ -6,6 +6,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { SUPPORTED_LOCALES, type SupportedLocale } from "@navisure/shared-config";
 import { LOCALE_MESSAGES } from "@/i18n/messages";
 import { ActiveLocaleContext } from "@/i18n/useAppMessages";
+import { ensureBrowserAuthTokenProviderRegistered } from "@/services/live-adapter";
 import { useUiStore } from "@/stores/ui-store";
 
 const emptySubscribe = () => () => {};
@@ -53,8 +54,9 @@ export function AppProviders({
     () => false,
   );
 
-  // Sync cookie & Zustand store cleanly on first client mount so reload + route hops never drift
+  // Register global browser access-token provider & sync locale cookie cleanly on mount
   useEffect(() => {
+    ensureBrowserAuthTokenProviderRegistered();
     const cookieLocale = readLocaleCookie();
     if (cookieLocale && cookieLocale !== useUiStore.getState().locale) {
       setLocale(cookieLocale);
