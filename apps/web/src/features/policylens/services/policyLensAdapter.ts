@@ -231,6 +231,7 @@ export const policyLensService = {
     fileName: string;
     mimeType: string;
     fileSizeBytes: number;
+    file?: File;
     consents: ConsentRecord[];
     simulateCorruptFile?: boolean;
     options?: PolicyLensAdapterOptions;
@@ -359,10 +360,17 @@ export const policyLensService = {
     }
 
     try {
-      const payload = await apiFetchJson<unknown>({ baseUrl }, "/api/v1/policylens/upload", {
-        method: "POST",
-        body: JSON.stringify(metadataCheck.data),
-      });
+      const fetchInit: RequestInit = params.file
+        ? (() => {
+            const fd = new FormData();
+            fd.append("file", params.file, params.fileName);
+            return { method: "POST", body: fd };
+          })()
+        : {
+            method: "POST",
+            body: JSON.stringify(metadataCheck.data),
+          };
+      const payload = await apiFetchJson<unknown>({ baseUrl }, "/api/v1/policylens/upload", fetchInit);
       const parsed = livePolicyUploadResponseSchema.safeParse(payload);
       if (!parsed.success) {
         return {
@@ -371,6 +379,8 @@ export const policyLensService = {
           message: "Live upload response failed strict provenance schema validation.",
         };
       }
+
+      const hydratedAnalysis = await this.getAnalysis(parsed.data.analysisId, params.options);
 
       return {
         ok: true,
@@ -387,9 +397,9 @@ export const policyLensService = {
             startedAt: nowIso,
             updatedAt: nowIso,
           },
-          analysis: null,
+          analysis: hydratedAnalysis.ok ? hydratedAnalysis.data : null,
         },
-        message: "Uploaded document queued for live PolicyLens extraction.",
+        message: "Uploaded document parsed and saved via live PolicyLens extraction.",
       };
     } catch (err) {
       return formatLiveError(err, "Live PolicyLens upload");

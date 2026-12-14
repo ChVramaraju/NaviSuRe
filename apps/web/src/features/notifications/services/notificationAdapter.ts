@@ -1,5 +1,7 @@
+import { apiFetchJson } from "@navisure/api-client";
 import { notificationPreferencesSchema } from "@navisure/shared-schemas";
 import type { NotificationPreferences } from "@navisure/shared-types";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { MOCK_NOTIFICATION_PREFERENCES } from "@/services/mock-data";
 import type {
   NotificationFeedResult,
@@ -79,19 +81,55 @@ export const SYNTHETIC_NOTIFICATION_FEED: NotificationItem[] = [
 export const notificationService = {
   async loadFeed(options: NotificationAdapterOptions): Promise<NotificationFeedResult> {
     if (options.serviceMode === "live") {
-      const baseUrl = (options.liveApiBaseUrl ?? "").trim();
+      const baseUrl = (options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
       if (!baseUrl) {
         throw new Error(
           "Live notifications API endpoint is not configured. Mock notification feed is disabled in live mode.",
         );
       }
-      const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/v1/notifications`, {
-        headers: { Accept: "application/json" },
-      });
-      if (!res.ok) {
-        throw new Error(`Notifications API responded with HTTP ${res.status}`);
-      }
-      return (await res.json()) as NotificationFeedResult;
+      const raw = await apiFetchJson<{
+        items?: Array<Record<string, unknown>>;
+        preferences?: Record<string, unknown>;
+        dataOrigin?: "live_verified" | "mock_adapter";
+      }>({ baseUrl }, "/api/v1/notifications", { method: "GET" });
+
+      const rawPrefs = raw.preferences ?? {};
+      const preferences: NotificationPreferences = {
+        emailEnabled: Boolean(rawPrefs.emailEnabled ?? rawPrefs.email_enabled ?? true),
+        inAppEnabled: Boolean(rawPrefs.inAppEnabled ?? rawPrefs.in_app_enabled ?? true),
+        smsFallbackEnabled: Boolean(
+          rawPrefs.smsFallbackEnabled ?? rawPrefs.sms_fallback_enabled ?? false,
+        ),
+        whatsappEnabled: Boolean(rawPrefs.whatsappEnabled ?? rawPrefs.whatsapp_enabled ?? false),
+        whatsappProviderSupported: Boolean(
+          rawPrefs.whatsappProviderSupported ?? rawPrefs.whatsapp_provider_supported ?? false,
+        ),
+        quietHoursStart: String(rawPrefs.quietHoursStart ?? rawPrefs.quiet_hours_start ?? "22:00"),
+        quietHoursEnd: String(rawPrefs.quietHoursEnd ?? rawPrefs.quiet_hours_end ?? "08:00"),
+        maxPerWeek: Number(rawPrefs.maxPerWeek ?? rawPrefs.max_per_week ?? 7),
+        optedOutAll: Boolean(rawPrefs.optedOutAll ?? rawPrefs.opted_out_all ?? false),
+      };
+
+      const items: NotificationItem[] = (raw.items ?? []).map((it) => ({
+        notificationId: String(it.notificationId ?? it.id ?? ""),
+        category: String(it.category ?? "platform_update") as NotificationItem["category"],
+        title: String(it.title ?? "NaviSuRe Notification"),
+        summary: String(it.summary ?? ""),
+        createdAt: String(it.createdAt ?? it.created_at ?? new Date().toISOString()),
+        read: Boolean(it.read ?? it.is_read ?? false),
+        deepLinkHref: (it.deepLinkHref ?? it.deep_link_href ?? "/notifications") as string,
+        deepLinkLabel: (it.deepLinkLabel ?? it.deep_link_label ?? "View details") as string,
+        isCriticalSecurityOrConsent: Boolean(
+          it.isCriticalSecurityOrConsent ?? it.is_critical_security_or_consent ?? false,
+        ),
+        dataOrigin: "live_verified",
+      }));
+
+      return {
+        items,
+        preferences,
+        dataOrigin: "live_verified",
+      };
     }
 
     return {
@@ -124,7 +162,7 @@ export const notificationService = {
     }
 
     if (options.serviceMode === "live") {
-      const baseUrl = (options.liveApiBaseUrl ?? "").trim();
+      const baseUrl = (options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
       if (!baseUrl) {
         return {
           status: "failed",
@@ -132,22 +170,25 @@ export const notificationService = {
             "Live notifications preference API is unconfigured. Your preferences were rolled back cleanly.",
         };
       }
-      const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/v1/notifications/preferences`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(parsed.data),
-      });
-      if (!res.ok) {
+      try {
+        await apiFetchJson({ baseUrl }, "/api/v1/notifications/preferences", {
+          method: "PUT",
+          body: JSON.stringify(parsed.data),
+        });
+        return {
+          status: "saved_live",
+          message: "Notification preferences saved to live backend.",
+          savedAt: new Date().toISOString(),
+        };
+      } catch (err) {
         return {
           status: "failed",
-          message: `Server rejected preference update (HTTP ${res.status}); previous settings restored.`,
+          message:
+            err instanceof Error
+              ? err.message
+              : "Server rejected preference update; previous settings restored.",
         };
       }
-      return {
-        status: "saved_live",
-        message: "Notification preferences saved to live backend.",
-        savedAt: new Date().toISOString(),
-      };
     }
 
     return {

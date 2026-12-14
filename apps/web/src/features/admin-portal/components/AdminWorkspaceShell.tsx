@@ -11,6 +11,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import type { AuthSession } from "@navisure/shared-types";
 import { LocaleSwitcher } from "@/components/navigation/locale-switcher";
 import { ThemeToggle } from "@/components/navigation/theme-toggle";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
@@ -18,7 +19,7 @@ import { SidebarLighthouseVisual } from "@/features/customer/components/SidebarL
 import { WorkspaceAmbientParticlesCanvas } from "@/features/customer/components/WorkspaceAmbientParticlesCanvas";
 import { useAppMessages, useIsHydrated } from "@/i18n/useAppMessages";
 import { cn } from "@/lib/cn";
-import { getServiceMode } from "@/services/service-provider";
+import { getNaviSureService, getServiceMode } from "@/services/service-provider";
 import { ADMIN_NAV_GROUPS, ADMIN_NAV_ITEMS } from "../config/adminNavigation";
 import type { AdminPersonaPreviewMode } from "../model/adminPortalTypes";
 import {
@@ -36,6 +37,8 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
 
   const serviceMode = getServiceMode();
   const previewEnabled = isAdminPersonaPreviewEnabled(serviceMode);
+  const [liveSession, setLiveSessionState] = useState<AuthSession | null>(null);
+  const [liveSessionChecked, setLiveSessionChecked] = useState(serviceMode !== "live");
 
   const personaMode = useAdminPortalStore((s) => s.personaMode);
   const setPersonaMode = useAdminPortalStore((s) => s.setPersonaMode);
@@ -44,6 +47,27 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
   const lastError = useAdminPortalStore((s) => s.lastError);
   const lastActionNotice = useAdminPortalStore((s) => s.lastActionNotice);
   const clearFeedback = useAdminPortalStore((s) => s.clearFeedback);
+
+  useEffect(() => {
+    if (serviceMode !== "live") return;
+    let active = true;
+    getNaviSureService()
+      .getCurrentSession()
+      .then((session) => {
+        if (!active) return;
+        setLiveSessionState(session);
+        setLiveSessionChecked(true);
+        useAdminPortalStore.getState().setLiveSession(session);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLiveSessionState(null);
+        setLiveSessionChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [serviceMode]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -57,6 +81,9 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
   const access = resolveAdminPortalAccess({
     serviceMode,
     personaMode,
+    liveSessionRole: liveSession?.role ?? null,
+    liveActorId: liveSession?.userId ?? null,
+    liveActorName: liveSession?.fullName ?? null,
   });
 
   const getMsg = (key: keyof typeof m.adminPortal): string => (m.adminPortal[key] as string) ?? "";
@@ -428,7 +455,11 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
               </div>
             )}
 
-            {!access.allowed ? (
+            {!liveSessionChecked ? (
+              <div className="rounded-2xl border border-border bg-card/90 p-6 text-xs text-muted-foreground">
+                Verifying administrative RBAC session…
+              </div>
+            ) : !access.allowed ? (
               <AdminAccessForbiddenState
                 status={access.status}
                 reason={access.reason}

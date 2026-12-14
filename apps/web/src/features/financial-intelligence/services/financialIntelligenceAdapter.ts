@@ -51,6 +51,157 @@ function resolveLiveBaseUrl(options?: FinancialAdapterCallOptions): string {
   return (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
 }
 
+function toBackendNumericField(
+  field: { value?: number | null; status?: string } | undefined,
+  fallbackValue: number | null = null,
+) {
+  const status = field?.status ?? (fallbackValue !== null ? "known" : "not_provided");
+  if (status === "known") {
+    const val = field?.value ?? fallbackValue ?? 0;
+    return { value: String(val), status: "known" };
+  }
+  if (status === "zero" || status === "explicit_zero") {
+    return { value: "0", status: "explicit_zero" };
+  }
+  return { value: null, status };
+}
+
+function toAnnualIncomeBackendField(draft: HydratedCustomerEngineDraft) {
+  const field = draft.reusedFromF4AndF2C.monthlyIncomeInr;
+  if (field.status === "known" && field.value !== null) {
+    const factor = draft.reusedFromF4AndF2C.incomeFrequency.value === "annual" ? 1 : 12;
+    return { value: String(field.value * factor), status: "known" };
+  }
+  return toBackendNumericField(field);
+}
+
+function adaptFastApiCalculationResponse(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const obj = raw as Record<string, unknown>;
+  if ("runId" in obj && "provenance" in obj) return raw;
+  const calc = (obj.calculation as Record<string, unknown> | undefined) ?? obj;
+  if (!("engine_version" in calc) && !("hlv_recommended_cover_inr" in calc) && !("hlv_cover_inr" in calc)) {
+    return raw;
+  }
+  const hlv = Number(calc.hlv_cover_inr ?? calc.hlv_recommended_cover_inr ?? 0);
+  const needs = Number(calc.needs_approach_cover_inr ?? 0);
+  const netReq = Number(calc.net_required_cover_inr ?? needs);
+  const gap = Number(calc.protection_gap_inr ?? netReq);
+  const liqOff = Number(calc.liquid_offset_applied_inr ?? calc.eligible_liquid_assets_offset_inr ?? 0);
+  const existOff = Number(calc.existing_cover_counted_inr ?? calc.existing_life_cover_offset_inr ?? 0);
+  const estPrem = Number(calc.indicative_annual_premium_mid_inr ?? calc.estimated_annual_premium_inr ?? 0);
+  const rawAff = String(calc.affordability_band ?? calc.affordability_status ?? "within_budget");
+  const aff = rawAff === "budget_not_provided" ? "within_budget" : rawAff;
+  return {
+    runId: String(obj.run_id ?? obj.id ?? "live-run"),
+    profileSnapshotId: String(obj.run_code ?? "live-snapshot"),
+    hlvRecommendedCoverInr: hlv,
+    needsApproachCoverInr: needs,
+    itemizedBreakdown: {
+      incomeReplacementInr: Number(calc.income_replacement_inr ?? hlv),
+      liabilitiesToClearInr: Number(calc.liabilities_to_clear_inr ?? 0),
+      educationAndLongTermGoalsInr: Number(calc.education_and_long_term_goals_inr ?? 0),
+      eligibleLiquidAssetsOffsetInr: liqOff,
+      existingLifeCoverOffsetInr: existOff,
+    },
+    netRequiredCoverInr: netReq,
+    protectionGapInr: gap,
+    recommendedTenureYears: Number(calc.recommended_tenure_years ?? 25),
+    estimatedAffordablePremiumInr: estPrem,
+    affordabilityStatus: aff,
+    provenance: {
+      engineVersion: String(calc.engine_version ?? "navisure-fin-engine-2026.1"),
+      computedBy: String(calc.computed_by ?? "python_deterministic_engine"),
+      computedAt: String(obj.created_at ?? new Date().toISOString()),
+      assumptions: {
+        assumptionProfile: String(calc.assumption_profile ?? "baseline"),
+        illiquidRealEstateExcludedFromOffset: true,
+        employerGroupCoverExcludedLongTermWarning: true,
+      },
+      missingInputs: Array.isArray(calc.missing_inputs) ? calc.missing_inputs : [],
+      limitations: Array.isArray(calc.limitations) ? calc.limitations : [],
+      dataOrigin: "live_verified",
+    },
+  };
+}
+
+function adaptFastApiScenarioResponse(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const obj = raw as Record<string, unknown>;
+  if ("comparisonId" in obj && "options" in obj) return raw;
+  if (!("engine_version" in obj) || !Array.isArray(obj.options)) return raw;
+  return {
+    comparisonId: `cmp-${Date.now()}`,
+    baselineRunId: "live-baseline",
+    computedAt: new Date().toISOString(),
+    engineVersion: String(obj.engine_version ?? "navisure-fin-engine-2026.1"),
+    computedBy: String(obj.computed_by ?? "python_deterministic_engine"),
+    dataOrigin: "live_verified",
+    statedBudgetInr: obj.stated_budget_inr !== null ? Number(obj.stated_budget_inr) : null,
+    statedBudgetStatus: String(obj.stated_budget_status ?? "not_provided"),
+    coverageFocus: obj.coverage_focus ? String(obj.coverage_focus) : "balanced_needs",
+    options: (obj.options as Array<Record<string, unknown>>).map((opt) => ({
+      optionId: String(opt.option_id ?? "opt"),
+      label: String(opt.label ?? "Option"),
+      tenureYears: Number(opt.tenure_years ?? 25),
+      proposedCoverInr: Number(opt.proposed_cover_inr ?? 0),
+      indicativeAnnualPremiumMinInr: Number(opt.indicative_annual_premium_min_inr ?? 0),
+      indicativeAnnualPremiumMaxInr: Number(opt.indicative_annual_premium_max_inr ?? 0),
+      residualGapInr: Number(opt.residual_gap_inr ?? 0),
+      affordabilityStatus: String(opt.affordability_status ?? "budget_not_provided"),
+      assumptionProfile: String(obj.assumption_profile ?? "baseline"),
+      coverageFocus: obj.coverage_focus ? String(obj.coverage_focus) : "balanced_needs",
+      deltaFromBaselineSummary: String(opt.tradeoff_note ?? "Deterministic scenario option"),
+      tradeoffNote: String(opt.tradeoff_note ?? ""),
+    })),
+    unavailableTenures: Array.isArray(obj.unavailable_tenures)
+      ? (obj.unavailable_tenures as Array<Record<string, unknown>>).map((u) => ({
+          tenureYears: Number(u.tenure_years ?? 40),
+          reason: String(u.reason ?? "Exceeds maximum policy age."),
+        }))
+      : [],
+    caveatBanner: String(obj.caveat_banner ?? "Indicative premium ranges only."),
+    limitations: Array.isArray(obj.limitations) ? obj.limitations : [],
+  };
+}
+
+function adaptFastApiFutureShieldResponse(
+  raw: unknown,
+  input: FutureShieldScenarioInput,
+  baselineGapInr = 0,
+): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const obj = raw as Record<string, unknown>;
+  if ("scenarioId" in obj && "baselineShortfallInr" in obj) return raw;
+  const sim = obj.simulation as Record<string, unknown> | undefined;
+  if (!sim) return raw;
+  const tier = String(sim.stress_tier ?? "moderate_strain");
+  const flag =
+    tier === "resilient"
+      ? "sustainable_in_scenario"
+      : tier === "severe_strain"
+        ? "unaffordable_in_scenario"
+        : "strained_in_scenario";
+  return {
+    scenarioId: String(obj.scenario_id ?? `fs-${Date.now()}`),
+    input,
+    baselineShortfallInr: Number(sim.baseline_protection_gap_inr ?? baselineGapInr),
+    stressedShortfallInr: Number(sim.stressed_protection_gap_inr ?? 0),
+    monthlySurplusBeforeInr: Number(sim.baseline_monthly_surplus_inr ?? 0),
+    monthlySurplusAfterInr: Number(sim.post_premium_stressed_surplus_inr ?? 0),
+    premiumAffordabilityFlag: flag,
+    isHypotheticalSensitivityOnly: true,
+    assumptionsAndLimitations: [
+      String(sim.disclaimer ?? "Hypothetical sensitivity analysis only."),
+      ...(Array.isArray(sim.limitations) ? (sim.limitations as string[]) : []),
+    ],
+    dataOrigin: "live_verified",
+    computedAt: String(obj.created_at ?? new Date().toISOString()),
+    engineVersion: String(sim.engine_version ?? "navisure-fin-engine-2026.1"),
+    computedBy: String(sim.computed_by ?? "python_deterministic_engine"),
+  };
+}
+
 function buildStaticFixtureRun(
   baseRun: typeof MOCK_CALCULATION_RUN,
   assumptionProfile: AssumptionProfileKind,
@@ -468,12 +619,49 @@ export const financialEngineService = {
           {
             method: "POST",
             body: JSON.stringify({
-              draft,
-              assumptions: parsedAssumptions.data,
+              age_years: draft.reusedFromF4AndF2C.ageYears.value,
+              retirement_age: draft.reusedFromF4AndF2C.retirementAge ?? 60,
+              preferred_policy_duration_years:
+                draft.reusedFromF4AndF2C.preferredPolicyDurationYears ?? 25,
+              dependent_count: draft.reusedFromF4AndF2C.dependentCount.value ?? 0,
+              financially_supports_dependents:
+                draft.reusedFromF4AndF2C.financiallySupportsDependents.value,
+              annual_income_inr: toAnnualIncomeBackendField(draft),
+              monthly_household_expenses_inr: toBackendNumericField(
+                draft.reusedFromF4AndF2C.monthlyHouseholdExpensesInr,
+              ),
+              outstanding_liabilities_inr: toBackendNumericField(
+                draft.reusedFromF4AndF2C.outstandingLoanBalanceInr,
+              ),
+              monthly_emi_inr: toBackendNumericField(draft.reusedFromF4AndF2C.monthlyEmiInr),
+              future_goals_target_inr: toBackendNumericField(
+                draft.supplemental.futureGoalsTarget,
+              ),
+              liquid_eligible_assets_inr: toBackendNumericField(
+                draft.supplemental.liquidSavings,
+              ),
+              illiquid_property_assets_inr: toBackendNumericField(
+                draft.supplemental.illiquidPropertyAssets,
+              ),
+              existing_individual_cover_inr: toBackendNumericField(
+                draft.supplemental.individualCoverBreakdown,
+              ),
+              existing_employer_cover_inr: toBackendNumericField(
+                draft.supplemental.employerGroupCoverBreakdown,
+              ),
+              annual_premium_budget_inr: toBackendNumericField(
+                draft.supplemental.annualPremiumBudget,
+              ),
+              assumption_profile: parsedAssumptions.data.assumptionProfile,
+              include_employer_group_cover: parsedAssumptions.data.includeEmployerGroupCover,
+              acknowledges_non_health_job_loss_boundary:
+                parsedAssumptions.data.acknowledgesNonHealthJobLossBoundary,
             }),
           },
         );
-        const verified = liveFinancialCalculationRunSchema.safeParse(rawLive);
+        const verified = liveFinancialCalculationRunSchema.safeParse(
+          adaptFastApiCalculationResponse(rawLive),
+        );
         if (!verified.success) {
           return {
             ok: false,
@@ -546,7 +734,10 @@ export const financialEngineService = {
           { baseUrl },
           "/api/v1/financial-engine/runs",
         );
-        const verifiedList = z.array(liveFinancialCalculationRunSchema).safeParse(rawRuns);
+        const adaptedRuns = Array.isArray(rawRuns)
+          ? rawRuns.map(adaptFastApiCalculationResponse)
+          : rawRuns;
+        const verifiedList = z.array(liveFinancialCalculationRunSchema).safeParse(adaptedRuns);
         if (!verifiedList.success) {
           return {
             ok: false,
@@ -619,7 +810,9 @@ export const financialEngineService = {
           { baseUrl },
           `/api/v1/financial-engine/runs/${encodeURIComponent(runId)}`,
         );
-        const verified = liveFinancialCalculationRunSchema.safeParse(rawRun);
+        const verified = liveFinancialCalculationRunSchema.safeParse(
+          adaptFastApiCalculationResponse(rawRun),
+        );
         if (!verified.success) {
           return {
             ok: false,
@@ -708,10 +901,20 @@ export const financialEngineService = {
           "/api/v1/financial-engine/scenarios/compare",
           {
             method: "POST",
-            body: JSON.stringify(parsed.data),
+            body: JSON.stringify({
+              baseline_net_required_cover_inr: String(request.baselineRequiredCoverInr ?? 15000000),
+              baseline_gap_inr: String(request.baselineGapInr ?? request.baselineRequiredCoverInr ?? 15000000),
+              age_years: request.customerAgeYears ?? 34,
+              annual_premium_budget_inr: toBackendNumericField(parsed.data.annualPremiumBudget),
+              tenures_years: parsed.data.tenuresYears,
+              assumption_profile: parsed.data.assumptionProfile,
+              coverage_focus: parsed.data.coverageFocus,
+            }),
           },
         );
-        const verified = liveScenarioComparisonSchema.safeParse(rawLive);
+        const verified = liveScenarioComparisonSchema.safeParse(
+          adaptFastApiScenarioResponse(rawLive),
+        );
         if (!verified.success) {
           return {
             ok: false,
@@ -858,15 +1061,41 @@ export const futureShieldService = {
         };
       }
       try {
+        const fsCtx = options?.futureShieldContext;
+        const baselineReq = fsCtx?.baselineNetRequiredCoverInr ?? 15_000_000;
+        const existingCov = fsCtx?.existingCoverInr ?? 0;
         const rawLive = await apiFetchJson<unknown>(
           { baseUrl },
           "/api/v1/future-shield/simulate",
           {
             method: "POST",
-            body: JSON.stringify(parsed.data),
+            body: JSON.stringify({
+              monthly_income_inr: String(fsCtx?.monthlyIncomeInr || 150000),
+              monthly_expenses_inr: String(fsCtx?.monthlyHouseholdExpensesInr || 60000),
+              monthly_emi_inr: String(fsCtx?.monthlyEmiInr || 0),
+              liquid_savings_inr: String(fsCtx?.liquidSavingsInr || 0),
+              baseline_required_cover_inr: String(baselineReq),
+              existing_cover_inr: String(existingCov),
+              income_shock_percent: String(parsed.data.incomeShockPercent),
+              expense_increase_percent: String(parsed.data.expenseIncreasePercent),
+              tenure_years: parsed.data.tenureYears,
+              proposed_cover_inr: String(parsed.data.proposedCoverInr),
+              age_years: fsCtx?.ageYears ?? 35,
+            }),
           },
         );
-        const verified = liveFutureShieldResponseSchema.safeParse(rawLive);
+        const verified = liveFutureShieldResponseSchema.safeParse(
+          adaptFastApiFutureShieldResponse(
+            rawLive,
+            {
+              incomeShockPercent: parsed.data.incomeShockPercent,
+              expenseIncreasePercent: parsed.data.expenseIncreasePercent,
+              tenureYears: parsed.data.tenureYears,
+              proposedCoverInr: parsed.data.proposedCoverInr,
+            },
+            Math.max(0, baselineReq - existingCov),
+          ),
+        );
         if (!verified.success) {
           return {
             ok: false,

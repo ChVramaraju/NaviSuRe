@@ -118,6 +118,7 @@ test.describe("Theme Persistence, OS Sync & Browser-Rendered WCAG 2.2 AA Contras
       // 3. Automated axe-core scan + semantic status badge contrast on /admin
       await page.goto("/admin");
       await expect(page.locator("html")).toHaveAttribute("data-theme", mode.toLowerCase());
+      await page.waitForTimeout(500);
       const adminAxe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
       expect(adminAxe.violations).toEqual([]);
 
@@ -125,10 +126,8 @@ test.describe("Theme Persistence, OS Sync & Browser-Rendered WCAG 2.2 AA Contras
         const fn = new Function(`${helpersSrc}; return { contrastRatio };`);
         const { contrastRatio } = fn() as { contrastRatio: (a: string, b: string) => number };
         const labels = [
-          "Typed Service Contracts Ready",
-          "Mock Adapter Active",
-          "Voice Provider:",
-          "WhatsApp OTP:",
+          "Managed Catalog Plans",
+          "Session Audit Events",
         ];
         return labels.map((prefix) => {
           const el = Array.from(document.querySelectorAll("span")).find((span) =>

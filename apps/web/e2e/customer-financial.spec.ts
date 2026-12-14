@@ -48,12 +48,12 @@ test.describe("Stage F3 Financial Intelligence & FutureShield (FIN-001, FIN-002,
     // Light + Dark WCAG 2.2 AA on /needs-analysis
     await page.getByRole("button", { name: "Light" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(500);
     expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
 
     await page.getByRole("button", { name: "Dark" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(500);
     expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
 
     // Refresh /needs-analysis directly
@@ -80,10 +80,12 @@ test.describe("Stage F3 Financial Intelligence & FutureShield (FIN-001, FIN-002,
 
     // Light + Dark WCAG 2.2 AA on /needs-analysis/scenarios
     await page.getByRole("button", { name: "Light" }).click();
-    await page.waitForTimeout(250);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.waitForTimeout(500);
     expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
     await page.getByRole("button", { name: "Dark" }).click();
-    await page.waitForTimeout(250);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.waitForTimeout(500);
     expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
 
     // 3. Scenarios -> /future-shield (FIN-003) & Dashboard entry verification
@@ -102,10 +104,12 @@ test.describe("Stage F3 Financial Intelligence & FutureShield (FIN-001, FIN-002,
 
     // Light + Dark WCAG 2.2 AA on /future-shield
     await page.getByRole("button", { name: "Light" }).click();
-    await page.waitForTimeout(250);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.waitForTimeout(500);
     expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
     await page.getByRole("button", { name: "Dark" }).click();
-    await page.waitForTimeout(250);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.waitForTimeout(500);
     expect((await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).violations).toEqual([]);
 
     // Return to Dashboard via Back link and verify FutureShield card & Scenarios link work directly

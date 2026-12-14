@@ -20,6 +20,12 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import {
+  getBrowserAccessToken,
+  getLiveApiBaseUrl,
+  persistBrowserLiveSessionTokens,
+} from "@/services/live-adapter";
+import { getServiceMode } from "@/services/service-provider";
 
 export type AuthRecoveryMode = "verify_otp" | "forgot_password" | "reset_password";
 
@@ -28,7 +34,8 @@ export interface AuthRecoveryExperienceProps {
 }
 
 export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
-  const { m } = useAppMessages();
+  const { locale, m } = useAppMessages();
+  const serviceMode = getServiceMode();
   const supabaseLive = isSupabaseConfigured();
 
   // Shared UI states
@@ -69,7 +76,7 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
       return;
     }
 
-    if (!supabaseLive) {
+    if (!supabaseLive && serviceMode === "mock") {
       setResendCooldown(30);
       setFeedback({
         tone: "info",
@@ -83,6 +90,46 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
             : `No SMS/email is dispatched in Local Preview for ${trimmed}. Live 6-digit OTP sends when Supabase Auth is connected.`,
       });
       return;
+    }
+
+    if (serviceMode === "live" && (mode === "forgot_password" || channel === "email_otp")) {
+      setBusy(true);
+      try {
+        const endpoint =
+          mode === "forgot_password" ? "/api/v1/auth/recover" : "/api/v1/auth/otp/send";
+        const bodyPayload =
+          mode === "forgot_password"
+            ? {
+                email: trimmed,
+                redirect_to:
+                  typeof window !== "undefined" ? `${window.location.origin}/reset-password` : undefined,
+              }
+            : { email: trimmed, flow: "login", consent_accepted: true, preferred_locale: locale };
+        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}${endpoint}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(bodyPayload),
+        });
+        setBusy(false);
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { detail?: string };
+          setFeedback({
+            tone: "error",
+            title: "Provider request error",
+            detail: err.detail ?? `Request failed (${res.status}).`,
+          });
+          return;
+        }
+        setResendCooldown(30);
+        setFeedback({
+          tone: "success",
+          title: mode === "forgot_password" ? "Recovery Email Sent" : "6-Digit Code Sent",
+          detail: `Check ${trimmed} to complete verification.`,
+        });
+        return;
+      } catch {
+        setBusy(false);
+      }
     }
 
     const supabase = createSupabaseBrowserClient();
@@ -135,7 +182,7 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
       return;
     }
 
-    if (!supabaseLive) {
+    if (!supabaseLive && serviceMode === "mock") {
       setFeedback({
         tone: "info",
         title: "OTP Format Verified (Local Preview Only)",
@@ -143,6 +190,45 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
           "6-digit token format is valid. Live session creation stays locked until Stage 2 Supabase OTP verification connects.",
       });
       return;
+    }
+
+    if (serviceMode === "live" && parsed.data.channel === "email_otp") {
+      setBusy(true);
+      try {
+        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            email: parsed.data.destination,
+            token: parsed.data.code,
+            verify_type: "email",
+          }),
+        });
+        setBusy(false);
+        if (!res.ok) {
+          setFeedback({
+            tone: "error",
+            title: "Invalid or expired OTP",
+            detail: "Verification code rejected or expired.",
+          });
+          return;
+        }
+        const data = (await res.json()) as { access_token?: string; refresh_token?: string };
+        if (data.access_token) {
+          await persistBrowserLiveSessionTokens({
+            accessToken: data.access_token,
+            refreshToken: data.refresh_token,
+          });
+        }
+        setFeedback({
+          tone: "success",
+          title: "Verification Complete",
+          detail: "Your identity was verified cleanly.",
+        });
+        return;
+      } catch {
+        setBusy(false);
+      }
     }
 
     const supabase = createSupabaseBrowserClient();
@@ -198,7 +284,7 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
       return;
     }
 
-    if (!supabaseLive) {
+    if (!supabaseLive && serviceMode === "mock") {
       setFeedback({
         tone: "info",
         title: "Password Format Checked (Local Preview Only)",
@@ -206,6 +292,38 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
           "Client validation succeeded. Actual password mutation requires an active Supabase recovery token in Stage 2.",
       });
       return;
+    }
+
+    if (serviceMode === "live") {
+      const token = await getBrowserAccessToken();
+      if (token) {
+        setBusy(true);
+        try {
+          const res = await fetch(
+            `${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/reset-password`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ new_password: newPassword }),
+            },
+          );
+          setBusy(false);
+          if (res.ok) {
+            setFeedback({
+              tone: "success",
+              title: "Password Updated",
+              detail: "You can now sign in with your updated credentials.",
+            });
+            return;
+          }
+        } catch {
+          setBusy(false);
+        }
+      }
     }
 
     const supabase = createSupabaseBrowserClient();

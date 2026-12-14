@@ -10,11 +10,18 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
+import type { AuthSession } from "@navisure/shared-types";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
+import {
+  clearBrowserLiveSessionTokens,
+  getBrowserAccessToken,
+  getLiveApiBaseUrl,
+} from "@/services/live-adapter";
+import { getNaviSureService } from "@/services/service-provider";
 
 export interface SecuritySettingsPanelProps {
   serviceMode: "mock" | "live";
@@ -27,13 +34,30 @@ export function SecuritySettingsPanel({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [liveSession, setLiveSession] = useState<AuthSession | null>(null);
   const [pwFeedback, setPwFeedback] = useState<{
-    tone: "info" | "error";
+    tone: "info" | "success" | "error";
     text: string;
   } | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
-  const handlePasswordAttempt = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (serviceMode !== "live") return;
+    let active = true;
+    getNaviSureService()
+      .getCurrentSession()
+      .then((s) => {
+        if (active) setLiveSession(s);
+      })
+      .catch(() => {
+        // Leave null cleanly
+      });
+    return () => {
+      active = false;
+    };
+  }, [serviceMode]);
+
+  const handlePasswordAttempt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (currentPassword.length < 8) {
       setPwFeedback({
@@ -57,13 +81,83 @@ export function SecuritySettingsPanel({
       return;
     }
 
-    setPwFeedback({
-      tone: "info",
-      text:
-        serviceMode === "mock"
-          ? "Local Preview Boundary: Client password validation passed cleanly. Real credential mutations require Stage 2 Supabase Auth connection — zero fake password update was performed."
-          : "Live Supabase password update requires an active authenticated session cookie (Stage 2 Auth).",
-    });
+    if (serviceMode === "mock") {
+      setPwFeedback({
+        tone: "info",
+        text: "Local Preview Boundary: Client password validation passed cleanly. Real credential mutations require Stage 2 Supabase Auth connection — zero fake password update was performed.",
+      });
+      return;
+    }
+
+    const token = await getBrowserAccessToken();
+    if (!token) {
+      setPwFeedback({
+        tone: "error",
+        text: "Live Supabase password update requires an active authenticated session.",
+      });
+      return;
+    }
+    try {
+      const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/reset-password`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ new_password: newPassword }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setPwFeedback({
+          tone: "error",
+          text: err.detail ?? `Password update failed (${res.status}).`,
+        });
+        return;
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPwFeedback({
+        tone: "success",
+        text: "Password updated securely via live authentication provider.",
+      });
+    } catch {
+      setPwFeedback({
+        tone: "error",
+        text: "Unable to contact authentication service for password update.",
+      });
+    }
+  };
+
+  const handleSessionLogoutOrCheck = async () => {
+    if (serviceMode === "mock") {
+      setSessionNotice(
+        "No remote sessions exist in Local Preview. Multi-device revocation executes against Supabase Auth in Stage 2.",
+      );
+      return;
+    }
+    const token = await getBrowserAccessToken();
+    if (!token) {
+      setSessionNotice("No active live session token found in this browser.");
+      return;
+    }
+    try {
+      await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      });
+    } catch {
+      // Proceed with local token revocation cleanly
+    }
+    await clearBrowserLiveSessionTokens();
+    setLiveSession(null);
+    setSessionNotice("Session token revoked cleanly. Redirecting to /login…");
+    if (typeof window !== "undefined") {
+      // Full navigation clears authenticated client caches without requiring AppRouterContext in unit tests.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/login");
+    }
   };
 
   return (
@@ -230,11 +324,20 @@ export function SecuritySettingsPanel({
           <div className="rounded-2xl border border-border bg-surface/85 p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <strong className="text-foreground">Active Session Boundary</strong>
-              <StatusBadge tone="accent">Browser Local Preview</StatusBadge>
+              <StatusBadge tone={liveSession ? "success" : "accent"}>
+                {liveSession
+                  ? `Live · ${liveSession.role.toUpperCase()}`
+                  : serviceMode === "live"
+                    ? "Signed Out"
+                    : "Browser Local Preview"}
+              </StatusBadge>
             </div>
             <p className="text-muted-foreground">
-              Current browser preview holds temporary Zustand state only (`No live auth cookie
-              active`). Multi-device session list and revocation require Stage 2 JWT/session store.
+              {liveSession
+                ? `Signed in as ${liveSession.email} (${liveSession.fullName}). Revoking terminates and blacklists this JWT immediately.`
+                : serviceMode === "live"
+                  ? "No live auth token active in this browser. Sign in at /login to establish an authenticated session."
+                  : "Current browser preview holds temporary Zustand state only (`No live auth cookie active`). Multi-device session list and revocation require Stage 2 JWT/session store."}
             </p>
             {sessionNotice ? (
               <p
@@ -250,14 +353,14 @@ export function SecuritySettingsPanel({
               size="sm"
               variant="secondary"
               data-testid="security-revoke-sessions-btn"
-              onClick={() =>
-                setSessionNotice(
-                  "No remote sessions exist in Local Preview. Multi-device revocation executes against Supabase Auth in Stage 2.",
-                )
-              }
+              onClick={handleSessionLogoutOrCheck}
             >
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Check Remote Session Revocation</span>
+              <span>
+                {serviceMode === "live" && liveSession
+                  ? "Sign Out & Revoke Token"
+                  : "Check Remote Session Revocation"}
+              </span>
             </Button>
           </div>
         </section>

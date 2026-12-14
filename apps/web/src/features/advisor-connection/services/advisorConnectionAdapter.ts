@@ -1,6 +1,7 @@
-import { ApiConflictError } from "@navisure/api-client";
+import { ApiConflictError, apiFetchJson } from "@navisure/api-client";
 import { bookingRequestSchema } from "@navisure/shared-schemas";
 import type { AvailabilitySlot } from "@navisure/shared-types";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { MOCK_ADVISOR_SLOTS, SYNTHETIC_ADVISORS } from "@/services/mock-data";
 import type {
   AdvisorMatchReason,
@@ -170,23 +171,16 @@ export const advisorConnectionService = {
     }
 
     if (params.options.serviceMode === "live") {
-      const baseUrl = (params.options.liveApiBaseUrl ?? "").trim();
+      const baseUrl = (params.options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
       if (!baseUrl) {
         throw new Error(
-          "Live Advisor Booking API is not configured (Stage 8 pending). Local simulation is disabled in live mode.",
+          "Live Advisor Booking API is not configured. Local simulation is disabled in live mode.",
         );
       }
-      const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/v1/appointments`, {
+      await apiFetchJson<{ status?: string }>({ baseUrl }, "/api/v1/appointments", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(parsed.data),
       });
-      if (res.status === 409) {
-        throw new ApiConflictError("This advisor slot was just claimed by another booking (HTTP 409).");
-      }
-      if (!res.ok) {
-        throw new Error(`Appointment API returned HTTP ${res.status}`);
-      }
       return { ok: true, dataOrigin: "live_verified" };
     }
 
@@ -196,6 +190,46 @@ export const advisorConnectionService = {
       );
     }
 
+    return { ok: true, dataOrigin: "mock_adapter" };
+  },
+
+  async rescheduleSlot(params: {
+    appointmentId: string;
+    newSlotId: string;
+    options: AdvisorAdapterOptions;
+  }): Promise<{ ok: true; dataOrigin: "mock_adapter" | "live_verified" }> {
+    if (params.options.serviceMode === "live") {
+      const baseUrl = (params.options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
+      await apiFetchJson(
+        { baseUrl },
+        `/api/v1/appointments/${encodeURIComponent(params.appointmentId)}/reschedule`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ new_slot_id: params.newSlotId }),
+        },
+      );
+      return { ok: true, dataOrigin: "live_verified" };
+    }
+    return { ok: true, dataOrigin: "mock_adapter" };
+  },
+
+  async cancelBooking(params: {
+    appointmentId: string;
+    reason?: string;
+    options: AdvisorAdapterOptions;
+  }): Promise<{ ok: true; dataOrigin: "mock_adapter" | "live_verified" }> {
+    if (params.options.serviceMode === "live") {
+      const baseUrl = (params.options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
+      await apiFetchJson(
+        { baseUrl },
+        `/api/v1/appointments/${encodeURIComponent(params.appointmentId)}/cancel`,
+        {
+          method: "POST",
+          body: JSON.stringify({ reason: params.reason ?? "Cancelled by customer" }),
+        },
+      );
+      return { ok: true, dataOrigin: "live_verified" };
+    }
     return { ok: true, dataOrigin: "mock_adapter" };
   },
 };

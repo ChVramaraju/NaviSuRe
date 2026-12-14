@@ -1,4 +1,8 @@
+import { apiFetchJson } from "@navisure/api-client";
+import type { AppRole } from "@navisure/shared-config";
+import type { AuthSession } from "@navisure/shared-types";
 import { create } from "zustand";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { getServiceMode } from "@/services/service-provider";
 import type {
   AdminAdvisorRecord,
@@ -50,6 +54,9 @@ import {
 
 interface AdminPortalState {
   personaMode: AdminPersonaPreviewMode;
+  liveSessionRole: AppRole | null;
+  liveActorId: string | null;
+  liveActorName: string | null;
   advisors: AdminAdvisorRecord[];
   customers: AdminCustomerScrubbedSummary[];
   insurers: AdminInsurerRecord[];
@@ -71,6 +78,8 @@ interface AdminPortalState {
   lastActionNotice: string | null;
 
   setPersonaMode: (mode: AdminPersonaPreviewMode) => void;
+  setLiveSession: (session: AuthSession | null) => void;
+  hydrateLiveAdminData: () => Promise<void>;
   clearFeedback: () => void;
 
   toggleAdvisorChecklistReviewed: (advisorId: string) => void;
@@ -181,6 +190,9 @@ function hasCompleteProvenanceForPublication(product: AdminManagedProduct): stri
 
 export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
   personaMode: "platform_admin",
+  liveSessionRole: null,
+  liveActorId: null,
+  liveActorName: null,
   advisors: buildInitialAdminAdvisors(),
   customers: buildInitialScrubbedCustomers(),
   insurers: buildInitialAdminInsurers(),
@@ -221,6 +233,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed) return;
     set((state) => ({
@@ -236,6 +251,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed) {
       return { ok: false, error: access.reason };
@@ -299,6 +317,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed || access.role !== "admin") {
       const msg = "Restricted: Only Platform Admin may update insurer hold controls.";
@@ -334,6 +355,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed || access.role !== "admin") {
       const msg = "Restricted: Only Platform Admin (`admin`) can create or modify catalog plans.";
@@ -395,6 +419,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed || access.role !== "admin") {
       const msg = "Restricted: Only Platform Admin (`admin`) can publish or unpublish products.";
@@ -438,6 +465,18 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
       lastError: null,
       lastActionNotice: `Updated ${productId} publication state to ${nextState} (audit logged).`,
     }));
+    if (getServiceMode() === "live") {
+      void apiFetchJson(
+        { baseUrl: getLiveApiBaseUrl() },
+        `/api/v1/admin/products/${encodeURIComponent(productId)}/publish`,
+        {
+          method: "POST",
+          body: JSON.stringify({ target_state: nextState, rationale: reason.trim() }),
+        },
+      ).catch((err) => {
+        set({ lastError: err instanceof Error ? err.message : "Product publish API failed." });
+      });
+    }
     return { ok: true };
   },
 
@@ -445,6 +484,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed || access.role !== "admin") {
       const msg = "Restricted: Only Platform Admin (`admin`) can modify deterministic suitability hard filters.";
@@ -492,6 +534,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed) {
       return { ok: false, error: access.reason };
@@ -542,6 +587,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed) return { ok: false, error: access.reason };
     if (note.trim().length < 10) {
@@ -563,6 +611,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed) return { ok: false, error: access.reason };
     if (note.trim().length < 10) {
@@ -596,6 +647,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed) return { ok: false, error: access.reason };
     set((state) => ({
@@ -612,6 +666,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed) return { ok: false, error: access.reason };
     const audit = createAuditEntry({
@@ -635,8 +692,22 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
       ),
       auditLogs: [audit, ...state.auditLogs],
       lastError: null,
-      lastActionNotice: `Queued Local Preview re-inspection on ${jobId} (live OCR awaits Stage 4).`,
+      lastActionNotice:
+        getServiceMode() === "live"
+          ? `Dispatched live Olostep retry for ${jobId}.`
+          : `Queued Local Preview re-inspection on ${jobId} (live OCR awaits Stage 4).`,
     }));
+    if (getServiceMode() === "live") {
+      void apiFetchJson(
+        { baseUrl: getLiveApiBaseUrl() },
+        `/api/v1/admin/ingestion/jobs/${encodeURIComponent(jobId)}/retry`,
+        { method: "POST" },
+      )
+        .then(() => void get().hydrateLiveAdminData())
+        .catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Olostep job retry failed." });
+        });
+    }
     return { ok: true };
   },
 
@@ -644,6 +715,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed || access.role !== "admin") {
       const msg = "Restricted: Only Platform Admin (`admin`) may update ML rollout/rollback gates.";
@@ -664,6 +738,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed || access.role !== "admin") {
       const msg = "Restricted: Only Platform Admin (`admin`) can modify RBAC role assignments.";
@@ -717,6 +794,9 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     const access = resolveAdminPortalAccess({
       serviceMode: getServiceMode(),
       personaMode: get().personaMode,
+      liveSessionRole: get().liveSessionRole,
+      liveActorId: get().liveActorId,
+      liveActorName: get().liveActorName,
     });
     if (!access.allowed || access.role !== "admin") {
       const msg = "Restricted: Only Platform Admin (`admin`) can update Global Platform Configuration.";
@@ -749,6 +829,94 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
       lastActionNotice: "Global Platform Configuration updated (Voice/WhatsApp/ML-Bypass locks preserved).",
     }));
     return { ok: true };
+  },
+
+  setLiveSession: (session) => {
+    set({
+      liveSessionRole: session?.role ?? null,
+      liveActorId: session?.userId ?? null,
+      liveActorName: session?.fullName ?? null,
+    });
+    if (session && (session.role === "admin" || session.role === "ops")) {
+      void get().hydrateLiveAdminData();
+    }
+  },
+
+  hydrateLiveAdminData: async () => {
+    if (getServiceMode() !== "live") return;
+    const baseUrl = getLiveApiBaseUrl();
+    try {
+      const [scrubbed, logs, models, jobs] = await Promise.all([
+        apiFetchJson<Array<Record<string, unknown>>>({ baseUrl }, "/api/v1/admin/customers/scrubbed").catch(() => []),
+        apiFetchJson<Array<Record<string, unknown>>>({ baseUrl }, "/api/v1/admin/audit-logs").catch(() => []),
+        apiFetchJson<Array<Record<string, unknown>>>({ baseUrl }, "/api/v1/admin/models").catch(() => []),
+        apiFetchJson<Array<Record<string, unknown>>>({ baseUrl }, "/api/v1/admin/ingestion/jobs").catch(() => []),
+      ]);
+      set((state) => ({
+        customers:
+          scrubbed.length > 0
+            ? scrubbed.map((c, idx) => ({
+                ...state.customers[0]!,
+                customerId: String(c.customer_id ?? `cust-${idx}`),
+                maskedAlias: String(c.masked_alias ?? "Customer"),
+                cityBand: String(c.city_band ?? "metro_tier1") as never,
+                onboardingStatus: String(c.onboarding_status ?? "in_progress") as never,
+                completionPercent: Number(c.completion_percent ?? 0),
+                grantedConsentCount: Number(c.granted_consent_count ?? 0),
+                hasCalculationRun: Boolean(c.has_calculation_run),
+                hasBookedAppointment: Boolean(c.has_booked_appointment),
+                isSyntheticFixture: Boolean(c.is_synthetic_fixture),
+                dataOrigin: c.is_synthetic_fixture ? "synthetic_demo" : "live_verified",
+              }))
+            : state.customers,
+        auditLogs:
+          logs.length > 0
+            ? logs.map((l) => ({
+                auditId: String(l.id ?? ""),
+                timestamp: String(l.created_at ?? new Date().toISOString()),
+                actorRole: (l.actor_role === "ops" ? "ops" : "admin") as "admin" | "ops",
+                actorId: "live-actor",
+                actorName: String(l.actor_name ?? "Operator"),
+                category: String(l.category ?? "platform_config") as never,
+                actionLabel: String(l.action_label ?? ""),
+                targetResourceId: String(l.target_resource_id ?? ""),
+                reason: String(l.reason ?? ""),
+                confirmationVerified: true,
+                persistenceScope: "local_preview_session_only",
+              }))
+            : state.auditLogs,
+        models:
+          models.length > 0
+            ? state.models.map((existing) => {
+                const match = models.find((m) => String(m.model_id ?? "") === existing.modelId);
+                if (!match) return existing;
+                return {
+                  ...existing,
+                  status: String(match.deployment_status ?? existing.status) as never,
+                  notes: String(match.notes ?? existing.notes),
+                };
+              })
+            : state.models,
+        ingestionJobs:
+          jobs.length > 0
+            ? jobs.map((j) => ({
+                jobId: String(j.job_code ?? j.id ?? ""),
+                sourceTitle: String(j.source_title ?? j.source_url ?? "Olostep Crawl"),
+                insurerName: "Live Insurer Source",
+                pipelineStage: String(j.pipeline_stage ?? "requires_review") as never,
+                parserVersion: "olostep-navisure-docintel",
+                checksum: String(j.checksum ?? ""),
+                freshnessStatus: "stale_review_needed" as never,
+                errorDetail: null,
+                updatedAt: String(j.created_at ?? new Date().toISOString()),
+                dataOrigin: "live_verified",
+              }))
+            : state.ingestionJobs,
+        lastActionNotice: "Synchronized live governance queues from FastAPI.",
+      }));
+    } catch {
+      // Keep non-blocking notice cleanly
+    }
   },
 
   resetAdminPortalState: () =>

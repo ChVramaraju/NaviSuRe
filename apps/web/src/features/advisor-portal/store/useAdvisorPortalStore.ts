@@ -1,8 +1,9 @@
 import { create } from "zustand";
-import { ApiConflictError } from "@navisure/api-client";
-import type { AvailabilitySlot } from "@navisure/shared-types";
+import { ApiConflictError, apiFetchJson } from "@navisure/api-client";
+import type { AuthSession, AvailabilitySlot } from "@navisure/shared-types";
 import type { CustomerAppointmentItem } from "@/features/advisor-connection/model/advisorConnectionTypes";
 import { generateInitialSyntheticSlots } from "@/features/advisor-connection/services/advisorConnectionAdapter";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { getServiceMode } from "@/services/service-provider";
 import type {
   AdvisorAiMessage,
@@ -42,6 +43,8 @@ import {
 
 interface AdvisorPortalState {
   personaMode: AdvisorPersonaPreviewMode;
+  liveSessionRole: "customer" | "advisor" | "admin" | null;
+  liveAdvisorId: string | null;
   activeAdvisorId: string;
   advisorProfilesById: Record<string, AdvisorPortalProfile>;
   onboardingDraftsById: Record<string, AdvisorOnboardingDraft>;
@@ -66,6 +69,8 @@ interface AdvisorPortalState {
   notifyWhatsappReminder: boolean;
 
   setPersonaMode: (mode: AdvisorPersonaPreviewMode) => void;
+  setLiveSession: (session: AuthSession | null) => void;
+  hydrateLiveAdvisorData: () => Promise<void>;
   setSelectedCustomerBriefApptId: (apptId: string | null) => void;
   setSimulateNext409Conflict: (enabled: boolean) => void;
   clearFeedback: () => void;
@@ -155,8 +160,21 @@ function getPersonaAdvisorId(mode: AdvisorPersonaPreviewMode): string {
   return mode === "pending_advisor" ? "syn-adv-14" : VERIFIED_DEMO_ADVISOR_ID;
 }
 
+function assertAuthorizedAdvisorOrMock(
+  state: Pick<AdvisorPortalState, "liveSessionRole">,
+  actionLabel: string,
+): void {
+  if (getServiceMode() === "live") {
+    if (state.liveSessionRole !== "advisor" && state.liveSessionRole !== "admin") {
+      assertLiveModeBlockedOrThrow("live", actionLabel);
+    }
+  }
+}
+
 export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
   personaMode: "verified_advisor",
+  liveSessionRole: null,
+  liveAdvisorId: null,
   activeAdvisorId: VERIFIED_DEMO_ADVISOR_ID,
   advisorProfilesById: buildInitialAdvisorProfiles(),
   onboardingDraftsById: buildInitialOnboardingDrafts(),
@@ -240,7 +258,7 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
 
   saveOnboardingDraft: (input) => {
     try {
-      assertLiveModeBlockedOrThrow(getServiceMode(), "Onboarding draft save");
+      assertAuthorizedAdvisorOrMock(get(), "Onboarding draft save");
       const advisorId = get().activeAdvisorId;
       const existing = get().onboardingDraftsById[advisorId];
       const nextStage = existing?.verificationStage ?? "draft";
@@ -268,7 +286,7 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
 
   submitOnboardingForVerification: (input) => {
     try {
-      assertLiveModeBlockedOrThrow(getServiceMode(), "Verification submission");
+      assertAuthorizedAdvisorOrMock(get(), "Verification submission");
       const advisorId = get().activeAdvisorId;
       const submittedAt = "2026-12-13T11:00:00+05:30";
 
@@ -307,6 +325,23 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
             "Application submitted to Pending Admin Review (OPS-002). Verified status cannot be self-approved.",
         };
       });
+      if (getServiceMode() === "live") {
+        void apiFetchJson({ baseUrl: getLiveApiBaseUrl() }, "/api/v1/advisor/onboarding", {
+          method: "POST",
+          body: JSON.stringify({
+            full_name: input.fullName,
+            city_region: input.cityRegion,
+            credential_reference: input.credentialReference,
+            specializations: input.specializations,
+            languages: input.languages,
+            years_experience: input.yearsExperience,
+            guidance_approach: input.guidanceApproach,
+            kyc_document_name: `${input.credentialReference || "credential"}.pdf`,
+          }),
+        }).catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Live onboarding API failed." });
+        });
+      }
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to submit onboarding.";
@@ -317,7 +352,7 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
 
   updateAdvisorProfile: (input) => {
     try {
-      assertLiveModeBlockedOrThrow(getServiceMode(), "Profile update");
+      assertAuthorizedAdvisorOrMock(get(), "Profile update");
       const advisorId = get().activeAdvisorId;
       const current = get().advisorProfilesById[advisorId];
       if (!current) {
@@ -348,7 +383,7 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
 
   createAvailabilitySlot: (input) => {
     try {
-      assertLiveModeBlockedOrThrow(getServiceMode(), "Availability slot creation");
+      assertAuthorizedAdvisorOrMock(get(), "Availability slot creation");
       const { activeAdvisorId, advisorProfilesById, slotsByAdvisor, simulateNext409Conflict } =
         get();
       const profile = advisorProfilesById[activeAdvisorId];
@@ -428,6 +463,14 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
           lastActionNotice: `Added IST availability slot (${startsAt}).`,
         };
       });
+      if (getServiceMode() === "live") {
+        void apiFetchJson({ baseUrl: getLiveApiBaseUrl() }, "/api/v1/advisor/slots", {
+          method: "POST",
+          body: JSON.stringify({ starts_at: startsAt, ends_at: endsAt }),
+        }).catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Live slot publish failed." });
+        });
+      }
       return { ok: true, slot: newSlot };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Slot creation failed.";
@@ -519,7 +562,7 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
 
   acceptAppointment: (appointmentId) => {
     try {
-      assertLiveModeBlockedOrThrow(getServiceMode(), "Appointment acceptance");
+      assertAuthorizedAdvisorOrMock(get(), "Appointment acceptance");
       const { activeAdvisorId, advisorProfilesById, appointments, simulateNext409Conflict } = get();
       const profile = advisorProfilesById[activeAdvisorId];
       if (!profile || profile.verificationStatus !== "verified") {
@@ -573,6 +616,18 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
         lastError: null,
         lastActionNotice: `Confirmed consultation with ${target.customerDisplayName}.`,
       }));
+      if (getServiceMode() === "live") {
+        void apiFetchJson(
+          { baseUrl: getLiveApiBaseUrl() },
+          `/api/v1/advisor/appointments/${encodeURIComponent(appointmentId)}/decision`,
+          {
+            method: "POST",
+            body: JSON.stringify({ decision: "confirm", note: "Confirmed via Advisor Portal" }),
+          },
+        ).catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Live confirmation failed." });
+        });
+      }
       return { ok: true };
     } catch (err) {
       if (err instanceof ApiConflictError) {
@@ -1019,6 +1074,70 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
       lastError: null,
       lastActionNotice: "Advisor workspace preferences saved for this session.",
     }),
+
+  setLiveSession: (session) => {
+    set({
+      liveSessionRole: session?.role === "ops" ? null : (session?.role ?? null),
+      liveAdvisorId: session?.userId ?? null,
+    });
+    if (session && (session.role === "advisor" || session.role === "admin")) {
+      void get().hydrateLiveAdvisorData();
+    }
+  },
+
+  hydrateLiveAdvisorData: async () => {
+    if (getServiceMode() !== "live") return;
+    try {
+      const rows = await apiFetchJson<Array<Record<string, unknown>>>(
+        { baseUrl: getLiveApiBaseUrl() },
+        "/api/v1/advisor/appointments",
+        { method: "GET" },
+      );
+      if (rows.length > 0) {
+        set((state) => ({
+          appointments: rows.map((r) => {
+            const rawStatus = String(r.status ?? "requested");
+            return {
+              appointmentId: String(r.id ?? r.appointment_id ?? ""),
+              customerId: String(r.customer_user_id ?? "live-cust"),
+              customerDisplayName: String(r.customer_alias ?? "Authenticated Customer"),
+              advisorId: state.liveAdvisorId ?? state.activeAdvisorId,
+              advisorName: "Verified NaviSuRe Advisor",
+              slotId: String(r.slot_id ?? ""),
+              startsAt: String(r.starts_at ?? r.scheduled_start_at ?? new Date().toISOString()),
+              endsAt: String(r.ends_at ?? r.scheduled_end_at ?? new Date().toISOString()),
+              topic: "Live Consultation Request",
+              meetingMode: "video_preview",
+              preferredLanguage: "en",
+              sharedContextSummary: "Live consented consultation summary.",
+              reminderEnabled: true,
+              status: (["requested", "confirmed", "rescheduled", "cancelled", "completed"].includes(
+                rawStatus,
+              )
+                ? rawStatus
+                : "requested") as AdvisorAppointmentViewItem["status"],
+              connectionStatus:
+                rawStatus === "confirmed" ? "connection_confirmed" : "request_submitted",
+              relationshipStage:
+                rawStatus === "confirmed" ? "active_relationship" : "awaiting_advisor_review",
+              customerNotes: "",
+              lastEventSummary: `Synchronized from FastAPI (${rawStatus}).`,
+              fromCustomerSession: false,
+              sharingPreferences: {
+                shareFinancialGapSummary: Boolean(r.share_gap ?? false),
+                sharePreferredHorizonAndDependents: Boolean(r.share_horizon ?? false),
+                shareShortlistedPlans: Boolean(r.share_shortlist ?? false),
+              },
+              dataOrigin: "live_verified",
+            };
+          }),
+          lastActionNotice: "Synchronized live advisor appointments queue.",
+        }));
+      }
+    } catch {
+      // Leave current state cleanly
+    }
+  },
 
   resetPortalPreviewState: () =>
     set({
