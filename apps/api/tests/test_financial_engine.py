@@ -5,6 +5,8 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
+from pydantic import ValidationError
+
 from app.domain.financial_engine import (
     ENGINE_VERSION,
     FinancialCalculationRequest,
@@ -15,7 +17,6 @@ from app.domain.financial_engine import (
     compare_financial_scenarios,
     simulate_futureshield,
 )
-from pydantic import ValidationError
 
 
 def test_unknown_never_collapses_into_zero() -> None:

@@ -8,14 +8,14 @@ import io
 
 import httpx
 import pymupdf
-from app.core.config import Settings
-from app.main import create_app
-from conftest import mint_test_jwt, psql_exec
 from docx import Document as DocxDocument
 from PIL import Image, ImageDraw
 
 from agents.specialists import _has_ungrounded_financial_numbers, detect_prompt_injection
+from app.core.config import Settings
+from app.main import create_app
 from automation.workers.outbox_processor import resolve_n8n_route
+from conftest import mint_test_jwt, psql_exec
 
 
 def _make_native_pdf() -> bytes:

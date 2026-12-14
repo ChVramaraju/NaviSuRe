@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
+
 from navisure_docintel import parse_policy_bytes
 
 PERMITTED_INSURANCE_HOSTS: tuple[str, ...] = (
