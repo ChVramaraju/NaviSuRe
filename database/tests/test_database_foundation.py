@@ -175,8 +175,8 @@ class TestDatabaseFoundation(unittest.TestCase):
     def test_01_supabase_migration_parity_and_seed_counts(self) -> None:
         db_migs = sorted(MIGRATIONS_DIR.glob("0*.sql"))
         sb_migs = sorted(SUPABASE_MIGRATIONS_DIR.glob("202612130*.sql"))
-        self.assertEqual(len(db_migs), 12)
-        self.assertEqual(len(sb_migs), 12)
+        self.assertEqual(len(db_migs), 13)
+        self.assertEqual(len(sb_migs), 13)
         for dm, sm in zip(db_migs, sb_migs, strict=True):
             self.assertEqual(
                 hashlib.sha256(dm.read_bytes()).hexdigest(),
@@ -217,6 +217,15 @@ class TestDatabaseFoundation(unittest.TestCase):
         self.assertEqual(counts["customers"], 200)
         self.assertEqual(counts["models"], 6)
         self.assertEqual(counts["models_not_deployed"], 6)
+        lic_res = run_psql(
+            "SELECT license_name FROM public.model_registry_entries WHERE model_id = 'microsoft/layoutlmv3-base';"
+        )
+        self.assertEqual(lic_res.stdout.strip(), "cc-by-nc-sa-4.0")
+        anon_cfg = run_psql(
+            "BEGIN; SET LOCAL ROLE anon; SELECT voice_calling_locked FROM public.global_platform_config WHERE config_key = 'default'; COMMIT;"
+        )
+        self.assertEqual(anon_cfg.returncode, 0, anon_cfg.stderr)
+        self.assertEqual(anon_cfg.stdout.strip().splitlines()[0], "t")
 
     def test_02_rls_enabled_and_forced_on_every_table(self) -> None:
         r = run_psql(file_path=RLS_CHECK_SQL, tuples_only=True)

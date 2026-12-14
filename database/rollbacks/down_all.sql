@@ -64,6 +64,9 @@ DROP TABLE IF EXISTS public.consent_templates CASCADE;
 DROP TABLE IF EXISTS public.user_roles CASCADE;
 DROP TABLE IF EXISTS public.users CASCADE;
 
+DROP FUNCTION IF EXISTS public.execute_dpdp_account_deletion(uuid, text);
+DROP FUNCTION IF EXISTS public.cancel_advisor_appointment(uuid, text, text);
+DROP FUNCTION IF EXISTS public.reschedule_advisor_slot(uuid, text, text, text);
 DROP FUNCTION IF EXISTS public.book_advisor_slot(uuid, uuid, uuid, text, public.supported_locale, public.appointment_meeting_mode, text, boolean, boolean, boolean);
 DROP FUNCTION IF EXISTS public.enforce_advisor_column_governance();
 DROP FUNCTION IF EXISTS public.enforce_user_column_governance();
