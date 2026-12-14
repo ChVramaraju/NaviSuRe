@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.database import apply_rls_principal_to_session, get_sessionmaker, open_service_session
+from app.core.rate_limit import is_token_revoked
 from app.core.security import (
     AppRole,
     AuthenticatedPrincipal,
@@ -25,11 +26,16 @@ async def get_current_principal(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AuthenticatedPrincipal:
-    """Validate bearer JWT and resolve server-side role/status from PostgreSQL."""
+    """Validate bearer JWT, revocation status, and server-side role/status from PostgreSQL."""
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
+        )
+    if await is_token_revoked(credentials.credentials, settings):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session token has been revoked",
         )
     claims = decode_bearer_token(credentials.credentials, settings)
     async with open_service_session(settings) as session:

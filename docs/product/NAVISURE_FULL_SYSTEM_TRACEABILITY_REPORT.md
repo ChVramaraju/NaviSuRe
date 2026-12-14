@@ -59,3 +59,15 @@
 | SMS OTP & WhatsApp Business Notifications (`OPS-001`, `SEC-002`) | Requires DLT principal entity/template approval (India SMS) and Meta WhatsApp Business API template approval | `mobile_otp: false`, `whatsapp_otp: false`, `whatsapp_otp_and_alerts_locked = true` |
 | Private Hugging Face Hub Model Upload | Requires owner interactive password re-verification on `huggingface.co/settings/tokens` (`/security-checkup`) | Weights remain cached locally under `HF_HUB_OFFLINE=1`; `cloud_production_deployed: false` |
 | Custom Branded Supabase Auth Emails (`{{ .Token }}` 6-digit OTP templates) | Supabase dashboard disables editing Auth email templates until a custom SMTP provider & DNS domain are connected | Templates stored ready in `supabase/templates/{confirm_signup,magic_link,reset_password}.html` |
+
+
+---
+
+## 6. Post-Remediation Integration & E2E Reconciliation (14 December 2026)
+
+| Area | Updated Status | Latest Observed Evidence |
+|---|---|---|
+| Live Frontend <-> Backend Integration (`SEC-001..003`, `FIN-001..003`, `PROD-001..006`, `POL-001..002`, `AI-001`, `ADV-001..003`, `OPS-001..003`) | **Verified Across Core Live Customer Flows + Contracted Across Advisor/Admin (`mock` + `live` adapters)** | `LiveNaviSureServiceAdapter` + browser token provider + SSR fallbacks verified in live Chromium (`12/12` `200`/`201` API/Supabase hits, `0` page errors) and `117/117` Vitest + `57/57` Playwright E2E + `19/19` pytest + `7/7` DB tests |
+| PolicyLens OCR, NLI & DPDP Erasure (`POL-001`, `POL-002`, `SEC-003`) | **Verified (Local PG18 + Remote Supabase + RapidOCR)** | `test_security_ocr_olostep_and_automation_paths` verified native PDF, RapidOCR scanned PDF, DOCX tables, NLI contradiction gating, and end-to-end DPDP `execute_dpdp_account_deletion` blocking subsequent `/auth/me` (`403`) |
+| Docker Stack, ARQ Redis Worker, 8 n8n Workflows & Containerized ML (`OPS-001..003`, `AI-001`) | **Verified Locally** | 7-service `docker-compose.yml` running; `navisure-worker` ARQ cron active; `8/8` `navisure-n8n` webhooks returning `200`; `navisure-ml-worker` serving 5 permissive HF models (`200`) and blocking `layoutlmv3-base` (`403`) |
+| External Provider & Commercial Compliance Gates (`VOICE-001`, Google OAuth/Calendar, Custom SMTP/DNS, SMS/WhatsApp, Insurer Partnerships) | **Still Blocked Externally (Honest Locks Preserved)** | `423 Locked` enforced on `/auth/google/start` & `navisure-voice:58001`; `0` verified Resend DNS domains; synthetic fixtures (`14` plans, `200` profiles, `15` advisors) transparently disclosed |

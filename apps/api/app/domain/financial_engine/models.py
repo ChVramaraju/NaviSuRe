@@ -85,6 +85,7 @@ class FinancialCalculationResult(BaseModel):
     illiquid_property_excluded_inr: Decimal | None
     net_required_cover_inr: Decimal
     protection_gap_inr: Decimal
+    indicative_annual_premium_mid_inr: Decimal = Decimal("0.00")
     affordability_band: Literal[
         "within_budget", "stretched", "exceeds_budget", "budget_not_provided"
     ]
@@ -154,6 +155,7 @@ class FutureShieldRequest(BaseModel):
     expense_increase_percent: Decimal = Field(..., ge=Decimal("0"), le=Decimal("150"))
     tenure_years: int = Field(..., ge=5, le=50)
     proposed_cover_inr: Decimal = Field(..., ge=Decimal("100000"), le=Decimal("500000000"))
+    age_years: int = Field(default=35, ge=18, le=85)
 
 
 class FutureShieldResult(BaseModel):

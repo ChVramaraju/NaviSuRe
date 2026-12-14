@@ -33,7 +33,12 @@ class Settings(BaseSettings):
     supabase_anon_key: str = Field(default="")
     supabase_service_role_key: str = Field(default="")
     supabase_jwt_secret: str = Field(default="")
+    supabase_jwt_audience: str = Field(default="authenticated")
     supabase_jwks_url: str = Field(default="http://localhost:54321/auth/v1/.well-known/jwks.json")
+    redis_url: str = Field(default="")
+    rate_limit_enabled: bool = Field(default=True)
+    rate_limit_auth_per_minute: int = Field(default=30)
+    rate_limit_default_per_minute: int = Field(default=120)
     gemini_api_key: str = Field(default="")
     gemini_model: str = Field(default="gemini-3.5-flash-lite")
 

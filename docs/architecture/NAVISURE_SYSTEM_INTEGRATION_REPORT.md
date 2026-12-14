@@ -84,3 +84,21 @@ The approved Customer, Advisor, and Admin workspaces were preserved untouched (`
 3. **Production Telephony, SMS OTP & WhatsApp Business APIs:** External provider accounts, DND/TRAI registration, and DLT/WhatsApp templates are unprovisioned; Voice telephony returns `423 Locked` and SMS/WhatsApp remain disabled (`whatsapp_otp_and_alerts_locked`).
 4. **Cloud ML Hosting & HF Hub Write Token:** 5 commercial HF models are live-deployed locally on `127.0.0.1:58002` (`cloud_production_deployed: false`); cloud GPU/container deployment and optional private HF Hub pushes require cloud infrastructure provisioning and human `/security-checkup` token creation.
 5. **Insurer APIs & Regulatory Sign-Off:** All 14 products, 200 customer profiles, and 15 advisors remain clearly labeled synthetic demonstration fixtures pending live insurer partnerships, actuarial sign-off, and IRDAI compliance review.
+
+
+---
+
+## 7. Stage F8 Full-Stack Live Integration, OCR/ARQ/ML Containerization & Final Verification Update
+
+- **OpenAPI Specification:** Exported `apps/api/openapi.json` (`77` HTTP paths, `47` schemas).
+- **Frontend Verification (`apps/web`):**
+  - `pnpm typecheck`: `0` errors across all 6 workspace packages.
+  - `pnpm lint`: `0` errors, `0` warnings.
+  - `pnpm --filter @navisure/web test`: **28/28 files, 117/117 tests passed** (`vitest.config.ts` configured with `pool: "vmThreads"`, `maxWorkers: 2`, `testTimeout: 30_000`).
+  - `pnpm --filter @navisure/web build`: `69` App Router routes compiled cleanly.
+  - `pnpm --filter @navisure/web exec playwright test --workers=1`: **57/57 E2E + axe-core WCAG 2.2 AA tests passed** (remediated stale `/admin` badge assertions in `theme-accessibility.spec.ts`, Dark/Light CSS transition settle waits in `customer-financial.spec.ts`, and `getServiceMode() === "live"` auth gating in `LoginAuthCard.tsx` and `RegisterCardShell.tsx`).
+  - Live-mode Chromium verification (`NEXT_PUBLIC_SERVICE_MODE=live` -> `http://127.0.0.1:58000/api/v1` + Supabase Auth): verified live public catalog/capabilities (`200`), real Supabase sign-in -> `/dashboard`, zero page errors across 11 authenticated routes, live `/api/v1/financial-engine/runs` (`200`/`201`), `/scenarios/compare` (`200`), and `/future-shield/simulate` (`201`).
+- **Backend, OCR, Database & ML Verification:**
+  - `ruff check` (`All checks passed`), `mypy app` (`0` issues across `31` files), `pytest -v` (**19/19 passed**, including `test_security_ocr_olostep_and_automation_paths`), `database/tests/test_database_foundation.py` (**7/7 OK**).
+  - Fixed `execute_dpdp_account_deletion` SQL function (`revoked_at = now()`, `resolved_at = now()`) in `0013` / `202612130013` and applied to both local `navisure-pgvector` and remote Supabase, alongside service-role execution + `'privacy_request'` audit category in `notifications_ops.py`.
+  - Docker Compose 7-container stack (`navisure-pgvector`, `navisure-redis`, `navisure-n8n` with `N8N_LISTEN_ADDRESS=0.0.0.0` & `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`, `navisure-ml-worker` on `58002`, `navisure-api` on `58000`, `navisure-worker` running `arq automation.workers.outbox_processor.WorkerSettings`, and `navisure-voice` on `58001` enforcing `423 Locked`): all `8/8` n8n webhooks (`200 OK`), both signed cron hooks (`200 OK`), and containerized ML inference (`/v1/classify-intent`, `/v1/layout-parse` `403`) verified live.

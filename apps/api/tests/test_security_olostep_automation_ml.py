@@ -8,12 +8,6 @@ from unittest.mock import patch
 
 import httpx
 import jwt
-from automation.workers.outbox_processor import (
-    dispatch_signed_n8n_webhook,
-    sign_webhook_payload,
-)
-from fastapi.testclient import TestClient
-
 from app.core.config import Settings
 from app.main import create_app
 from app.services.ml_worker_client import (
@@ -25,7 +19,13 @@ from app.services.olostep_ingestion import (
     extract_structured_product_from_markdown,
     validate_permitted_source_url,
 )
+from fastapi.testclient import TestClient
 from tests.conftest import mint_test_jwt, psql_exec
+
+from automation.workers.outbox_processor import (
+    dispatch_signed_n8n_webhook,
+    sign_webhook_payload,
+)
 
 
 def _seed_test_user(user_id: str, email: str, full_name: str, role: str = "customer") -> None:

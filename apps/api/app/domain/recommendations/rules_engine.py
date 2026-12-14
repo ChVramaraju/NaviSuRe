@@ -151,6 +151,11 @@ def evaluate_suitability_and_rank(
             reasons.append(
                 f"Required cover ₹{customer.required_cover_inr:,.0f} exceeds product max sum assured ₹{prod.max_sum_assured_inr:,.0f}."
             )
+        elif customer.required_cover_inr < prod.min_sum_assured_inr:
+            suitable = False
+            reasons.append(
+                f"Required cover ₹{customer.required_cover_inr:,.0f} below product minimum sum assured ₹{prod.min_sum_assured_inr:,.0f}."
+            )
 
         if (
             customer.annual_budget_inr is not None

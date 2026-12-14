@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import time
 from typing import Annotated, Literal
 
@@ -12,7 +13,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.deps import get_current_principal, get_rls_session, require_roles
+from app.core.deps import (
+    get_current_principal,
+    get_rls_session,
+    open_service_session,
+    require_roles,
+)
 from app.core.security import AuthenticatedPrincipal
 from app.services.comms_providers import (
     dispatch_resend_email,
@@ -279,7 +285,7 @@ async def update_product_publication_state(
         ),
         {
             "uid": str(admin.user_id),
-            "aname": admin.email or str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
             "tstate": payload.target_state,
             "pcode": product_code,
             "rat": payload.rationale,
@@ -388,7 +394,7 @@ async def update_advisor_ops_checklist(
         {
             "uid": str(actor.user_id),
             "arole": actor.role,
-            "aname": actor.email or str(actor.user_id),
+            "aname": f"{actor.role}:{str(actor.user_id)[:8]}",
             "chk_txt": str(payload.checklist_reviewed).lower(),
             "acode": str(row["advisor_code"]),
             "rat": payload.rationale,
@@ -482,12 +488,37 @@ async def admin_decide_advisor_verification(
         ),
         {
             "uid": str(admin.user_id),
-            "aname": admin.email or str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
             "stg": payload.decision,
             "acode": str(row["advisor_code"]),
             "rat": payload.rationale,
         },
     )
+    if row["user_id"] is not None:
+        await db.execute(
+            text(
+                """
+                INSERT INTO public.outbox_events (
+                  idempotency_key, aggregate_type, aggregate_id, event_type,
+                  channel, template_key, recipient_user_id, status, payload
+                )
+                VALUES (
+                  :ikey, 'advisor', :aid, 'advisor.decision',
+                  'in_app', 'advisor_verification_decision', :target_uid, 'pending',
+                  CAST(:pjson AS jsonb)
+                )
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """
+            ),
+            {
+                "ikey": f"adv-dec-{row['id']}-{payload.decision}",
+                "aid": str(row["id"]),
+                "target_uid": str(row["user_id"]),
+                "pjson": json.dumps(
+                    {"advisor_code": str(row["advisor_code"]), "decision": payload.decision}
+                ),
+            },
+        )
     return dict(row)
 
 
@@ -521,7 +552,7 @@ async def admin_update_user_role(
         ),
         {
             "uid": str(admin.user_id),
-            "aname": admin.email or str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
             "r": payload.role,
             "act": str(payload.active).lower(),
             "tuid": user_id,
@@ -625,3 +656,60 @@ async def admin_send_resend_email(
         "external_id": res.external_id,
         "status": res.status,
     }
+
+
+@router.post("/admin/privacy-requests/{request_id}/execute-deletion")
+async def admin_execute_dpdp_deletion(
+    request_id: str,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Execute requested DPDP erasure atomically (cancels bookings, revokes consents, scrubs PII)."""
+    req = (
+        (
+            await db.execute(
+                text(
+                    "SELECT id, user_id, request_type, status FROM public.privacy_requests WHERE id::text = :rid"
+                ),
+                {"rid": request_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if req is None or req["request_type"] != "account_deletion":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account deletion request not found."
+        )
+    if req["status"] != "requested":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Deletion request is already in status '{req['status']}'.",
+        )
+    async with open_service_session(settings) as svc_db:
+        await svc_db.execute(
+            text("SELECT public.execute_dpdp_account_deletion(CAST(:uid AS uuid), :rs);"),
+            {"uid": str(req["user_id"]), "rs": "Admin fulfilled DPDP account erasure SLA cleanly."},
+        )
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'privacy_request',
+              'Admin executed DPDP account deletion request', :rid,
+              'Executed requested DPDP erasure after verification SLA.', true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
+            "rid": str(req["id"]),
+        },
+    )
+    return {"request_id": str(req["id"]), "status": "completed"}

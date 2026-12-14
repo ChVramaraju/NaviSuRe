@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import secrets
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from automation.workers.outbox_processor import (
-    evaluate_notification_guard,
-    verify_webhook_signature,
-)
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -20,6 +18,11 @@ from app.core.config import Settings, get_settings
 from app.core.database import open_service_session
 from app.core.deps import get_rls_session, require_roles
 from app.core.security import AuthenticatedPrincipal
+from app.services.olostep_ingestion import DEFAULT_SCHEDULED_SOURCES, fetch_olostep_scrape
+from automation.workers.outbox_processor import (
+    evaluate_notification_guard,
+    verify_webhook_signature,
+)
 
 router = APIRouter(prefix="/automation", tags=["automation-webhooks"])
 
@@ -216,3 +219,126 @@ async def reconcile_pending_outbox_events(
         "deferred": deferred,
         "dead_lettered": dead_lettered,
     }
+
+
+def _verify_cron_secret_or_raise(settings: Settings, header_secret: str | None, scope_name: str) -> None:
+    secret = _effective_webhook_secret(settings)
+    expected_sig = hmac.new(secret.encode("utf-8"), scope_name.encode("utf-8"), hashlib.sha256).hexdigest()
+    provided = (header_secret or "").strip()
+    if not provided or (
+        not hmac.compare_digest(provided, secret)
+        and not hmac.compare_digest(provided, expected_sig)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid X-NaviSuRe-Cron-Secret.",
+        )
+
+
+@router.post("/scheduled/appointment-reminders")
+async def run_scheduled_appointment_reminders(
+    settings: Annotated[Settings, Depends(get_settings)],
+    x_navisure_cron_secret: Annotated[str | None, Header()] = None,
+) -> dict[str, object]:
+    """Scheduled n8n workflow hook queueing 24h upcoming confirmed appointment reminders cleanly."""
+    _verify_cron_secret_or_raise(settings, x_navisure_cron_secret, "scheduled:appointment-reminders")
+    queued = 0
+    async with open_service_session(settings) as svc_db:
+        rows = (
+            (
+                await svc_db.execute(
+                    text(
+                        """
+                        SELECT a.id, a.appointment_code, a.customer_user_id, a.starts_at
+                        FROM public.appointments a
+                        WHERE a.status IN ('requested', 'confirmed', 'rescheduled')
+                          AND a.starts_at BETWEEN now() AND now() + interval '24 hours'
+                        LIMIT 50
+                        """
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        for r in rows:
+            res = await svc_db.execute(
+                text(
+                    """
+                    INSERT INTO public.outbox_events (
+                      idempotency_key, aggregate_type, aggregate_id, event_type,
+                      channel, template_key, recipient_user_id, status, payload
+                    )
+                    VALUES (
+                      :ikey, 'appointment', :aid, 'appointment.reminder_24h',
+                      'in_app', 'appointment_reminder_24h_ist', :uid, 'pending',
+                      CAST(:pjson AS jsonb)
+                    )
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    RETURNING id
+                    """
+                ),
+                {
+                    "ikey": f"appt-rem-24h-{r['id']}",
+                    "aid": str(r["id"]),
+                    "uid": str(r["customer_user_id"]),
+                    "pjson": json.dumps(
+                        {
+                            "appointment_code": r["appointment_code"],
+                            "starts_at": str(r["starts_at"]),
+                        }
+                    ),
+                },
+            )
+            if res.first() is not None:
+                queued += 1
+    return {"checked": len(rows), "reminders_queued": queued}
+
+
+@router.post("/scheduled/olostep-refresh")
+async def run_scheduled_olostep_refresh(
+    settings: Annotated[Settings, Depends(get_settings)],
+    x_navisure_cron_secret: Annotated[str | None, Header()] = None,
+) -> dict[str, object]:
+    """Scheduled n8n workflow hook probing permitted insurer URLs for checksum drift."""
+    _verify_cron_secret_or_raise(settings, x_navisure_cron_secret, "scheduled:olostep-refresh")
+    checked = 0
+    drifted = 0
+    for url, ins_name in DEFAULT_SCHEDULED_SOURCES:
+        checked += 1
+        scraped = await fetch_olostep_scrape(api_key=settings.olostep_api_key, url=url)
+        fresh_ck = hashlib.sha256(str(scraped.get("markdown_content", "")).encode("utf-8")).hexdigest()
+        async with open_service_session(settings) as svc_db:
+            latest_ck = await svc_db.execute(
+                text(
+                    "SELECT checksum FROM public.ingestion_jobs WHERE source_url = :u ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"u": url},
+            )
+            prev_row = latest_ck.first()
+            is_diff = bool(prev_row and prev_row[0] != fresh_ck)
+            if is_diff:
+                drifted += 1
+            await svc_db.execute(
+                text(
+                    """
+                    INSERT INTO public.outbox_events (
+                      idempotency_key, aggregate_type, aggregate_id, event_type,
+                      channel, template_key, status, payload
+                    )
+                    VALUES (
+                      :ikey, 'ingestion_job', gen_random_uuid(), 'ingestion.scheduled_refresh',
+                      'in_app', 'olostep_scheduled_freshness', 'pending',
+                      CAST(:pjson AS jsonb)
+                    )
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    """
+                ),
+                {
+                    "ikey": f"olostep-sched-{secrets.token_hex(4)}-{fresh_ck[:12]}",
+                    "pjson": json.dumps(
+                        {"insurer": ins_name, "source_url": url, "diff_detected": is_diff}
+                    ),
+                },
+            )
+    return {"sources_checked": checked, "drift_detected": drifted}

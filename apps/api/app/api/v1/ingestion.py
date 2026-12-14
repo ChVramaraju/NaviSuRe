@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 from typing import Annotated, Literal
 
@@ -14,6 +15,7 @@ from app.core.config import Settings, get_settings
 from app.core.deps import get_rls_session, require_roles
 from app.core.security import AuthenticatedPrincipal
 from app.services.olostep_ingestion import (
+    DEFAULT_SCHEDULED_SOURCES,
     extract_structured_product_from_markdown,
     fetch_olostep_scrape,
     validate_permitted_source_url,
@@ -91,6 +93,8 @@ async def run_olostep_ingestion_crawl(
         insurer_name=payload.insurer_name,
         product_name=payload.product_name,
         category=payload.category,
+        html=str(scraped.get("html_content") or ""),
+        brochure_text=str(scraped.get("brochure_text") or ""),
     )
 
     ins_row = (
@@ -185,46 +189,72 @@ async def run_olostep_ingestion_crawl(
         .one()
     )
 
+    pv_id_str: str | None = None
     if not is_duplicate:
         await db.execute(
             text("UPDATE public.product_versions SET is_current = false WHERE product_id = :pid"),
             {"pid": str(prod_row["id"])},
         )
-        await db.execute(
-            text(
-                """
-                INSERT INTO public.product_versions (
-                  product_id, product_version, min_entry_age, max_entry_age,
-                  min_sum_assured_inr, max_sum_assured_inr, min_tenure_years, max_tenure_years,
-                  key_benefits, key_exclusions, limitations, provenance_tier,
-                  publisher, source_url, document_title, checksum, review_status, is_current
+        pv_inserted = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO public.product_versions (
+                          product_id, product_version, min_entry_age, max_entry_age,
+                          min_sum_assured_inr, max_sum_assured_inr, min_tenure_years, max_tenure_years,
+                          key_benefits, key_exclusions, limitations, provenance_tier,
+                          publisher, source_url, document_title, checksum, review_status, is_current
+                        )
+                        VALUES (
+                          :pid, :pver, :mina, :maxa, :mins, :maxs, :mint, :maxt,
+                          :ben, :exc, :lim, 'document_extracted',
+                          :pub, :surl, :dtitle, :cksum, 'requires_human_review', true
+                        )
+                        ON CONFLICT (product_id, product_version) DO UPDATE
+                          SET is_current = true
+                        RETURNING id
+                        """
+                    ),
+                    {
+                        "pid": str(prod_row["id"]),
+                        "pver": extracted.product_version,
+                        "mina": extracted.min_entry_age,
+                        "maxa": extracted.max_entry_age,
+                        "mins": extracted.min_sum_assured_inr,
+                        "maxs": extracted.max_sum_assured_inr,
+                        "mint": extracted.min_tenure_years,
+                        "maxt": extracted.max_tenure_years,
+                        "ben": extracted.key_benefits,
+                        "exc": extracted.key_exclusions,
+                        "lim": extracted.limitations,
+                        "pub": extracted.publisher,
+                        "surl": extracted.source_url,
+                        "dtitle": extracted.document_title,
+                        "cksum": extracted.checksum,
+                    },
                 )
-                VALUES (
-                  :pid, :pver, :mina, :maxa, :mins, :maxs, :mint, :maxt,
-                  :ben, :exc, :lim, 'document_extracted',
-                  :pub, :surl, :dtitle, :cksum, 'requires_human_review', true
-                )
-                ON CONFLICT (product_id, product_version) DO NOTHING
-                """
-            ),
-            {
-                "pid": str(prod_row["id"]),
-                "pver": extracted.product_version,
-                "mina": extracted.min_entry_age,
-                "maxa": extracted.max_entry_age,
-                "mins": extracted.min_sum_assured_inr,
-                "maxs": extracted.max_sum_assured_inr,
-                "mint": extracted.min_tenure_years,
-                "maxt": extracted.max_tenure_years,
-                "ben": extracted.key_benefits,
-                "exc": extracted.key_exclusions,
-                "lim": extracted.limitations,
-                "pub": extracted.publisher,
-                "surl": extracted.source_url,
-                "dtitle": extracted.document_title,
-                "cksum": extracted.checksum,
-            },
+            )
+            .mappings()
+            .first()
         )
+        if pv_inserted is not None:
+            pv_id_str = str(pv_inserted["id"])
+    else:
+        existing_pv = (
+            (
+                await db.execute(
+                    text(
+                        "SELECT id FROM public.product_versions WHERE product_id = :pid AND is_current = true LIMIT 1"
+                    ),
+                    {"pid": str(prod_row["id"])},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if existing_pv is not None:
+            pv_id_str = str(existing_pv["id"])
 
     job_code = f"olo-job-{secrets.token_hex(5)}"
     job_row = (
@@ -233,13 +263,15 @@ async def run_olostep_ingestion_crawl(
                 text(
                     """
                 INSERT INTO public.ingestion_jobs (
-                  job_code, insurer_id, source_title, source_url, provider,
+                  job_code, insurer_id, product_id, product_version_id,
+                  source_title, source_url, provider,
                   pipeline_stage, parser_version, checksum, freshness_status,
                   diff_detected, review_disposition, data_origin
                 )
                 VALUES (
-                  :jcode, :iid, :stitle, :surl, 'olostep',
-                  'requires_review', 'olostep-v1-norm-1.0', :cksum,
+                  :jcode, :iid, CAST(:pid AS uuid), CAST(:pvid AS uuid),
+                  :stitle, :surl, 'olostep',
+                  'requires_review', 'olostep-v2-norm-1.0', :cksum,
                   CASE WHEN :diff THEN 'stale_review_needed' ELSE 'fresh' END,
                   :diff, 'pending_review', 'live_verified'
                 )
@@ -249,6 +281,8 @@ async def run_olostep_ingestion_crawl(
                 {
                     "jcode": job_code,
                     "iid": str(ins_row["id"]),
+                    "pid": str(prod_row["id"]),
+                    "pvid": pv_id_str,
                     "stitle": extracted.product_name,
                     "surl": extracted.source_url,
                     "cksum": extracted.checksum,
@@ -278,7 +312,7 @@ async def run_olostep_ingestion_crawl(
         {
             "uid": str(admin_or_ops.user_id),
             "arole": admin_or_ops.role,
-            "aname": admin_or_ops.email or str(admin_or_ops.user_id),
+            "aname": f"{admin_or_ops.role}:{str(admin_or_ops.user_id)[:8]}",
             "pcode": extracted.product_code,
         },
     )
@@ -305,12 +339,12 @@ async def review_olostep_ingestion_job(
     admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> dict[str, object]:
-    """Admin-only gate: validate Olostep extraction and optionally promote product to published_live."""
+    """Admin-only gate: approve ONLY the exact product & version linked to this ingestion job."""
     job = (
         (
             await db.execute(
                 text(
-                    "SELECT id, insurer_id, source_url, checksum FROM public.ingestion_jobs WHERE job_code = :jc OR id::text = :jc"
+                    "SELECT id, insurer_id, product_id, product_version_id, source_url, checksum FROM public.ingestion_jobs WHERE job_code = :jc OR id::text = :jc"
                 ),
                 {"jc": job_code},
             )
@@ -322,19 +356,51 @@ async def review_olostep_ingestion_job(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingestion job not found")
 
     if payload.action == "approve_and_publish":
-        await db.execute(
-            text(
-                """
-                UPDATE public.product_versions pv
-                SET review_status = 'verified'
-                FROM public.insurance_products p
-                WHERE pv.product_id = p.id
-                  AND p.insurer_id = :iid
-                  AND pv.is_current = true
-                """
-            ),
-            {"iid": str(job["insurer_id"])},
-        )
+        target_pid = str(job["product_id"]) if job["product_id"] else None
+        target_pvid = str(job["product_version_id"]) if job["product_version_id"] else None
+        if not target_pid:
+            matched = (
+                (
+                    await db.execute(
+                        text(
+                            "SELECT pv.product_id, pv.id AS pv_id FROM public.product_versions pv WHERE pv.checksum = :ck AND pv.source_url = :surl LIMIT 1"
+                        ),
+                        {"ck": job["checksum"], "surl": job["source_url"]},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if matched is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Ingestion job is not linked to a verified product record.",
+                )
+            target_pid = str(matched["product_id"])
+            target_pvid = str(matched["pv_id"])
+
+        if target_pvid:
+            await db.execute(
+                text(
+                    """
+                    UPDATE public.product_versions
+                    SET review_status = 'verified'
+                    WHERE product_id = CAST(:pid AS uuid) AND id = CAST(:pvid AS uuid)
+                    """
+                ),
+                {"pid": target_pid, "pvid": target_pvid},
+            )
+        else:
+            await db.execute(
+                text(
+                    """
+                    UPDATE public.product_versions
+                    SET review_status = 'verified'
+                    WHERE product_id = CAST(:pid AS uuid) AND is_current = true
+                    """
+                ),
+                {"pid": target_pid},
+            )
         prod_row = (
             (
                 await db.execute(
@@ -342,11 +408,11 @@ async def review_olostep_ingestion_job(
                         """
                     UPDATE public.insurance_products
                     SET publication_state = 'published_live'
-                    WHERE insurer_id = :iid AND is_synthetic_fixture = false
+                    WHERE id = CAST(:pid AS uuid) AND is_synthetic_fixture = false
                     RETURNING product_code, publication_state::text AS publication_state
                     """
                     ),
-                    {"iid": str(job["insurer_id"])},
+                    {"pid": target_pid},
                 )
             )
             .mappings()
@@ -385,10 +451,32 @@ async def review_olostep_ingestion_job(
         ),
         {
             "uid": str(admin.user_id),
-            "aname": admin.email or str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
             "disp": disp,
             "jc": job_code,
             "rat": payload.rationale,
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.outbox_events (
+              idempotency_key, aggregate_type, aggregate_id, event_type,
+              channel, template_key, recipient_user_id, status, payload
+            )
+            VALUES (
+              :ikey, 'ingestion_job', :jid, 'ingestion.job_completed',
+              'in_app', 'olostep_ingestion_reviewed', :uid, 'pending',
+              CAST(:pjson AS jsonb)
+            )
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """
+        ),
+        {
+            "ikey": f"olostep-rev-{job['id']}-{disp}",
+            "jid": str(job["id"]),
+            "uid": str(admin.user_id),
+            "pjson": json.dumps({"job_code": job_code, "disposition": disp}),
         },
     )
 
@@ -397,3 +485,53 @@ async def review_olostep_ingestion_job(
         "review_disposition": disp,
         "published_product": dict(prod_row) if prod_row else None,
     }
+
+
+@router.post("/jobs/{job_code}/retry")
+async def retry_olostep_ingestion_job(
+    job_code: str,
+    admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Re-crawl the source URL of an existing Olostep ingestion job."""
+    job = (
+        (
+            await db.execute(
+                text(
+                    "SELECT source_url, source_title FROM public.ingestion_jobs WHERE job_code = :jc OR id::text = :jc"
+                ),
+                {"jc": job_code},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if job is None or not job["source_url"]:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Retryable Olostep job not found")
+    return await run_olostep_ingestion_crawl(
+        OlostepCrawlRequest(source_url=str(job["source_url"]), product_name=str(job["source_title"])[:140]),
+        admin_or_ops,
+        db,
+        settings,
+    )
+
+
+@router.post("/schedule-refresh")
+async def trigger_scheduled_olostep_refresh(
+    admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Execute scheduled Olostep crawl across permitted regulator/insurer targets."""
+    results: list[dict[str, object]] = []
+    for src_url, ins_name in DEFAULT_SCHEDULED_SOURCES:
+        results.append(
+            await run_olostep_ingestion_crawl(
+                OlostepCrawlRequest(source_url=src_url, insurer_name=ins_name),
+                admin_or_ops,
+                db,
+                settings,
+            )
+        )
+    return {"refreshed": len(results), "jobs": results}
