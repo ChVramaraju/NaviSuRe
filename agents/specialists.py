@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from google import genai
+
 from navisure_docintel import verify_claim_against_chunks
 
 SpecialistName = Literal[
