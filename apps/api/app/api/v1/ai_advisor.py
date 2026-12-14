@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.deps import get_current_principal, get_rls_session
 from app.core.security import AuthenticatedPrincipal
+from app.services.ml_worker_client import classify_intent_via_worker
 
 router = APIRouter(prefix="/ai", tags=["ai-advisor"])
 
@@ -153,6 +154,7 @@ async def advisor_conversation_turn(
             "gemini_model": settings.gemini_model,
         }
     )
+    ml_intent = await classify_intent_via_worker(settings.ml_worker_url, payload.message)
 
     await db.execute(
         text(
@@ -208,7 +210,12 @@ async def advisor_conversation_turn(
             "tname": graph_state["tool_name"],
             "ostat": "rejected" if graph_state.get("blocked_injection") else "succeeded",
             "mid": graph_state["provider_used"],
-            "sjson": json.dumps({"specialist": graph_state["selected_specialist"]}),
+            "sjson": json.dumps(
+                {
+                    "specialist": graph_state["selected_specialist"],
+                    "ml_intent": ml_intent,
+                }
+            ),
         },
     )
 
@@ -221,4 +228,5 @@ async def advisor_conversation_turn(
         "provider_used": graph_state["provider_used"],
         "requires_human_review": bool(graph_state.get("requires_human_review", False)),
         "assistant_reply": graph_state["assistant_reply"],
+        "ml_intent": ml_intent,
     }
