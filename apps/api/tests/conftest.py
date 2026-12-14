@@ -15,6 +15,7 @@ from pathlib import Path
 import jwt
 import psycopg
 import pytest
+
 from app.core.config import Settings
 from app.core.database import dispose_all_engines
 

@@ -7,10 +7,11 @@ import json
 from decimal import Decimal
 
 import httpx
+from docx import Document as DocxDocument
+
 from app.core.config import Settings
 from app.main import create_app
 from conftest import mint_test_jwt, psql_exec
-from docx import Document as DocxDocument
 
 
 def _make_docx(lines: list[str]) -> bytes:

@@ -10,7 +10,6 @@ from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from navisure_docintel import parse_policy_bytes
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +23,7 @@ from app.api.v1.policylens import (
 from app.core.config import Settings, get_settings
 from app.core.deps import get_current_principal, get_public_session, get_rls_session
 from app.core.security import AuthenticatedPrincipal
+from navisure_docintel import parse_policy_bytes
 
 router = APIRouter(tags=["frontend-live-contracts"])
 

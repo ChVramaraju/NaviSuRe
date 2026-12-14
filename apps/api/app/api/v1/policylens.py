@@ -7,7 +7,6 @@ import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from navisure_docintel import parse_policy_bytes, verify_claim_against_chunks
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +16,7 @@ from app.core.database import open_service_session
 from app.core.deps import get_current_principal, get_rls_session
 from app.core.security import AuthenticatedPrincipal
 from app.services.ml_worker_client import embed_texts_via_worker, verify_claim_nli_via_worker
+from navisure_docintel import parse_policy_bytes, verify_claim_against_chunks
 
 router = APIRouter(prefix="/policy-lens", tags=["policylens"])
 

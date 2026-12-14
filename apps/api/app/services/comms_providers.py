@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import httpx
+
 from app.core.config import Settings
 
 
