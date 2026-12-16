@@ -67,7 +67,7 @@ def decode_bearer_token(token: str, settings: Settings) -> dict[str, Any]:
             detail="Malformed bearer token",
         ) from exc
 
-    decode_kwargs: dict[str, Any] = {}
+    decode_kwargs: dict[str, Any] = {"leeway": 5}
     if "aud" in unverified_claims and settings.supabase_jwt_audience:
         decode_kwargs["audience"] = settings.supabase_jwt_audience
         decode_kwargs["options"] = {"verify_aud": True}
