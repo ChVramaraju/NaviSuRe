@@ -8,6 +8,8 @@ All ML calls are non-blocking enhancements with fail-fast connect timeouts:
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 _ML_TIMEOUT = httpx.Timeout(timeout=65.0, connect=1.0)
@@ -129,11 +131,8 @@ async def enhance_parsed_policy_sections_via_worker(
                     "What is the sum assured?",
                 ],
             )
-            answers = (
-                layout_qa_res.get("answers")
-                if isinstance(layout_qa_res, dict) and isinstance(layout_qa_res.get("answers"), list)
-                else []
-            )
+            raw_answers = layout_qa_res.get("answers") if isinstance(layout_qa_res, dict) else None
+            answers: list[Any] = raw_answers if isinstance(raw_answers, list) else []
             extracted_bits = [
                 f"{item.get('question')} -> {item.get('answer')}"
                 for item in answers

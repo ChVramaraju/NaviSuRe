@@ -434,7 +434,11 @@ async def run_olostep_ingestion_crawl(
                     "weburl": str(meta.get("website_url") or extracted.source_url),
                     "compdesc": str(meta.get("company_description") or f"Verified source: {extracted.source_url}"),
                     "cdetails": json.dumps(meta.get("contact_details") or {}),
-                    "surls": list(meta.get("source_urls") or [extracted.source_url]),
+                    "surls": (
+                        list(raw_surls)
+                        if isinstance(raw_surls := meta.get("source_urls"), (list, tuple))
+                        else [extracted.source_url]
+                    ),
                 },
             )
         )

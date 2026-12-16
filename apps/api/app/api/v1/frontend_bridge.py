@@ -417,11 +417,15 @@ async def confirm_discovery_from_frontend(
             detail="Pending AI extraction suggestions must be accepted or dismissed before confirmation.",
         )
 
-    rec = payload.record if isinstance(payload.record, dict) else {}
-    personal = rec.get("personal") if isinstance(rec.get("personal"), dict) else {}
-    family = rec.get("family") if isinstance(rec.get("family"), dict) else {}
-    resp = rec.get("responsibilities") if isinstance(rec.get("responsibilities"), dict) else {}
-    prot = rec.get("protection") if isinstance(rec.get("protection"), dict) else {}
+    def _sub_dict(src: dict[str, Any], key: str) -> dict[str, Any]:
+        val = src.get(key)
+        return val if isinstance(val, dict) else {}
+
+    rec: dict[str, Any] = payload.record if isinstance(payload.record, dict) else {}
+    personal: dict[str, Any] = _sub_dict(rec, "personal")
+    family: dict[str, Any] = _sub_dict(rec, "family")
+    resp: dict[str, Any] = _sub_dict(rec, "responsibilities")
+    prot: dict[str, Any] = _sub_dict(rec, "protection")
 
     def _f(cat: dict[str, Any], key: str) -> tuple[str, Any]:
         node = cat.get(key)

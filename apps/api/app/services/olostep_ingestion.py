@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -326,7 +327,8 @@ async def fetch_olostep_scrape(
         payload = resp.json()
         if not isinstance(payload, dict):
             return {"markdown_content": "", "html_content": "", "links_on_page": [], "result": {"markdown_content": ""}}
-        res = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+        raw_res = payload.get("result")
+        res: dict[str, Any] = raw_res if isinstance(raw_res, dict) else {}
         return {
             **payload,
             "markdown_content": payload.get("markdown_content") or res.get("markdown_content") or "",

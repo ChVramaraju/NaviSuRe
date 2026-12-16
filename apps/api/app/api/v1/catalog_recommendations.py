@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -222,9 +222,10 @@ async def evaluate_recommendations(
             f"Term life protection cover {payload.required_cover_inr} INR tenure {payload.preferred_tenure_years} years",
             passages,
         )
-        if isinstance(rerank_telemetry, dict) and isinstance(rerank_telemetry.get("ranked"), list):
+        raw_ranked = rerank_telemetry.get("ranked") if isinstance(rerank_telemetry, dict) else None
+        if isinstance(raw_ranked, list):
             rerank_scores: dict[int, float] = {}
-            for item in rerank_telemetry["ranked"]:
+            for item in raw_ranked:
                 if isinstance(item, dict) and isinstance(item.get("index"), int):
                     rerank_scores[item["index"]] = float(item.get("score") or 0.0)
             score_by_pid = {hf.product_id: hf.fit_score for hf in evaluation.hard_filter_results}
@@ -314,7 +315,7 @@ async def evaluate_recommendations(
         )
 
     prod_name_by_code = {c.product_code: c.product_name for c in candidates_in}
-    meta_by_code = {str(r["product_code"]): r for r in prod_rows}
+    meta_by_code: dict[str, dict[str, Any]] = {str(r["product_code"]): dict(r) for r in prod_rows}
     return {
         "run_id": run_id,
         "run_code": rec_run["run_code"],

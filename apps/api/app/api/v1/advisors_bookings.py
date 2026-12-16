@@ -1060,7 +1060,7 @@ class AdvisorProfileUpdatePayload(BaseModel):
     years_experience: int = Field(..., ge=0, le=60)
     guidance_approach: str = Field(..., min_length=10, max_length=800)
     languages: list[Literal["en", "hi", "te", "ta", "kn", "ml", "bn", "mr", "gu"]] = Field(
-        default_factory=lambda: ["en"]
+        default=["en"]
     )
 
 

@@ -7,7 +7,7 @@ import json
 from datetime import time
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -303,7 +303,7 @@ async def update_product_publication_state(
     return dict(row)
 
 
-def _read_json_safe(path: Path) -> dict[str, object]:
+def _read_json_safe(path: Path) -> dict[str, Any]:
     try:
         if path.exists():
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -314,10 +314,16 @@ def _read_json_safe(path: Path) -> dict[str, object]:
     return {}
 
 
-def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict[str, dict[str, object]]]:
+def _as_dict(src: dict[str, Any], key: str) -> dict[str, Any]:
+    val = src.get(key)
+    return val if isinstance(val, dict) else {}
+
+
+def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     manifest_raw = _read_json_safe(_ML_MANIFEST_PATH)
-    manifest_by_id: dict[str, dict[str, object]] = {}
-    for entry in manifest_raw.get("models", []) if isinstance(manifest_raw.get("models"), list) else []:
+    manifest_by_id: dict[str, dict[str, Any]] = {}
+    raw_models = manifest_raw.get("models")
+    for entry in raw_models if isinstance(raw_models, list) else []:
         if isinstance(entry, dict) and entry.get("model_id"):
             manifest_by_id[str(entry["model_id"])] = entry
 
@@ -325,13 +331,13 @@ def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict
     indic = _read_json_safe(_ML_REPORTS_DIR / "indicbert_eval_report.json")
     pre = _read_json_safe(_ML_REPORTS_DIR / "pretrained_and_governance_report.json")
     ood = _read_json_safe(_ML_REPORTS_DIR / "generalization_and_agent_eval_report.json")
-    ood_models = ood.get("models") if isinstance(ood.get("models"), dict) else {}
+    ood_models = _as_dict(ood, "models")
 
-    evals: dict[str, dict[str, object]] = {
+    evals: dict[str, dict[str, Any]] = {
         "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {
             "summary": (
-                f"Test Acc {(minilm.get('finetuned_test') or {}).get('binary_accuracy', 0.8333):.2%} · "
-                f"OOD Margin {(ood_models.get('minilm_l12') or {}).get('finetuned', {}).get('cosine_margin', 0.3032):.4f} (Synthetic Domain)"
+                f"Test Acc {_as_dict(minilm, 'finetuned_test').get('binary_accuracy', 0.8333):.2%} · "
+                f"OOD Margin {_as_dict(_as_dict(ood_models, 'minilm_l12'), 'finetuned').get('cosine_margin', 0.3032):.4f} (Synthetic Domain)"
             ),
             "metrics": minilm,
             "ood": ood_models.get("minilm_l12"),
@@ -339,8 +345,8 @@ def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict
         },
         "ai4bharat/IndicBERTv2-MLM-only": {
             "summary": (
-                f"Test Acc {(indic.get('finetuned_test') or {}).get('accuracy', 0.9167):.2%} · "
-                f"Macro-F1 {(indic.get('finetuned_test') or {}).get('macro_f1', 0.9111):.2%} (Synthetic 9-Locale)"
+                f"Test Acc {_as_dict(indic, 'finetuned_test').get('accuracy', 0.9167):.2%} · "
+                f"Macro-F1 {_as_dict(indic, 'finetuned_test').get('macro_f1', 0.9111):.2%} (Synthetic 9-Locale)"
             ),
             "metrics": indic,
             "ood": ood_models.get("indicbert_v2"),
@@ -348,8 +354,8 @@ def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict
         },
         "BAAI/bge-reranker-base": {
             "summary": (
-                f"Pairwise Ranking {(ood_models.get('bge_reranker_base') or {}).get('pairwise_accuracy', 1.0):.0%} · "
-                f"{(pre.get('bge_reranker') or {}).get('latency_ms', 669.9):.0f}ms CPU (Pretrained)"
+                f"Pairwise Ranking {_as_dict(ood_models, 'bge_reranker_base').get('pairwise_accuracy', 1.0):.0%} · "
+                f"{_as_dict(pre, 'bge_reranker').get('latency_ms', 669.9):.0f}ms CPU (Pretrained)"
             ),
             "metrics": pre.get("bge_reranker"),
             "ood": ood_models.get("bge_reranker_base"),
@@ -357,8 +363,8 @@ def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict
         },
         "facebook/bart-large-mnli": {
             "summary": (
-                f"Entailment Prob {(pre.get('bart_large_mnli') or {}).get('entailment_prob_supported_claim', 0.9767):.4f} · "
-                f"OOD {(ood_models.get('bart_large_mnli') or {}).get('verdict_accuracy', 0.6667):.1%} (Pretrained)"
+                f"Entailment Prob {_as_dict(pre, 'bart_large_mnli').get('entailment_prob_supported_claim', 0.9767):.4f} · "
+                f"OOD {_as_dict(ood_models, 'bart_large_mnli').get('verdict_accuracy', 0.6667):.1%} (Pretrained)"
             ),
             "metrics": pre.get("bart_large_mnli"),
             "ood": ood_models.get("bart_large_mnli"),
@@ -366,7 +372,7 @@ def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict
         },
         "google/flan-t5-base": {
             "summary": (
-                f"CPU Gen {(pre.get('flan_t5_base') or {}).get('latency_ms', 1251.9):.0f}ms · "
+                f"CPU Gen {_as_dict(pre, 'flan_t5_base').get('latency_ms', 1251.9):.0f}ms · "
                 "Concise Clause Simplifier (Pretrained)"
             ),
             "metrics": pre.get("flan_t5_base"),
@@ -375,8 +381,8 @@ def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict
         },
         "impira/layoutlm-document-qa": {
             "summary": (
-                f"MIT Document Layout QA {(ood_models.get('layoutlm_document_qa') or {}).get('qa_accuracy', 1.0):.0%} · "
-                f"{(pre.get('layoutlm_document_qa') or {}).get('latency_ms', 129.3):.0f}ms CPU (Replaces blocked layoutlmv3)"
+                f"MIT Document Layout QA {_as_dict(ood_models, 'layoutlm_document_qa').get('qa_accuracy', 1.0):.0%} · "
+                f"{_as_dict(pre, 'layoutlm_document_qa').get('latency_ms', 129.3):.0f}ms CPU (Replaces blocked layoutlmv3)"
             ),
             "metrics": pre.get("layoutlm_document_qa"),
             "ood": ood_models.get("layoutlm_document_qa"),
@@ -392,7 +398,7 @@ def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict
     return manifest_by_id, evals
 
 
-async def _probe_http_json(url: str, timeout: float = 1.2) -> dict[str, object] | None:
+async def _probe_http_json(url: str, timeout: float = 1.2) -> dict[str, Any] | None:
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
             resp = await client.get(url)
@@ -449,12 +455,10 @@ async def list_model_registry(
     )
     manifest_by_id, evals_by_id = _load_model_manifest_and_evals()
     ml_health = await _probe_http_json(f"{settings.ml_worker_url.rstrip('/')}/health")
-    deployed_live = set(
-        str(m) for m in (ml_health.get("deployed_commercial_models", []) if ml_health else [])
-    )
-    resident_keys = set(
-        str(k) for k in (ml_health.get("resident_models", []) if ml_health else [])
-    )
+    raw_deployed = ml_health.get("deployed_commercial_models") if isinstance(ml_health, dict) else []
+    deployed_live = set(str(m) for m in (raw_deployed if isinstance(raw_deployed, list) else []))
+    raw_resident = ml_health.get("resident_models") if isinstance(ml_health, dict) else []
+    resident_keys = set(str(k) for k in (raw_resident if isinstance(raw_resident, list) else []))
 
     results: list[dict[str, object]] = []
     for r in rows:
@@ -1540,10 +1544,14 @@ async def get_admin_platform_status(
             "layer": "ai_ml",
             "readinessState": "verified_live" if ml_live else "not_connected",
             "detail": (
-                f"{len(ml_health.get('deployed_commercial_models', []) if ml_health else [])} commercially licensed models live on {settings.ml_worker_url} "
+                f"{len(deployed_models_list)} commercially licensed models live on {settings.ml_worker_url} "
                 "(including MIT impira/layoutlm-document-qa); microsoft/layoutlmv3-base remains strictly blocked (HTTP 403, cc-by-nc-sa-4.0)."
-                if ml_live
-                else f"ML Inference Worker unreachable at {settings.ml_worker_url}."
+                if ml_live and isinstance(deployed_models_list := (ml_health or {}).get("deployed_commercial_models"), list)
+                else (
+                    f"ML worker live on {settings.ml_worker_url} with commercial models cleared."
+                    if ml_live
+                    else f"ML Inference Worker unreachable at {settings.ml_worker_url}."
+                )
             ),
             "stageOwner": "sanju-ml-agents-automation",
         },
