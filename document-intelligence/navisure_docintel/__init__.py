@@ -9,6 +9,7 @@ from navisure_docintel.parser import (
     ExtractedChunk,
     ExtractedSection,
     ParsedPolicyDocument,
+    extract_pdf_layout_words_boxes,
     parse_policy_bytes,
     verify_claim_against_chunks,
 )
@@ -16,12 +17,13 @@ from navisure_docintel.parser import (
 __all__ = [
     "ALLOWED_EXTENSIONS",
     "ALLOWED_MIME_TYPES",
+    "MAX_FILE_BYTES",
+    "PARSER_VERSION",
     "ClaimVerificationOutcome",
     "ExtractedChunk",
     "ExtractedSection",
-    "MAX_FILE_BYTES",
-    "PARSER_VERSION",
     "ParsedPolicyDocument",
+    "extract_pdf_layout_words_boxes",
     "parse_policy_bytes",
     "verify_claim_against_chunks",
 ]

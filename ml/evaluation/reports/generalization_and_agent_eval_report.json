@@ -31,15 +31,22 @@
       "verdict_accuracy": 0.6667
     },
     "flan_t5_base": {
-      "latency_ms": 1165.7,
+      "latency_ms": 1729.8,
       "summary_non_empty": true,
       "sample_summary": "Obtain a rider's insurance policy."
     },
-    "layoutlmv3_base": {
-      "model_id": "microsoft/layoutlmv3-base",
-      "license": "cc-by-nc-sa-4.0",
-      "commercial_deployment_blocked": true,
-      "hidden_size": 768
+    "layoutlm_document_qa": {
+      "model_id": "impira/layoutlm-document-qa",
+      "license": "mit",
+      "commercial_ok": true,
+      "ood_samples": 2,
+      "exact_substring_accuracy": 1.0,
+      "mean_latency_ms": 1531.6,
+      "superseded_model_blocked": {
+        "model_id": "microsoft/layoutlmv3-base",
+        "license": "cc-by-nc-sa-4.0",
+        "commercial_deployment_blocked": true
+      }
     }
   }
 }

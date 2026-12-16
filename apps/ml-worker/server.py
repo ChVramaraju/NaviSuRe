@@ -1,16 +1,17 @@
-"""NaviSuRe Local ML Inference Service serving the 5 commercially cleared Hugging Face models.
+"""NaviSuRe Local ML Inference Service serving all 6 commercially cleared Hugging Face models.
 
 Enforces license compliance strictly: `microsoft/layoutlmv3-base` (`cc-by-nc-sa-4.0`)
-remains blocked from commercial serving (`HTTP 403`) and `navisure_docintel` handles
-commercial PDF/DOCX extraction.
+remains blocked from commercial serving (`HTTP 403`), replaced by MIT-licensed
+`impira/layoutlm-document-qa` (`LayoutLMForQuestionAnswering`) paired with `navisure_docintel`.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import gc
 import os
-from functools import lru_cache
+from collections import OrderedDict
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from huggingface_hub import snapshot_download
 from pydantic import BaseModel, ConfigDict, Field
 from sentence_transformers import SentenceTransformer
 from transformers import (
+    AutoModelForDocumentQuestionAnswering,
     AutoModelForSeq2SeqLM,
     AutoModelForSequenceClassification,
     AutoTokenizer,
@@ -32,6 +34,22 @@ MINILM_FT = CACHE_DIR / "minilm-insurance-ft"
 INDICBERT_FT = CACHE_DIR / "indicbert-intent-ft"
 
 _PRELOADED_OK = False
+_MAX_RESIDENT_MODELS = max(1, int(os.getenv("ML_MAX_RESIDENT_MODELS", "2")))
+_MODEL_LRU: OrderedDict[str, Any] = OrderedDict()
+
+
+def _get_or_load_bounded(key: str, loader: Callable[[], Any]) -> Any:
+    if key in _MODEL_LRU:
+        _MODEL_LRU.move_to_end(key)
+        return _MODEL_LRU[key]
+    while len(_MODEL_LRU) >= _MAX_RESIDENT_MODELS:
+        evicted_key, evicted_val = _MODEL_LRU.popitem(last=False)
+        del evicted_val
+        del evicted_key
+        gc.collect()
+    instance = loader()
+    _MODEL_LRU[key] = instance
+    return instance
 
 
 @asynccontextmanager
@@ -77,6 +95,14 @@ class IntentRequest(BaseModel):
     text: str = Field(..., min_length=2, max_length=1000)
 
 
+class LayoutParseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    words: list[str] = Field(..., min_length=1, max_length=384)
+    boxes: list[list[int]] = Field(..., min_length=1, max_length=384)
+    questions: list[str] = Field(..., min_length=1, max_length=8)
+    model_id: str | None = Field(default=None, max_length=120)
+
+
 def _offline_only() -> bool:
     return os.getenv("HF_HUB_OFFLINE", "1") == "1"
 
@@ -97,50 +123,77 @@ def _local_repo_path(repo_id: str) -> str:
     return snapshot_download(repo_id, local_files_only=_offline_only())
 
 
-@lru_cache(maxsize=1)
 def _load_minilm() -> SentenceTransformer:
-    if MINILM_FT.exists():
-        return SentenceTransformer(str(MINILM_FT), device="cpu")
-    return SentenceTransformer(
-        _local_repo_path("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
-        device="cpu",
-    )
+    def _build() -> SentenceTransformer:
+        if MINILM_FT.exists():
+            return SentenceTransformer(str(MINILM_FT), device="cpu")
+        return SentenceTransformer(
+            _local_repo_path("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
+            device="cpu",
+        )
+
+    return _get_or_load_bounded("minilm", _build)
 
 
-@lru_cache(maxsize=1)
 def _load_reranker() -> tuple[Any, Any]:
-    path = _local_repo_path("BAAI/bge-reranker-base")
-    tok = AutoTokenizer.from_pretrained(path, local_files_only=_offline_only())
-    mdl = AutoModelForSequenceClassification.from_pretrained(path, local_files_only=_offline_only())
-    mdl.eval()
-    return tok, mdl
+    def _build() -> tuple[Any, Any]:
+        path = _local_repo_path("BAAI/bge-reranker-base")
+        tok = AutoTokenizer.from_pretrained(path, local_files_only=_offline_only())
+        mdl = AutoModelForSequenceClassification.from_pretrained(path, local_files_only=_offline_only())
+        mdl.eval()
+        return tok, mdl
+
+    return _get_or_load_bounded("reranker", _build)
 
 
-@lru_cache(maxsize=1)
 def _load_bart_mnli() -> tuple[Any, Any]:
-    path = _local_repo_path("facebook/bart-large-mnli")
-    tok = AutoTokenizer.from_pretrained(path, local_files_only=_offline_only())
-    mdl = AutoModelForSequenceClassification.from_pretrained(path, local_files_only=_offline_only())
-    mdl.eval()
-    return tok, mdl
+    def _build() -> tuple[Any, Any]:
+        path = _local_repo_path("facebook/bart-large-mnli")
+        tok = AutoTokenizer.from_pretrained(path, local_files_only=_offline_only())
+        mdl = AutoModelForSequenceClassification.from_pretrained(path, local_files_only=_offline_only())
+        mdl.eval()
+        return tok, mdl
+
+    return _get_or_load_bounded("bart_mnli", _build)
 
 
-@lru_cache(maxsize=1)
 def _load_flan_t5() -> tuple[Any, Any]:
-    path = _local_repo_path("google/flan-t5-base")
-    tok = AutoTokenizer.from_pretrained(path, local_files_only=_offline_only())
-    mdl = AutoModelForSeq2SeqLM.from_pretrained(path, local_files_only=_offline_only())
-    mdl.eval()
-    return tok, mdl
+    def _build() -> tuple[Any, Any]:
+        path = _local_repo_path("google/flan-t5-base")
+        tok = AutoTokenizer.from_pretrained(path, local_files_only=_offline_only())
+        mdl = AutoModelForSeq2SeqLM.from_pretrained(path, local_files_only=_offline_only())
+        mdl.eval()
+        return tok, mdl
+
+    return _get_or_load_bounded("flan_t5", _build)
 
 
-@lru_cache(maxsize=1)
 def _load_indicbert_intent() -> tuple[Any, Any]:
-    target = str(INDICBERT_FT) if INDICBERT_FT.exists() else _local_repo_path("ai4bharat/IndicBERTv2-MLM-only")
-    tok = AutoTokenizer.from_pretrained(target, local_files_only=True)
-    mdl = AutoModelForSequenceClassification.from_pretrained(target, local_files_only=True)
-    mdl.eval()
-    return tok, mdl
+    def _build() -> tuple[Any, Any]:
+        target = (
+            str(INDICBERT_FT)
+            if INDICBERT_FT.exists()
+            else _local_repo_path("ai4bharat/IndicBERTv2-MLM-only")
+        )
+        tok = AutoTokenizer.from_pretrained(target, local_files_only=True)
+        mdl = AutoModelForSequenceClassification.from_pretrained(target, local_files_only=True)
+        mdl.eval()
+        return tok, mdl
+
+    return _get_or_load_bounded("indicbert_intent", _build)
+
+
+def _load_layout_qa() -> tuple[Any, Any]:
+    def _build() -> tuple[Any, Any]:
+        path = _local_repo_path("impira/layoutlm-document-qa")
+        tok = AutoTokenizer.from_pretrained(path, local_files_only=_offline_only())
+        mdl = AutoModelForDocumentQuestionAnswering.from_pretrained(
+            path, local_files_only=_offline_only()
+        )
+        mdl.eval()
+        return tok, mdl
+
+    return _get_or_load_bounded("layout_qa", _build)
 
 
 @app.get("/health")
@@ -153,6 +206,7 @@ def ml_health() -> dict[str, object]:
             "BAAI/bge-reranker-base",
             "facebook/bart-large-mnli",
             "google/flan-t5-base",
+            "impira/layoutlm-document-qa",
             "ai4bharat/IndicBERTv2-MLM-only",
         ],
         "blocked_non_commercial_models": [
@@ -160,11 +214,14 @@ def ml_health() -> dict[str, object]:
                 "model_id": "microsoft/layoutlmv3-base",
                 "license": "cc-by-nc-sa-4.0",
                 "status": "not_deployed",
+                "superseded_by": "impira/layoutlm-document-qa",
             }
         ],
         "minilm_finetuned_checkpoint_present": MINILM_FT.exists(),
         "indicbert_finetuned_checkpoint_present": INDICBERT_FT.exists(),
         "models_preloaded": _PRELOADED_OK,
+        "resident_models": list(_MODEL_LRU.keys()),
+        "max_resident_models": _MAX_RESIDENT_MODELS,
     }
 
 
@@ -175,7 +232,7 @@ def embed_endpoint(payload: EmbedRequest) -> dict[str, object]:
     return {
         "model_id": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
         "checkpoint": "minilm-insurance-ft" if MINILM_FT.exists() else "base",
-        "dimension": int(len(vecs[0])),
+        "dimension": len(vecs[0]),
         "embeddings": [[round(float(x), 6) for x in row] for row in vecs],
     }
 
@@ -251,8 +308,92 @@ def classify_intent_endpoint(payload: IntentRequest) -> dict[str, object]:
 
 
 @app.post("/v1/layout-parse")
-def blocked_layoutlmv3_endpoint() -> dict[str, object]:
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="microsoft/layoutlmv3-base carries non-commercial license cc-by-nc-sa-4.0 and is blocked from commercial deployment; use navisure_docintel (PyPDF/python-docx) instead.",
-    )
+def commercial_layout_qa_endpoint(payload: LayoutParseRequest) -> dict[str, object]:
+    """Run MIT-licensed `impira/layoutlm-document-qa` 2D bounding-box QA; never bypass layoutlmv3 NC block."""
+    if payload.model_id == "microsoft/layoutlmv3-base":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="microsoft/layoutlmv3-base carries non-commercial license cc-by-nc-sa-4.0 and remains strictly blocked; omit model_id or use impira/layoutlm-document-qa (MIT).",
+        )
+    if len(payload.words) != len(payload.boxes):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="words and boxes must have equal length.",
+        )
+    norm_boxes: list[list[int]] = []
+    for box in payload.boxes:
+        if len(box) != 4:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Each bbox must contain 4 coordinates [x0, y0, x1, y1].",
+            )
+        norm_boxes.append([max(0, min(1000, int(c))) for c in box])
+
+    tok, mdl = _load_layout_qa()
+    cls_id = int(tok.cls_token_id if tok.cls_token_id is not None else 0)
+    sep_id = int(tok.sep_token_id if tok.sep_token_id is not None else 2)
+    extractions: list[dict[str, object]] = []
+
+    for question in payload.questions:
+        q_clean = question.strip()[:240]
+        if not q_clean:
+            continue
+        q_ids = tok.encode(q_clean, add_special_tokens=False)
+        doc_enc = tok(
+            payload.words,
+            is_split_into_words=True,
+            add_special_tokens=False,
+            truncation=True,
+            max_length=max(64, 512 - len(q_ids) - 4),
+        )
+        doc_wids = doc_enc.word_ids()
+        prefix = [cls_id, *q_ids, sep_id]
+        input_ids = prefix + list(doc_enc["input_ids"]) + [sep_id]
+        bbox = (
+            [[0, 0, 0, 0]] * len(prefix)
+            + [norm_boxes[w] if w is not None else [0, 0, 0, 0] for w in doc_wids]
+            + [[1000, 1000, 1000, 1000]]
+        )
+        doc_mask = [False] * len(prefix) + [True] * len(doc_enc["input_ids"]) + [False]
+        with torch.no_grad():
+            out = mdl(
+                input_ids=torch.tensor([input_ids], dtype=torch.long),
+                bbox=torch.tensor([bbox], dtype=torch.long),
+                attention_mask=torch.ones((1, len(input_ids)), dtype=torch.long),
+            )
+        mask_t = torch.tensor(doc_mask, dtype=torch.bool)
+        s_scores = out.start_logits[0].masked_fill(~mask_t, -1e9)
+        e_scores = out.end_logits[0].masked_fill(~mask_t, -1e9)
+        s_idx = int(torch.argmax(s_scores))
+        e_limit = min(len(input_ids), s_idx + 24)
+        e_idx = int(torch.argmax(e_scores[s_idx:e_limit]) + s_idx)
+        answer = tok.decode(input_ids[s_idx : e_idx + 1], skip_special_tokens=True).strip()
+        conf = float(
+            torch.softmax(s_scores, dim=-1)[s_idx] * torch.softmax(e_scores, dim=-1)[e_idx]
+        )
+        span_boxes = [bbox[i] for i in range(s_idx, e_idx + 1) if bbox[i] != [0, 0, 0, 0]]
+        merged_box = (
+            [
+                min(b[0] for b in span_boxes),
+                min(b[1] for b in span_boxes),
+                max(b[2] for b in span_boxes),
+                max(b[3] for b in span_boxes),
+            ]
+            if span_boxes
+            else None
+        )
+        extractions.append(
+            {
+                "question": q_clean,
+                "answer": answer,
+                "confidence": round(conf, 4),
+                "bbox": merged_box,
+            }
+        )
+
+    return {
+        "model_id": "impira/layoutlm-document-qa",
+        "license": "mit",
+        "architecture": "LayoutLMForQuestionAnswering",
+        "extractions": extractions,
+    }

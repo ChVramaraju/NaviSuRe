@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -161,8 +162,74 @@ def _chunk_text(text_val: str, max_chars: int = 550) -> list[str]:
     return chunks
 
 
+def extract_pdf_layout_words_boxes(
+    raw_bytes: bytes,
+    max_words: int = 220,
+) -> tuple[list[str], list[list[int]]]:
+    """Extract normalized [0..1000] word bounding boxes from page 1 of a PDF for LayoutLM QA."""
+    if not raw_bytes or not raw_bytes.startswith(b"%PDF"):
+        return [], []
+    fitz_doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
+    try:
+        if len(fitz_doc) == 0:
+            return [], []
+        page = fitz_doc[0]
+        rect = page.rect
+        pw = max(float(rect.width), 1.0)
+        ph = max(float(rect.height), 1.0)
+        raw_words = page.get_text("words") or []
+        words: list[str] = []
+        boxes: list[list[int]] = []
+        for item in raw_words[:max_words]:
+            if len(item) < 5:
+                continue
+            token = str(item[4]).strip()
+            if not token:
+                continue
+            x0 = min(1000, max(0, int(float(item[0]) / pw * 1000.0)))
+            y0 = min(1000, max(0, int(float(item[1]) / ph * 1000.0)))
+            x1 = min(1000, max(x0, int(float(item[2]) / pw * 1000.0)))
+            y1 = min(1000, max(y0, int(float(item[3]) / ph * 1000.0)))
+            words.append(token[:80])
+            boxes.append([x0, y0, x1, y1])
+        return words, boxes
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return [], []
+    finally:
+        fitz_doc.close()
+
+
+def _extract_pdf_page_tables(fitz_page: pymupdf.Page) -> str:
+    """Extract structured Markdown table rows from PDF pages when PyMuPDF table finder is available."""
+    finder = getattr(fitz_page, "find_tables", None)
+    if finder is None:
+        return ""
+    try:
+        table_finder = finder()
+        tables = getattr(table_finder, "tables", None) or []
+    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        logging.getLogger(__name__).debug("PyMuPDF table finder failed: %s", exc)
+        return ""
+
+    rendered_tables: list[str] = []
+    for t_idx, table in enumerate(tables[:6], start=1):
+        try:
+            rows = table.extract() or []
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            logging.getLogger(__name__).debug("PyMuPDF table extract failed on table %s: %s", t_idx, exc)
+            continue
+        cleaned_rows: list[str] = []
+        for row in rows[:40]:
+            cells = [re.sub(r"\s+", " ", str(cell or "")).strip() for cell in row]
+            if any(cells):
+                cleaned_rows.append(" | ".join(cells))
+        if cleaned_rows:
+            rendered_tables.append(f"[Table {t_idx}]\n" + "\n".join(cleaned_rows))
+    return "\n\n".join(rendered_tables)
+
+
 def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> ParsedPolicyDocument:
-    """Validate and extract verbatim sections (PDF text, RapidOCR scanned PDF, DOCX paras+tables)."""
+    """Validate and extract verbatim sections (PDF text+tables, RapidOCR scanned PDF, DOCX paras+tables)."""
     _validate_upload_bytes(file_name, mime_type, raw_bytes)
     doc_checksum = hashlib.sha256(raw_bytes).hexdigest()
     # tuple: (page_no, heading, text, confidence_override, bbox_summary)
@@ -180,6 +247,9 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
                 blocks = fitz_page.get_text("blocks") or []
                 fitz_txt = "\n".join(str(b[4]).strip() for b in blocks if len(b) >= 5 and str(b[4]).strip()).strip()
                 txt = fitz_txt if len(fitz_txt) >= len(pypdf_txt) else pypdf_txt
+                table_md = _extract_pdf_page_tables(fitz_page)
+                if table_md and table_md not in txt:
+                    txt = f"{txt}\n\n{table_md}".strip() if txt else table_md
                 bbox_str: str | None = None
                 if blocks:
                     x0 = min(int(b[0]) for b in blocks)

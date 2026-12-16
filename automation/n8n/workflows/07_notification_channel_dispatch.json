@@ -24,7 +24,7 @@
       "position": [540, 260],
       "parameters": {
         "method": "POST",
-        "url": "http://navisure-api:8000/api/v1/automation/n8n-event",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/n8n-event' }}",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

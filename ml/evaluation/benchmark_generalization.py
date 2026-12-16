@@ -15,7 +15,7 @@ from huggingface_hub import snapshot_download
 from sentence_transformers import SentenceTransformer
 from sklearn.metrics import accuracy_score, f1_score
 from transformers import (
-    AutoConfig,
+    AutoModelForDocumentQuestionAnswering,
     AutoModelForSeq2SeqLM,
     AutoModelForSequenceClassification,
     AutoTokenizer,
@@ -24,8 +24,6 @@ from transformers import (
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-from ml.datasets.synthetic_domain_corpus import INTENT_LABELS  # noqa: E402
 
 REPORT_PATH = ROOT / "ml" / "evaluation" / "reports" / "generalization_and_agent_eval_report.json"
 
@@ -175,6 +173,8 @@ def main() -> None:
     gc.collect()
 
     # 2. IndicBERT OOD generalization
+    from ml.datasets.synthetic_domain_corpus import INTENT_LABELS
+
     label_to_id = {lbl: idx for idx, lbl in enumerate(INTENT_LABELS)}
     y_true = [label_to_id[lbl] for _, lbl in OOD_INTENT_SAMPLES]
 
@@ -253,14 +253,56 @@ def main() -> None:
     del tok_t, mdl_t
     gc.collect()
 
-    # 6. LayoutLMv3 license verification
-    l_cfg = AutoConfig.from_pretrained(_local("microsoft/layoutlmv3-base"), local_files_only=offline)
-    layout_gov = {
-        "model_id": "microsoft/layoutlmv3-base",
-        "license": "cc-by-nc-sa-4.0",
-        "commercial_deployment_blocked": True,
-        "hidden_size": getattr(l_cfg, "hidden_size", None),
+    # 6. MIT-licensed LayoutLM Document QA OOD extraction benchmark (replaces NC layoutlmv3-base)
+    l_path = _local("impira/layoutlm-document-qa")
+    l_tok = AutoTokenizer.from_pretrained(l_path, local_files_only=True)
+    l_mdl = AutoModelForDocumentQuestionAnswering.from_pretrained(l_path, local_files_only=True)
+    l_mdl.eval()
+    ood_words = [
+        "Waiting", "Period", "for", "Suicide", "Clause", ":", "12", "months", "from", "risk", "commencement.",
+        "Free", "Look", "Window", ":", "30", "days", "for", "distance", "policies.",
+    ]
+    ood_boxes = [[40 + (i % 6) * 140, 80 + (i // 6) * 60, 150 + (i % 6) * 140, 120 + (i // 6) * 60] for i in range(len(ood_words))]
+    ood_cases = [
+        ("What is the suicide clause waiting period?", "12 months"),
+        ("What is the free look window?", "30 days"),
+    ]
+    l_hits = 0
+    l_lat: list[float] = []
+    for q_text, expected_sub in ood_cases:
+        q_ids = l_tok.encode(q_text, add_special_tokens=False)
+        enc = l_tok(ood_words, is_split_into_words=True, add_special_tokens=False)
+        w_ids = enc.word_ids()
+        in_ids = [l_tok.cls_token_id] + q_ids + [l_tok.sep_token_id] + enc["input_ids"] + [l_tok.sep_token_id]
+        bx = [[0, 0, 0, 0]] * (1 + len(q_ids) + 1) + [ood_boxes[w] if w is not None else [0, 0, 0, 0] for w in w_ids] + [[0, 0, 0, 0]]
+        ids_t = torch.tensor([in_ids], dtype=torch.long)
+        bx_t = torch.tensor([bx], dtype=torch.long)
+        t0 = time.perf_counter()
+        with torch.no_grad():
+            l_out = l_mdl(input_ids=ids_t, bbox=bx_t, attention_mask=torch.ones_like(ids_t))
+        l_lat.append((time.perf_counter() - t0) * 1000)
+        q_off = 1 + len(q_ids) + 1
+        c_end = q_off + len(enc["input_ids"])
+        s_i = int(torch.argmax(l_out.start_logits[0, q_off:c_end]).item()) + q_off
+        e_i = int(torch.argmax(l_out.end_logits[0, s_i:c_end]).item()) + s_i
+        ans = l_tok.decode(in_ids[s_i : e_i + 1], skip_special_tokens=True).strip()
+        if expected_sub.lower() in ans.lower():
+            l_hits += 1
+    layout_ood = {
+        "model_id": "impira/layoutlm-document-qa",
+        "license": "mit",
+        "commercial_ok": True,
+        "ood_samples": len(ood_cases),
+        "exact_substring_accuracy": round(l_hits / len(ood_cases), 4),
+        "mean_latency_ms": round(float(np.mean(l_lat)), 1),
+        "superseded_model_blocked": {
+            "model_id": "microsoft/layoutlmv3-base",
+            "license": "cc-by-nc-sa-4.0",
+            "commercial_deployment_blocked": True,
+        },
     }
+    del l_tok, l_mdl
+    gc.collect()
 
     report: dict[str, object] = {
         "evaluation_scope": "out_of_distribution_generalization_all_six_models",
@@ -271,7 +313,7 @@ def main() -> None:
             "bge_reranker_base": bge_ood,
             "bart_large_mnli": bart_ood,
             "flan_t5_base": flan_ood,
-            "layoutlmv3_base": layout_gov,
+            "layoutlm_document_qa": layout_ood,
         },
     }
     if REPORT_PATH.exists():
@@ -279,8 +321,8 @@ def main() -> None:
             prev = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
             if "langgraph_specialists" in prev:
                 report["langgraph_specialists"] = prev["langgraph_specialists"]
-        except Exception:  # noqa: BLE001
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"Skipping previous report merge: {exc}", file=sys.stderr)
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
