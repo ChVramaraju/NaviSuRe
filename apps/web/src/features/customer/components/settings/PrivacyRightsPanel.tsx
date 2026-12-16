@@ -56,6 +56,21 @@ const EXPORT_EXCLUDED_ITEMS = [
   "Advisor appointment records & follow-up notes",
 ] as const;
 
+const LIVE_EXPORT_INCLUDED_FIELDS = [
+  "exportedAt (ISO generation timestamp)",
+  'dataOrigin ("live_verified" provenance marker)',
+  "accountProfile (verified PostgreSQL user & locale preferences)",
+  "platformAcknowledged (terms & privacy boolean flag)",
+  "consents (8 ConsentPurpose statuses & audit timestamps)",
+  "financialRuns / policyAnalyses / appointments summaries",
+] as const;
+
+const LIVE_EXPORT_EXCLUDED_ITEMS = [
+  "Authentication credentials, passwords & session tokens",
+  "Private internal security logs & other users' data",
+  "Raw uploaded file binaries (downloaded via signed URLs)",
+] as const;
+
 export interface PrivacyRightsPanelProps {
   serviceModeOverride?: "mock" | "live";
   liveApiBaseUrlOverride?: string;
@@ -147,13 +162,19 @@ export function PrivacyRightsPanel({
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "navisure-local-preview-privacy-export.json";
+    const fileName =
+      effectiveServiceMode === "live"
+        ? "navisure-live-privacy-export.json"
+        : "navisure-local-preview-privacy-export.json";
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.URL.revokeObjectURL(url);
     setDownloadNotice(
-      "Downloaded navisure-local-preview-privacy-export.json (partial Local Preview session snapshot only).",
+      effectiveServiceMode === "live"
+        ? `Downloaded ${fileName} (live PostgreSQL DPDP export bundle).`
+        : `Downloaded ${fileName} (partial Local Preview session snapshot only).`,
     );
   };
 
@@ -239,10 +260,9 @@ export function PrivacyRightsPanel({
             {locale === "en" ? "Privacy & Data Rights" : m.settings.privacyTitle}
           </h1>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            Inspect active permissions, revoke optional consent purposes individually, inspect a
-            transparent partial Local Preview JSON export, or test deletion request safeguards.
-            Persistent audit logging and server deletion execute only once Stage 2 backend APIs are
-            connected.
+            {effectiveServiceMode === "live"
+              ? "Manage your PostgreSQL-enforced consent purposes individually, generate a live DPDP JSON data export, or submit a safeguarded account deletion request logged to WORM audit history."
+              : "Inspect active permissions, revoke optional consent purposes individually, inspect a transparent partial Local Preview JSON export, or test deletion request safeguards. Persistent audit logging and server deletion execute only once Stage 2 backend APIs are connected."}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1 text-xs">
@@ -253,9 +273,15 @@ export function PrivacyRightsPanel({
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border-interactive/75 bg-surface/90 px-3 py-1 font-medium text-muted-foreground">
               <span>{revokedCount} Revoked / Inactive</span>
             </span>
+            <span
+              data-testid="browser-voice-readiness-pill"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-700/35 bg-[var(--nsr-success-bg)]/70 px-3 py-1 font-medium text-[var(--nsr-success-text)]"
+            >
+              <span>Browser Multilingual Voice AI (Sarvam + Gemini): Available</span>
+            </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border-interactive/75 bg-surface/90 px-3 py-1 font-medium text-muted-foreground">
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{unavailableCount} Provider Unavailable</span>
+              <span>{unavailableCount} Telephony / External Provider Unavailable</span>
             </span>
           </div>
         </div>
@@ -276,8 +302,9 @@ export function PrivacyRightsPanel({
               Consent Ledger &amp; Revocation
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Granting or revoking optional purposes updates shared session state across Consent
-              Checklist and Dashboard immediately; permanent audit logs connect in Stage 2.
+              {effectiveServiceMode === "live"
+                ? "Granting or revoking optional purposes updates your PostgreSQL consent ledger across Consent Checklist, Dashboard, Financial Engine, and PolicyLens immediately."
+                : "Granting or revoking optional purposes updates shared session state across Consent Checklist and Dashboard immediately; permanent audit logs connect in Stage 2."}
             </p>
           </div>
           <Link
@@ -334,7 +361,13 @@ export function PrivacyRightsPanel({
                     <span>
                       Provider:{" "}
                       <strong className="font-medium text-foreground">
-                        {capability.allowed ? "Available in Workspace" : "Unverified / Unavailable"}
+                        {item.purpose === "ai_advisory"
+                          ? "Browser Voice AI (Sarvam + Gemini) & AI Gateway Ready"
+                          : capability.allowed
+                            ? "Available in Workspace"
+                            : item.purpose === "voice_calling"
+                              ? "PSTN Telephony Locked (Compliance Pending)"
+                              : "Unverified / Unavailable"}
                       </strong>
                     </span>
                     <span aria-hidden="true">·</span>
@@ -388,8 +421,10 @@ export function PrivacyRightsPanel({
               className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--nsr-primary)]"
             />
             <span>
-              <strong>Required Platform Acknowledgment:</strong> Confirm Local Preview / Privacy
-              boundaries before recording consent changes.
+              <strong>Required Platform Acknowledgment:</strong>{" "}
+              {effectiveServiceMode === "live"
+                ? "Confirm DPDP privacy & platform boundaries before recording consent changes."
+                : "Confirm Local Preview / Privacy boundaries before recording consent changes."}
             </span>
           </label>
 
@@ -448,23 +483,42 @@ export function PrivacyRightsPanel({
                   Privacy Data Export
                 </h2>
               </div>
-              <StatusBadge tone="warning">Partial Local Preview Session Snapshot</StatusBadge>
+              <StatusBadge tone={effectiveServiceMode === "live" ? "success" : "warning"}>
+                {effectiveServiceMode === "live"
+                  ? "Live DPDP Data Export"
+                  : "Partial Local Preview Session Snapshot"}
+              </StatusBadge>
             </div>
 
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Generates a structured JSON bundle from your current browser workspace session only.
-              This is strictly a <strong className="text-foreground">partial Local Preview session snapshot</strong>
-              — it is <strong>not</strong> a complete account-data export or live PostgreSQL archive.
+              {effectiveServiceMode === "live" ? (
+                <>
+                  Exports your verified PostgreSQL profile, consent history, financial runs, and
+                  PolicyLens analyses as a downloadable JSON bundle.
+                </>
+              ) : (
+                <>
+                  Generates a structured JSON bundle from your current browser workspace session only.
+                  This is strictly a{" "}
+                  <strong className="text-foreground">partial Local Preview session snapshot</strong>{" "}
+                  — it is <strong>not</strong> a complete account-data export or live PostgreSQL archive.
+                </>
+              )}
             </p>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-2xl border border-border bg-surface/85 p-3.5">
               <p className="text-[11px] font-semibold tracking-wide text-primary uppercase dark:text-accent">
-                Included in Preview Export
+                {effectiveServiceMode === "live"
+                  ? "Included in Live Export"
+                  : "Included in Preview Export"}
               </p>
               <ul className="mt-2 space-y-1 text-[11px] text-foreground/90">
-                {EXPORT_INCLUDED_FIELDS.map((field) => (
+                {(effectiveServiceMode === "live"
+                  ? LIVE_EXPORT_INCLUDED_FIELDS
+                  : EXPORT_INCLUDED_FIELDS
+                ).map((field) => (
                   <li key={field} className="flex items-start gap-1.5">
                     <span aria-hidden="true">•</span>
                     <span>{field}</span>
@@ -475,10 +529,15 @@ export function PrivacyRightsPanel({
 
             <div className="rounded-2xl border border-border bg-elevated/45 p-3.5">
               <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-                Excluded / Not Connected Yet
+                {effectiveServiceMode === "live"
+                  ? "Protected / Excluded from JSON"
+                  : "Excluded / Not Connected Yet"}
               </p>
               <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
-                {EXPORT_EXCLUDED_ITEMS.map((item) => (
+                {(effectiveServiceMode === "live"
+                  ? LIVE_EXPORT_EXCLUDED_ITEMS
+                  : EXPORT_EXCLUDED_ITEMS
+                ).map((item) => (
                   <li key={item} className="flex items-start gap-1.5">
                     <span aria-hidden="true">•</span>
                     <span>{item}</span>
@@ -545,7 +604,11 @@ export function PrivacyRightsPanel({
               <pre
                 tabIndex={0}
                 role="region"
-                aria-label="Formatted Local Preview JSON export output"
+                aria-label={
+                  effectiveServiceMode === "live"
+                    ? "Formatted Live DPDP JSON export output"
+                    : "Formatted Local Preview JSON export output"
+                }
                 data-testid="privacy-export-json-preview"
                 className="max-h-64 overflow-auto rounded-2xl border border-border bg-surface p-3.5 text-[11px] leading-relaxed text-foreground focus-visible:outline-2 focus-visible:outline-[var(--nsr-focus-ring)]"
               >
@@ -580,14 +643,28 @@ export function PrivacyRightsPanel({
             <div className="rounded-2xl border border-[var(--nsr-warning-text)]/30 bg-[var(--nsr-warning-bg)]/85 p-3.5 text-xs leading-relaxed text-[var(--nsr-warning-text)]">
               <p className="flex items-center gap-1.5 font-semibold">
                 <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Deletion Consequences &amp; Local Preview Boundary</span>
+                <span>
+                  {effectiveServiceMode === "live"
+                    ? "Deletion Consequences & Audit Retention"
+                    : "Deletion Consequences & Local Preview Boundary"}
+                </span>
               </p>
               <p className="mt-1">
-                Once Stage 2 backend deletion is active, submitting a verified deletion request
-                queues erasure of your profile, onboarding records, PolicyLens uploads, and
-                preferences subject to statutory audit retention rules. In{" "}
-                <strong>Local Preview (Mock Mode)</strong>, this workflow creates a simulated
-                reference only — <strong>no real account or database record is deleted</strong>.
+                {effectiveServiceMode === "live" ? (
+                  <>
+                    Submitting a verified deletion request records an auditable DPDP request in
+                    PostgreSQL and queues erasure of your profile, onboarding records, and
+                    PolicyLens uploads subject to statutory audit retention rules.
+                  </>
+                ) : (
+                  <>
+                    Once Stage 2 backend deletion is active, submitting a verified deletion request
+                    queues erasure of your profile, onboarding records, PolicyLens uploads, and
+                    preferences subject to statutory audit retention rules. In{" "}
+                    <strong>Local Preview (Mock Mode)</strong>, this workflow creates a simulated
+                    reference only — <strong>no real account or database record is deleted</strong>.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -624,7 +701,11 @@ export function PrivacyRightsPanel({
                 className="rounded-full"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Withdraw Simulated Deletion Request</span>
+                <span>
+                  {deletionMode === "saved_live"
+                    ? "Withdraw Deletion Request"
+                    : "Withdraw Simulated Deletion Request"}
+                </span>
               </Button>
             </div>
           ) : (
@@ -673,8 +754,9 @@ export function PrivacyRightsPanel({
                     htmlFor="deletion-ack-consequences"
                     className="cursor-pointer text-xs leading-relaxed text-foreground"
                   >
-                    I understand the erasure consequences in a live system and confirm this
-                    Local Preview test does not delete any external account.
+                    {effectiveServiceMode === "live"
+                      ? "I understand that submitting this verified request queues erasure of my account data subject to statutory audit retention rules."
+                      : "I understand the erasure consequences in a live system and confirm this Local Preview test does not delete any external account."}
                   </label>
                 </div>
                 {errors.acknowledgedConsequences ? (

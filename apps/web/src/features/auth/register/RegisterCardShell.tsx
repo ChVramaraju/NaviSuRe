@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useAppMessages } from "@/i18n/useAppMessages";
-import { isSupabaseConfigured } from "@/lib/supabase/client";
+import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { getServiceMode } from "@/services/service-provider";
 import { normalizeMobileNumber, registerAccountStepSchema, evaluatePasswordRequirements, type RegisterAccountStepValues } from "./registerAccountSchema";
 import {
@@ -49,6 +49,7 @@ interface RegistrationFlowState {
   verificationRequestResult: OtpRequestResult | null;
   verificationCompleted: boolean;
   verificationMode: VerificationStatusMode | null;
+  verificationProof: string | null;
   consentAccepted: boolean;
   registrationCompleted: boolean;
   completionResult: Extract<RegistrationCompletionResult, { ok: true }> | null;
@@ -61,6 +62,7 @@ const INITIAL_FLOW_STATE: RegistrationFlowState = {
   verificationRequestResult: null,
   verificationCompleted: false,
   verificationMode: null,
+  verificationProof: null,
   consentAccepted: false,
   registrationCompleted: false,
   completionResult: null,
@@ -85,10 +87,41 @@ export function RegisterCardShell() {
   const [showPassword, setShowPassword] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [completionError, setCompletionError] = useState<string | null>(null);
   const [flowState, setFlowState] = useState<RegistrationFlowState>(INITIAL_FLOW_STATE);
   const supabaseLive = getServiceMode() === "live" && isSupabaseConfigured();
+
+  const handleGoogleRegistration = async () => {
+    setSubmitError(null);
+    if (!supabaseLive) {
+      setSubmitError(
+        "Google OAuth registration requires live Supabase credentials (NEXT_PUBLIC_SERVICE_MODE=live). Continue via the email registration steps below for Local Preview.",
+      );
+      return;
+    }
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) {
+      setSubmitError("Authentication browser client is unavailable.");
+      return;
+    }
+    setOauthBusy(true);
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo:
+          typeof window !== "undefined"
+            ? `${window.location.origin}/auth/callback?next=/onboarding/consent`
+            : undefined,
+        queryParams: { prompt: "select_account" },
+      },
+    });
+    setOauthBusy(false);
+    if (error) {
+      setSubmitError(error.message || "Google sign-up could not be initiated. Please retry.");
+    }
+  };
 
   const form = useForm<RegisterAccountStepValues>({
     resolver: zodResolver(registerAccountStepSchema),
@@ -128,6 +161,7 @@ export function RegisterCardShell() {
         fullName: values.fullName.trim(),
         contactChannel: values.contactChannel,
         destination,
+        preferredLocale: locale,
       });
 
       setFlowState({
@@ -142,6 +176,7 @@ export function RegisterCardShell() {
         verificationRequestResult: reqResult,
         verificationCompleted: false,
         verificationMode: null,
+        verificationProof: null,
         consentAccepted: false,
         registrationCompleted: false,
         completionResult: null,
@@ -168,6 +203,7 @@ export function RegisterCardShell() {
       fullName: account.fullName,
       contactChannel: account.contactChannel,
       destination: account.destination,
+      preferredLocale: locale,
     });
     setFlowState((prev) => ({
       ...prev,
@@ -193,6 +229,7 @@ export function RegisterCardShell() {
         currentStep: 3,
         verificationCompleted: true,
         verificationMode: "live_provider",
+        verificationProof: res.verificationProof ?? null,
       }));
       return { ok: true };
     }
@@ -205,6 +242,7 @@ export function RegisterCardShell() {
       currentStep: 3,
       verificationCompleted: false,
       verificationMode: "simulated_preview",
+      verificationProof: null,
       consentAccepted: false,
     }));
   };
@@ -215,6 +253,7 @@ export function RegisterCardShell() {
       currentStep: 1,
       verificationCompleted: false,
       verificationMode: null,
+      verificationProof: null,
       consentAccepted: false,
     }));
   };
@@ -242,6 +281,7 @@ export function RegisterCardShell() {
         destination: account.destination,
         password: account.password,
         preferredLocale: locale,
+        verificationProof: flowState.verificationProof ?? undefined,
         verificationMode: flowState.verificationMode ?? "simulated_preview",
         consentAccepted: true,
       });
@@ -380,6 +420,50 @@ export function RegisterCardShell() {
       <CardContent className="space-y-4">
         {flowState.currentStep === 1 ? (
           <>
+            {/* Prominent Google Registration CTA (Step 1) */}
+            <div className="space-y-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                disabled={oauthBusy}
+                onClick={handleGoogleRegistration}
+                data-testid="register-google-cta"
+                className="w-full border-[#8E7977]/65 bg-surface/95 font-medium shadow-xs hover:border-primary/60 hover:bg-elevated dark:border-border-interactive dark:bg-surface dark:hover:border-accent/60"
+              >
+                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.04 3l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.48 0-.72-.06-1.4-.18-2.06H12z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.66 0-4.91-1.8-5.72-4.21H2.87v2.64C4.55 19.72 8 22 12 22z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M6.28 13.74A5.95 5.95 0 0 1 5.97 12c0-.61.11-1.2.31-1.74V7.62H2.87A9.97 9.97 0 0 0 2 12c0 1.61.39 3.13 1.07 4.38l3.21-2.64z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2 8 2 4.55 4.28 2.87 7.62l3.41 2.64C7.09 7.85 9.34 6.05 12 6.05z"
+                  />
+                </svg>
+                <span>{oauthBusy ? "Connecting to Google..." : "Continue with Google"}</span>
+              </Button>
+              <p className="text-center text-[11px] text-muted-foreground">
+                First-time Google users review Privacy &amp; Terms consent before advisory access.
+              </p>
+            </div>
+
+            <div className="relative flex items-center py-0.5">
+              <span className="h-px flex-1 bg-border" />
+              <span className="px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                or register with email
+              </span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+
             <form
               noValidate
               onSubmit={form.handleSubmit(handleAccountSubmit)}

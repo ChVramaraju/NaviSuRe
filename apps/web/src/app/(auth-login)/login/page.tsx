@@ -7,6 +7,16 @@ export const metadata: Metadata = {
     "Sign in to NaviSuRe to continue your family financial protection needs discovery, PolicyLens document analysis, and advisor appointments.",
 };
 
-export default function LoginPage() {
-  return <LoginExperience />;
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ auth_error?: string; next?: string }>;
+}) {
+  const params = await searchParams;
+  return (
+    <LoginExperience
+      initialAuthError={params.auth_error ?? null}
+      initialNextPath={params.next ?? null}
+    />
+  );
 }

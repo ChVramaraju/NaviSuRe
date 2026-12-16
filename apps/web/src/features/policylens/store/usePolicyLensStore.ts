@@ -6,6 +6,7 @@ import type {
   PolicyClaimVerification,
   PolicyLensDocumentAnalysis,
 } from "@navisure/shared-types";
+import { getServiceMode } from "@/services/service-provider";
 import type {
   PolicyComparisonMatrix,
   PolicyHumanReviewReceipt,
@@ -38,6 +39,24 @@ function createInitialFeedbackMap(): Record<PolicyLensCapabilityKey, PolicyLensC
 }
 
 const SYNTHETIC_BASELINE_IDS = new Set(SYNTHETIC_POLICYLENS_ANALYSES.map((a) => a.analysisId));
+
+function getInitialPolicyLensAnalyses(): PolicyLensDocumentAnalysis[] {
+  return getServiceMode() === "live"
+    ? []
+    : SYNTHETIC_POLICYLENS_ANALYSES.map((item) => ({ ...item }));
+}
+
+function getInitialActiveAnalysisId(): string | null {
+  return getServiceMode() === "live"
+    ? null
+    : (SYNTHETIC_POLICYLENS_ANALYSES[0]?.analysisId ?? null);
+}
+
+function getInitialComparisonPair(): [string, string] | null {
+  return getServiceMode() === "live"
+    ? null
+    : ["syn-policylens-001", "syn-policylens-003"];
+}
 
 interface PolicyLensState {
   analyses: PolicyLensDocumentAnalysis[];
@@ -84,10 +103,10 @@ interface PolicyLensState {
 }
 
 export const usePolicyLensStore = create<PolicyLensState>((set, get) => ({
-  analyses: SYNTHETIC_POLICYLENS_ANALYSES.map((item) => ({ ...item })),
-  activeAnalysisId: SYNTHETIC_POLICYLENS_ANALYSES[0]?.analysisId ?? null,
+  analyses: getInitialPolicyLensAnalyses(),
+  activeAnalysisId: getInitialActiveAnalysisId(),
   uploadJobs: [],
-  comparisonPairIds: ["syn-policylens-001", "syn-policylens-003"],
+  comparisonPairIds: getInitialComparisonPair(),
   comparisonMatrix: null,
   humanReviewReceipts: [],
   capabilityFeedback: createInitialFeedbackMap(),
@@ -263,7 +282,7 @@ export const usePolicyLensStore = create<PolicyLensState>((set, get) => ({
     const guards = evaluatePolicyLensConsentGuards(consents);
 
     if (!guards.uploadAndExtractionAllowed) {
-      const resetFixtures = SYNTHETIC_POLICYLENS_ANALYSES.map((item) => ({ ...item }));
+      const resetFixtures = getInitialPolicyLensAnalyses();
       set((state) => ({
         uploadJobs: [],
         analyses: resetFixtures,
@@ -308,10 +327,10 @@ export const usePolicyLensStore = create<PolicyLensState>((set, get) => ({
 
   resetPolicyLensStore: () =>
     set({
-      analyses: SYNTHETIC_POLICYLENS_ANALYSES.map((item) => ({ ...item })),
-      activeAnalysisId: SYNTHETIC_POLICYLENS_ANALYSES[0]?.analysisId ?? null,
+      analyses: getInitialPolicyLensAnalyses(),
+      activeAnalysisId: getInitialActiveAnalysisId(),
       uploadJobs: [],
-      comparisonPairIds: ["syn-policylens-001", "syn-policylens-003"],
+      comparisonPairIds: getInitialComparisonPair(),
       comparisonMatrix: null,
       humanReviewReceipts: [],
       capabilityFeedback: createInitialFeedbackMap(),

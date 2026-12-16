@@ -30,6 +30,7 @@ import { ThemeToggle } from "@/components/navigation/theme-toggle";
 import { BrandEmblem } from "@/components/shared/brand-emblem";
 import type {
   AuthSession,
+  ConsentRecord,
   CustomerDiscoveryProfile,
   NotificationPreferences,
   VoiceProviderStatus,
@@ -37,6 +38,7 @@ import type {
 import type { SyntheticCustomerActivityItem } from "@/services/mock-data";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
+import { useLiveCustomerSessionSync } from "../hooks/useLiveCustomerSessionSync";
 import { useCustomerWorkspaceStore } from "../store/useCustomerWorkspaceStore";
 import type { FeaturePreviewTopic } from "./FeaturePreviewModal";
 import { CustomerGlobalSearchModal } from "./CustomerGlobalSearchModal";
@@ -153,7 +155,8 @@ export interface CustomerWorkspaceShellProps {
   children: ReactNode;
   serviceMode: "mock" | "live";
   session: AuthSession | null;
-  syntheticProfile: CustomerDiscoveryProfile;
+  syntheticProfile: CustomerDiscoveryProfile | null;
+  initialConsents?: ConsentRecord[];
   notificationPrefs: NotificationPreferences;
   voiceStatus: VoiceProviderStatus;
   syntheticActivity: SyntheticCustomerActivityItem[];
@@ -242,6 +245,8 @@ export function CustomerWorkspaceShell({
   children,
   serviceMode,
   session,
+  syntheticProfile,
+  initialConsents,
   notificationPrefs,
   voiceStatus,
   syntheticActivity,
@@ -250,6 +255,13 @@ export function CustomerWorkspaceShell({
   const { m } = useAppMessages();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+
+  const { activeSession } = useLiveCustomerSessionSync({
+    serviceMode,
+    ssrSession: session,
+    initialConsents,
+    initialProfile: syntheticProfile,
+  });
 
   const primarySidebarLinks: SidebarNavEntry[] = PRIMARY_SIDEBAR_LINKS.map((item) => {
     const labelMap: Record<string, string> = {
@@ -289,13 +301,17 @@ export function CustomerWorkspaceShell({
   const workspaceProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
   const workspaceOrigin = useCustomerWorkspaceStore((s) => s.accountProfileOrigin);
 
-  const displayName = session?.fullName
-    ? session.fullName
-    : onboardingName.status === "known" && onboardingName.value
-      ? onboardingName.value
-      : workspaceOrigin === "local_preview_edited"
-        ? workspaceProfile.fullName
-        : "Aarav Sharma";
+  const displayName = activeSession?.fullName
+    ? activeSession.fullName
+    : activeSession?.email
+      ? activeSession.email.split("@")[0] || "Customer"
+      : onboardingName.status === "known" && onboardingName.value
+        ? onboardingName.value
+        : workspaceOrigin === "local_preview_edited" || workspaceOrigin === "live_verified"
+          ? workspaceProfile.fullName
+          : serviceMode === "live"
+            ? "Customer"
+            : "Aarav Sharma";
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -542,6 +558,7 @@ export function CustomerWorkspaceShell({
               <ThemeToggle />
               <TopBarPopovers
                 serviceMode={serviceMode}
+                session={activeSession}
                 displayName={displayName}
                 notificationPrefs={notificationPrefs}
                 voiceStatus={voiceStatus}
@@ -564,11 +581,16 @@ export function CustomerWorkspaceShell({
               <span className="inline-flex items-center gap-1.5">
                 <Lock className="h-3 w-3 text-primary dark:text-accent" aria-hidden="true" />
                 <span>
-                  NaviSuRe · Team SyNtRax · BFSI-02 · {serviceMode.toUpperCase()} MODE (14 synthetic
-                  products, 200 synthetic profiles, 15 synthetic advisors)
+                  {serviceMode === "live"
+                    ? "NaviSuRe · Team SyNtRax · BFSI-02 · LIVE MODE (Authenticated Session · PostgreSQL Identity Active)"
+                    : "NaviSuRe · Team SyNtRax · BFSI-02 · MOCK MODE (14 synthetic products, 200 synthetic profiles, 15 synthetic advisors)"}
                 </span>
               </span>
-              <span>WCAG 2.2 AA Target · No Live Financial Engine or Database Active</span>
+              <span>
+                {serviceMode === "live"
+                  ? "WCAG 2.2 AA Target · Live Identity & Consent Active"
+                  : "WCAG 2.2 AA Target · No Live Financial Engine or Database Active"}
+              </span>
             </div>
           </footer>
         </div>

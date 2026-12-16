@@ -465,5 +465,30 @@
     "auditScopeNotice": "Session Preview Audit Log (`local_preview_session_only`). Production immutable WORM database logs activate in Stage 2/10.",
     "syntheticBannerNotice": "Local Preview governs 14 synthetic products, 15 synthetic advisors, 200 PII-scrubbed customer summaries, and 6 `not_deployed` HF model entries.",
     "notDeployedBadge": "Not Deployed (Honest Registry)"
+  },
+  "voiceUi": {
+    "micStart": "Start voice input",
+    "micStop": "Stop & transcribe",
+    "stopSpeaking": "Stop speaking",
+    "replayAudio": "Replay audio",
+    "handsFreeLabel": "Hands-free auto-stop",
+    "autoSpeakLabel": "Auto-speak replies",
+    "listeningPrompt": "Listening carefully... speak naturally",
+    "processingSpeech": "Transcribing speech...",
+    "speakingReply": "Speaking response...",
+    "interruptedStatus": "Speech interrupted",
+    "languageSwitchNotice": "Detected different spoken language",
+    "switchLanguageCta": "Switch language",
+    "keepLanguageCta": "Keep current",
+    "permissionDenied": "Microphone permission was denied. Allow mic access or type your message below.",
+    "micUnavailable": "Microphone recording is unavailable in this browser.",
+    "consentRequired": "Grant AI Advisory consent in Privacy & Consent to enable multilingual voice.",
+    "rateLimited": "Voice service rate limit reached. Please wait a moment and try again.",
+    "providerUnavailable": "Live voice gateway could not be reached right now.",
+    "liveVoiceBadge": "Live Multilingual Voice",
+    "mockVoiceBadge": "Local Preview Voice",
+    "fallbackUsedNote": "Backup voice provider used",
+    "transcriptPreviewLabel": "Transcript preview (edit before sending)",
+    "editTranscriptHint": "Edit words if needed, then press Send."
   }
 }

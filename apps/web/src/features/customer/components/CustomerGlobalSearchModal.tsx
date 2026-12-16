@@ -3,8 +3,12 @@
 import { ArrowRight, BookOpen, Compass, FileSearch, Search, Users, X } from "lucide-react";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useAdvisorConnectionStore } from "@/features/advisor-connection/store/useAdvisorConnectionStore";
+import { useInsuranceDiscoveryStore } from "@/features/insurance-discovery/store/useInsuranceDiscoveryStore";
+import { usePolicyLensStore } from "@/features/policylens/store/usePolicyLensStore";
 import { SYNTHETIC_POLICYLENS_ANALYSES } from "@/features/policylens/model/syntheticPolicyFixtures";
 import { SYNTHETIC_ADVISORS, SYNTHETIC_PRODUCTS } from "@/services/mock-data";
+import { getServiceMode } from "@/services/service-provider";
 import { CUSTOMER_PORTAL_NAV } from "../config/customerNavigation";
 
 interface SearchHit {
@@ -59,21 +63,35 @@ export function CustomerGlobalSearchModal({
       }
     }
 
+    const serviceMode = getServiceMode();
+    const searchableProducts =
+      serviceMode === "live"
+        ? useInsuranceDiscoveryStore.getState().products
+        : SYNTHETIC_PRODUCTS;
+    const searchableAnalyses =
+      serviceMode === "live"
+        ? usePolicyLensStore.getState().analyses
+        : SYNTHETIC_POLICYLENS_ANALYSES;
+    const searchableAdvisors =
+      serviceMode === "live"
+        ? useAdvisorConnectionStore.getState().advisors
+        : SYNTHETIC_ADVISORS;
+
     if (q.length >= 2) {
-      for (const product of SYNTHETIC_PRODUCTS) {
+      for (const product of searchableProducts) {
         const hay = `${product.productName} ${product.insurerName} ${product.category}`.toLowerCase();
         if (hay.includes(q)) {
           hits.push({
             id: `prod-${product.productId}`,
             kind: "Product",
             title: product.productName,
-            subtitle: `${product.insurerName} · Synthetic Demo`,
+            subtitle: `${product.insurerName} · ${serviceMode === "live" ? "Live Catalog" : "Synthetic Demo"}`,
             href: `/products?plan=${product.productId}`,
           });
         }
       }
 
-      for (const doc of SYNTHETIC_POLICYLENS_ANALYSES) {
+      for (const doc of searchableAnalyses) {
         if (doc.fileName.toLowerCase().includes(q)) {
           hits.push({
             id: `doc-${doc.analysisId}`,
@@ -85,7 +103,7 @@ export function CustomerGlobalSearchModal({
         }
       }
 
-      for (const adv of SYNTHETIC_ADVISORS) {
+      for (const adv of searchableAdvisors) {
         const hay = `${adv.fullName} ${adv.specializations.join(" ")} ${adv.languages.join(" ")}`.toLowerCase();
         if (hay.includes(q)) {
           hits.push({

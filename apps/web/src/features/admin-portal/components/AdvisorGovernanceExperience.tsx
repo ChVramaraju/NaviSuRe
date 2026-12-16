@@ -21,13 +21,22 @@ export function AdvisorGovernanceExperience() {
   const [modalRequest, setModalRequest] = useState<AdminHighRiskModalRequest | null>(null);
 
   const personaMode = useAdminPortalStore((s) => s.personaMode);
+  const liveSessionRole = useAdminPortalStore((s) => s.liveSessionRole);
+  const liveActorId = useAdminPortalStore((s) => s.liveActorId);
+  const liveActorName = useAdminPortalStore((s) => s.liveActorName);
   const advisors = useAdminPortalStore((s) => s.advisors);
   const toggleAdvisorChecklistReviewed = useAdminPortalStore(
     (s) => s.toggleAdvisorChecklistReviewed,
   );
   const transitionAdvisorStatus = useAdminPortalStore((s) => s.transitionAdvisorStatus);
 
-  const access = resolveAdminPortalAccess({ serviceMode: getServiceMode(), personaMode });
+  const access = resolveAdminPortalAccess({
+    serviceMode: getServiceMode(),
+    personaMode,
+    liveSessionRole,
+    liveActorId,
+    liveActorName,
+  });
   const isPlatformAdmin = access.allowed && access.role === "admin";
 
   const filtered = useMemo(() => {

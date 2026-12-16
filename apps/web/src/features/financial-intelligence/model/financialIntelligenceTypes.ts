@@ -76,8 +76,11 @@ export interface FinancialConsentGuardResult {
 }
 
 export interface HydratedCustomerEngineDraft {
-  sourceOrigin: "session_onboarding" | "synthetic_baseline_fixture";
-  sourceLabel: "Confirmed / In-Session Onboarding" | "Synthetic Baseline Fixture";
+  sourceOrigin: "session_onboarding" | "synthetic_baseline_fixture" | "live_empty_profile";
+  sourceLabel:
+    | "Confirmed / In-Session Onboarding"
+    | "Synthetic Baseline Fixture"
+    | "Onboarding Needed (No Profile Yet)";
   onboardingAddressedCount: number;
   onboardingTotalCount: number;
   customerConfirmedOnboarding: boolean;
@@ -220,7 +223,11 @@ export type FinancialEngineServiceResult<T> =
       mode: "consent_paused" | "failed" | "validation_error";
       message: string;
       statusCode?: number;
-      recoveryRoute?: "/settings/privacy" | "/onboarding/consent" | "/onboarding";
+      recoveryRoute?:
+        | "/settings/privacy"
+        | "/onboarding/consent"
+        | "/onboarding"
+        | "/needs-analysis";
     };
 
 export interface FinancialAdapterCallOptions {

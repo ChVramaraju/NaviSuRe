@@ -15,11 +15,12 @@ import {
 } from "lucide-react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AppointmentRecord, AvailabilitySlot } from "@navisure/shared-types";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/DiscoveryHeroBanner";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import type {
   AdvisorConnectionStatus,
   AppointmentMeetingMode,
@@ -91,11 +92,18 @@ export function AppointmentsExperience({ serviceMode }: AppointmentsExperiencePr
     conflictAlert,
     lastError,
     lastBookingNotice,
+    hydrateLiveAdvisorConnection,
     clearAlerts,
     rescheduleAppointment,
     cancelAppointment,
     updateAppointmentFollowUp,
   } = useAdvisorConnectionStore();
+
+  useEffect(() => {
+    if (serviceMode === "live") {
+      void hydrateLiveAdvisorConnection();
+    }
+  }, [serviceMode, hydrateLiveAdvisorConnection]);
 
   const [tab, setTab] = useState<AppointmentTab>("all");
   const [rescheduleTargetId, setRescheduleTargetId] = useState<string | null>(null);
@@ -146,7 +154,7 @@ export function AppointmentsExperience({ serviceMode }: AppointmentsExperiencePr
       simulateConflict409: simulateReschedule409,
       options: {
         serviceMode,
-        liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+        liveApiBaseUrl: getLiveApiBaseUrl(),
       },
     });
     if (ok) {
@@ -385,30 +393,38 @@ export function AppointmentsExperience({ serviceMode }: AppointmentsExperiencePr
                 {/* Pre-Meeting / Follow-up Note Editor & Simulated Advisor Status */}
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-muted-foreground">Simulate Advisor Status (Local Preview):</span>
-                    {(
-                      [
-                        { status: "advisor_accepted", label: "Accepted" },
-                        { status: "alternative_suggested", label: "Alt Suggested" },
-                        { status: "advisor_declined", label: "Declined" },
-                        { status: "completed", label: "Completed" },
-                      ] as const
-                    ).map((sim) => (
-                      <button
-                        key={sim.status}
-                        type="button"
-                        onClick={() =>
-                          updateAppointmentFollowUp({
-                            appointmentId: appt.appointmentId,
-                            simulateConnectionStatus: sim.status,
-                          })
-                        }
-                        data-testid={`sim-status-${appt.appointmentId}-${sim.status}`}
-                        className="rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-foreground hover:border-primary"
-                      >
-                        {sim.label}
-                      </button>
-                    ))}
+                    {serviceMode === "mock" ? (
+                      <>
+                        <span className="text-muted-foreground">Simulate Advisor Status (Local Preview):</span>
+                        {(
+                          [
+                            { status: "advisor_accepted", label: "Accepted" },
+                            { status: "alternative_suggested", label: "Alt Suggested" },
+                            { status: "advisor_declined", label: "Declined" },
+                            { status: "completed", label: "Completed" },
+                          ] as const
+                        ).map((sim) => (
+                          <button
+                            key={sim.status}
+                            type="button"
+                            onClick={() =>
+                              updateAppointmentFollowUp({
+                                appointmentId: appt.appointmentId,
+                                simulateConnectionStatus: sim.status,
+                              })
+                            }
+                            data-testid={`sim-status-${appt.appointmentId}-${sim.status}`}
+                            className="rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-medium text-foreground hover:border-primary"
+                          >
+                            {sim.label}
+                          </button>
+                        ))}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        Managed via live Advisor Portal workflow (`/advisor/appointments`).
+                      </span>
+                    )}
                   </div>
 
                   <Button

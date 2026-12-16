@@ -25,6 +25,7 @@ import {
   CATEGORY_EDITORIAL_MAP,
   formatDiscoveryCompactInr,
   formatDiscoveryInr,
+  sanitizeDiscoveryCopy,
 } from "../utils/formatDiscoveryDisplay";
 
 export interface ProductDossierSheetProps {
@@ -96,7 +97,17 @@ export function ProductDossierSheet({
             >
               {product.productName}
             </h2>
-            <p className="text-xs font-medium text-muted-foreground">{product.insurerName}</p>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
+              <span>{product.insurerName}</span>
+              {product.uin && (
+                <span className="rounded border border-border bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground">
+                  UIN: {product.uin}
+                </span>
+              )}
+              {product.productType && (
+                <span className="text-[11px] text-muted-foreground">· {product.productType}</span>
+              )}
+            </div>
           </div>
 
           <button
@@ -124,8 +135,14 @@ export function ProductDossierSheet({
             <div>
               <dt className="text-[11px] font-medium text-muted-foreground">Indicative Annual</dt>
               <dd className="mt-1 font-display text-lg font-medium text-foreground">
-                {formatDiscoveryInr(product.overlay.indicativeAnnualPremiumInr)}
-                <span className="font-sans text-[11px] text-muted-foreground">/yr</span>
+                {product.overlay.indicativeAnnualPremiumInr !== null ? (
+                  <>
+                    {formatDiscoveryInr(product.overlay.indicativeAnnualPremiumInr)}
+                    <span className="font-sans text-[11px] text-muted-foreground">/yr</span>
+                  </>
+                ) : (
+                  <span className="font-sans text-xs">Unavailable (Quote Required)</span>
+                )}
               </dd>
             </div>
             <div>
@@ -197,6 +214,24 @@ export function ProductDossierSheet({
             </h3>
             <dl className="grid gap-3 sm:grid-cols-2 text-xs">
               <div className="rounded-xl border border-border/70 bg-surface/80 p-3">
+                <dt className="text-muted-foreground">UIN &amp; Max Maturity Age</dt>
+                <dd className="mt-1 font-semibold text-foreground">
+                  {product.uin ?? "Pending UIN"} ·{" "}
+                  {product.maxMaturityAge ? `Maturity up to ${product.maxMaturityAge} yrs` : "Standard Maturity"}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-border/70 bg-surface/80 p-3">
+                <dt className="text-muted-foreground">Payment Options &amp; Frequencies</dt>
+                <dd className="mt-1 font-semibold text-foreground">
+                  {(product.premiumPaymentOptions?.length
+                    ? product.premiumPaymentOptions.join(" / ")
+                    : product.premiumPaymentTermSummary) ?? "Refer brochure"}{" "}
+                  {product.premiumPaymentFrequencies?.length
+                    ? `(${product.premiumPaymentFrequencies.join(", ")})`
+                    : ""}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-border/70 bg-surface/80 p-3">
                 <dt className="text-muted-foreground">Claim Settlement Ratio</dt>
                 <dd className="mt-1 font-semibold text-foreground">
                   {product.overlay.claimSettlementRatioPercent !== null
@@ -210,20 +245,98 @@ export function ProductDossierSheet({
                   {product.overlay.solvencyRatioNote ?? "Unknown / Not Verified"}
                 </dd>
               </div>
+              {product.deathBenefitSummary && (
+                <div className="rounded-xl border border-border/70 bg-surface/80 p-3 sm:col-span-2">
+                  <dt className="text-muted-foreground">Death &amp; Maturity Benefit Summary</dt>
+                  <dd className="mt-1 leading-relaxed text-foreground">
+                    {sanitizeDiscoveryCopy(product.deathBenefitSummary)}
+                    {product.maturityBenefitSummary
+                      ? ` · Maturity: ${sanitizeDiscoveryCopy(product.maturityBenefitSummary)}`
+                      : ""}
+                  </dd>
+                </div>
+              )}
               <div className="rounded-xl border border-border/70 bg-surface/80 p-3 sm:col-span-2">
-                <dt className="text-muted-foreground">Waiting Period &amp; Suicide Exclusion</dt>
+                <dt className="text-muted-foreground">Grace Period, Revival &amp; Tax Information</dt>
                 <dd className="mt-1 leading-relaxed text-foreground">
-                  {product.overlay.waitingPeriodSummary}
+                  {product.gracePeriodSummary ?? product.overlay.waitingPeriodSummary}
+                  {product.revivalConditions ? ` · Revival: ${product.revivalConditions}` : ""}
+                  {product.taxInformation ? ` · Tax: ${product.taxInformation}` : ""}
                 </dd>
               </div>
               <div className="rounded-xl border border-border/70 bg-surface/80 p-3 sm:col-span-2">
-                <dt className="text-muted-foreground">Riders &amp; Surrender / Paid-Up Rule</dt>
+                <dt className="text-muted-foreground">Riders, Surrender &amp; Policy Loan Terms</dt>
                 <dd className="mt-1 leading-relaxed text-foreground">
                   {product.overlay.riderOptionsSummary} —{" "}
                   {product.overlay.surrenderOrPaidUpNote ?? "Unknown / Not Verified"}
+                  {product.loanProvisions ? ` · Policy Loan: ${product.loanProvisions}` : ""}
                 </dd>
               </div>
+              {(product.brochureUrl || product.policyWordingUrl || product.pidUrl) && (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-surface/80 p-3 sm:col-span-2">
+                  <span className="text-muted-foreground font-medium">Official Insurer Documents:</span>
+                  {product.brochureUrl && (
+                    <a
+                      href={product.brochureUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline dark:text-accent"
+                    >
+                      Official Brochure PDF
+                    </a>
+                  )}
+                  {product.policyWordingUrl && (
+                    <a
+                      href={product.policyWordingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline dark:text-accent"
+                    >
+                      Policy Wording PDF
+                    </a>
+                  )}
+                  {product.pidUrl && (
+                    <a
+                      href={product.pidUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline dark:text-accent"
+                    >
+                      Customer Info Sheet (CIS)
+                    </a>
+                  )}
+                </div>
+              )}
             </dl>
+            {product.fieldEvidence && product.fieldEvidence.length > 0 && (
+              <div className="space-y-1.5 border-t border-border/60 pt-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground">
+                  Verified Field-Level Brochure Citations ({product.fieldEvidence.filter((e) => e.extractedValueText).length} attributes)
+                </p>
+                <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                  {product.fieldEvidence
+                    .filter((ev) => ev.extractedValueText)
+                    .slice(0, 8)
+                    .map((ev, idx) => (
+                      <div key={`${ev.fieldKey}-${idx}`} className="rounded-lg border border-border/60 bg-surface/60 p-2 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <code className="font-semibold text-foreground">{ev.fieldKey}</code>
+                          <span className="text-muted-foreground">
+                            {ev.documentName}
+                            {ev.pageNumber ? ` · p.${ev.pageNumber}` : ""}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-foreground">{ev.extractedValueText}</p>
+                        {ev.supportingText && (
+                          <p className="mt-0.5 line-clamp-2 italic text-muted-foreground">
+                            &ldquo;{ev.supportingText}&rdquo;
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Benefits & Key Exclusions Side-by-Side */}
@@ -237,7 +350,7 @@ export function ProductDossierSheet({
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--nsr-success-text)]"
                       aria-hidden="true"
                     />
-                    <span>{benefit}</span>
+                    <span>{sanitizeDiscoveryCopy(benefit)}</span>
                   </li>
                 ))}
               </ul>

@@ -2,8 +2,10 @@
 
 import { create } from "zustand";
 import type {
+  AuthSession,
   ConsentPurpose,
   ConsentRecord,
+  CustomerDiscoveryProfile,
   NotificationPreferences,
   VoiceProviderStatus,
 } from "@navisure/shared-types";
@@ -58,7 +60,8 @@ function createInitialConsents(capabilities: WorkspaceCapabilities): ConsentReco
 
 interface CustomerWorkspaceState {
   accountProfile: CustomerAccountProfileInput;
-  accountProfileOrigin: "synthetic_demo" | "local_preview_edited";
+  accountProfileOrigin: "synthetic_demo" | "local_preview_edited" | "live_verified";
+  hydratedUserId: string | null;
   accountSaveStatus: MutationFeedbackStatus;
   accountSaveMessage: string | null;
   accountLastUpdatedAt: string | null;
@@ -93,12 +96,20 @@ interface CustomerWorkspaceState {
     options?: AdapterOptions,
   ) => Promise<void>;
   withdrawSimulatedDeletion: () => void;
+  hydrateLiveSession: (params: {
+    session: AuthSession;
+    profile?: CustomerDiscoveryProfile | null;
+    consents?: ConsentRecord[];
+    capabilities?: WorkspaceCapabilities;
+  }) => void;
+  clearLiveSession: () => void;
   resetCustomerWorkspace: () => void;
 }
 
 export const useCustomerWorkspaceStore = create<CustomerWorkspaceState>((set, get) => ({
   accountProfile: { ...DEFAULT_ACCOUNT_PROFILE },
   accountProfileOrigin: "synthetic_demo",
+  hydratedUserId: null,
   accountSaveStatus: "idle",
   accountSaveMessage: null,
   accountLastUpdatedAt: null,
@@ -156,7 +167,8 @@ export const useCustomerWorkspaceStore = create<CustomerWorkspaceState>((set, ge
     if (res.ok && res.data) {
       set({
         accountProfile: res.data,
-        accountProfileOrigin: "local_preview_edited",
+        accountProfileOrigin:
+          res.mode === "saved_live" ? "live_verified" : "local_preview_edited",
         accountSaveStatus: "saved",
         accountSaveMessage: res.message,
         accountLastUpdatedAt: res.updatedAt,
@@ -265,8 +277,66 @@ export const useCustomerWorkspaceStore = create<CustomerWorkspaceState>((set, ge
       deletionReferenceId: null,
     }),
 
+  hydrateLiveSession: ({ session, profile, consents, capabilities }) =>
+    set((state) => {
+      const effectiveCapabilities = capabilities ?? state.capabilities;
+      const sanitizedConsents =
+        consents !== undefined
+          ? sanitizeConsentsForCapabilities(consents, effectiveCapabilities)
+          : state.hydratedUserId === session.userId
+            ? state.consents
+            : [];
+      return {
+        hydratedUserId: session.userId,
+        accountProfile: {
+          fullName: session.fullName,
+          cityAndLocation: session.cityBand ?? "",
+          occupation: profile?.occupation ?? "",
+          employmentStatus: profile?.employmentStatus ?? "other",
+          retirementAge: profile?.retirementAge ?? 60,
+          preferredPolicyDurationYears: profile?.preferredPolicyDurationYears ?? 25,
+        },
+        accountProfileOrigin: "live_verified",
+        platformAcknowledged: Boolean(session.platformPrivacyAcknowledged),
+        capabilities: effectiveCapabilities,
+        consents: sanitizedConsents,
+        accountSaveStatus: "idle",
+        accountSaveMessage: null,
+      };
+    }),
+
+  clearLiveSession: () =>
+    set({
+      hydratedUserId: null,
+      accountProfile: {
+        fullName: "",
+        cityAndLocation: "",
+        occupation: "",
+        employmentStatus: "other",
+        retirementAge: 60,
+        preferredPolicyDurationYears: 25,
+      },
+      accountProfileOrigin: "live_verified",
+      accountSaveStatus: "idle",
+      accountSaveMessage: null,
+      accountLastUpdatedAt: null,
+      platformAcknowledged: false,
+      consents: [],
+      consentSaveStatus: "idle",
+      consentSaveMessage: null,
+      consentLastSavedAt: null,
+      exportStatus: "idle",
+      exportMessage: null,
+      lastExportBundle: null,
+      deletionStatus: "idle",
+      deletionMode: "idle",
+      deletionMessage: null,
+      deletionReferenceId: null,
+    }),
+
   resetCustomerWorkspace: () =>
     set({
+      hydratedUserId: null,
       accountProfile: { ...DEFAULT_ACCOUNT_PROFILE },
       accountProfileOrigin: "synthetic_demo",
       accountSaveStatus: "idle",

@@ -57,9 +57,9 @@ export const MANDATORY_HF_MODELS = [
     priority: "Pretrained evaluate",
   },
   {
-    id: "microsoft/layoutlmv3-base",
-    purpose: "Document layout, section, and field understanding",
-    priority: "Fine-tune when labelled data supports",
+    id: "impira/layoutlm-document-qa",
+    purpose: "Document layout, section, and 2D bounding-box field extraction (MIT)",
+    priority: "Commercial MIT baseline evaluated (replaces cc-by-nc-sa-4.0 layoutlmv3)",
   },
   {
     id: "ai4bharat/IndicBERTv2-MLM-only",

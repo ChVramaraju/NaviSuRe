@@ -13,6 +13,9 @@ import { DeterministicEligibilityTreeDiagram } from "./AdminSystemDiagrams";
 
 export function EligibilityRulesExperience() {
   const personaMode = useAdminPortalStore((s) => s.personaMode);
+  const liveSessionRole = useAdminPortalStore((s) => s.liveSessionRole);
+  const liveActorId = useAdminPortalStore((s) => s.liveActorId);
+  const liveActorName = useAdminPortalStore((s) => s.liveActorName);
   const rules = useAdminPortalStore((s) => s.rules);
   const updateEligibilityRule = useAdminPortalStore((s) => s.updateEligibilityRule);
 
@@ -22,7 +25,13 @@ export function EligibilityRulesExperience() {
   const [minIncome, setMinIncome] = useState(25000);
   const [modalRequest, setModalRequest] = useState<AdminHighRiskModalRequest | null>(null);
 
-  const access = resolveAdminPortalAccess({ serviceMode: getServiceMode(), personaMode });
+  const access = resolveAdminPortalAccess({
+    serviceMode: getServiceMode(),
+    personaMode,
+    liveSessionRole,
+    liveActorId,
+    liveActorName,
+  });
   const isAdmin = access.allowed && access.role === "admin";
 
   return (

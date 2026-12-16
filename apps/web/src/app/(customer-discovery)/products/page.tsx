@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ProductCatalogExperience } from "@/features/insurance-discovery/components/ProductCatalogExperience";
-import { getNaviSureService, getServiceMode } from "@/services/service-provider";
+import { getServiceMode } from "@/services/service-provider";
+import { getServerNaviSureService } from "@/services/server-service-provider";
 
 export const metadata: Metadata = {
   title: "Insurance Product Catalogue | NaviSuRe",
@@ -10,9 +11,9 @@ export const metadata: Metadata = {
 };
 
 export default async function ProductsPage() {
-  const service = getNaviSureService();
+  const service = getServerNaviSureService();
   const serviceMode = getServiceMode();
-  const session = await service.getCurrentSession();
+  const session = await service.getCurrentSession().catch(() => null);
 
   return (
     <Suspense

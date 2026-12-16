@@ -465,5 +465,30 @@
     "auditScopeNotice": "સ્થાનિક સત્ર ઓડિટ લોગ (`local_preview_session_only`). Stage 2/10 માં કાયમી ડેટાબેઝ ઓડિટ સક્રિય થશે.",
     "syntheticBannerNotice": "લોકલ પ્રિવ્યૂ 14 સિન્થેટિક ઉત્પાદનો, 15 સલાહકારો, 200 ગોપનીયતા-સુરક્ષિત ગ્રાહકો અને 6 `not_deployed` મોડેલો દર્શાવે છે.",
     "notDeployedBadge": "તૈનાત નથી (પ્રામાણિક સ્થિતિ)"
+  },
+  "voiceUi": {
+    "micStart": "વોઇસ ઇનપુટ શરૂ કરો",
+    "micStop": "રોકો અને ટેક્સ્ટ કરો",
+    "stopSpeaking": "બોલવાનું રોકો",
+    "replayAudio": "ફરી સાંભળો",
+    "handsFreeLabel": "હેન્ડ્સ-ફ્રી ઓટો-સ્ટોપ",
+    "autoSpeakLabel": "જવાબો આપોઆપ સાંભળો",
+    "listeningPrompt": "ધ્યાનથી સાંભળી રહ્યા છીએ... સહજ રીતે બોલો",
+    "processingSpeech": "અવાજને ટેક્સ્ટમાં ફેરવી રહ્યા છીએ...",
+    "speakingReply": "જવાબ સંભળાવી રહ્યા છીએ...",
+    "interruptedStatus": "ઓડિયો રોકાયો",
+    "languageSwitchNotice": "અલગ બોલાયેલી ભાષા ઓળખાઈ",
+    "switchLanguageCta": "ભાષા બદલો",
+    "keepLanguageCta": "હાલની ભાષા રાખો",
+    "permissionDenied": "માઇક્રોફોનની પરવાનગી નકારવામાં આવી છે. કૃપા કરીને મંજૂરી આપો અથવા નીચે ટાઇપ કરો.",
+    "micUnavailable": "આ બ્રાઉઝરમાં માઇક્રોફોન રેકોર્ડિંગ ઉપલબ્ધ નથી.",
+    "consentRequired": "બહુભાષી વોઇસ માટે કૃપા કરીને AI Advisory સંમતિ આપો.",
+    "rateLimited": "વોઇસ સેવા હાલમાં વ્યસ્ત છે. થોડી વાર પછી ફરી પ્રયાસ કરો.",
+    "providerUnavailable": "લાઇવ વોઇસ સેવા હાલમાં ઉપલબ્ધ નથી.",
+    "liveVoiceBadge": "લાઇવ બહુભાષી વોઇસ",
+    "mockVoiceBadge": "લોકલ પ્રિવ્યૂ વોઇસ",
+    "fallbackUsedNote": "બેકઅપ વોઇસ પ્રદાતા વપરાયો",
+    "transcriptPreviewLabel": "સાંભળેલો ટેક્સ્ટ (મોકલતા પહેલા સુધારો)",
+    "editTranscriptHint": "જરૂર હોય તો સુધારીને મોકલો."
   }
 }

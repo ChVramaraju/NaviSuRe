@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import type { ConsentRecord } from "@navisure/shared-types";
+import { getServiceMode } from "@/services/service-provider";
 import { evaluateDiscoveryConsentGuards } from "../model/evaluateDiscoveryEligibility";
 import { createDefaultCatalogFilters } from "../model/insuranceDiscoverySchemas";
 import type {
@@ -21,6 +22,7 @@ import {
   catalogService,
   recommendationService,
   type DiscoveryAdapterOptions,
+  type LiveInsurerDirectoryItem,
 } from "../services/insuranceDiscoveryAdapter";
 
 const IDLE_FEEDBACK: CapabilityFeedbackState = {
@@ -42,6 +44,7 @@ function createInitialFeedbackMap(): Record<DiscoveryCapabilityKey, CapabilityFe
 interface InsuranceDiscoveryState {
   requestedMode: DiscoveryAccessMode;
   products: EnrichedInsuranceProduct[];
+  insurers: LiveInsurerDirectoryItem[];
   filters: CatalogFilterState;
   shortlistedProductIds: string[];
   selectedProductId: string | null;
@@ -89,9 +92,10 @@ interface InsuranceDiscoveryState {
 
 export const useInsuranceDiscoveryStore = create<InsuranceDiscoveryState>((set, get) => ({
   requestedMode: "anonymous_public",
-  products: getEnrichedSyntheticCatalog(),
+  products: getServiceMode() === "live" ? [] : getEnrichedSyntheticCatalog(),
+  insurers: [],
   filters: createDefaultCatalogFilters(),
-  shortlistedProductIds: ["syn-prod-01", "syn-prod-03"],
+  shortlistedProductIds: getServiceMode() === "live" ? [] : ["syn-prod-01", "syn-prod-03"],
   selectedProductId: null,
   activeRecommendationRun: null,
   qaThreadsByProductId: {},
@@ -159,10 +163,19 @@ export const useInsuranceDiscoveryStore = create<InsuranceDiscoveryState>((set, 
       },
     }));
 
-    const res = await catalogService.listCatalog(options);
+    const [res, insRes] = await Promise.all([
+      catalogService.listCatalog(options),
+      catalogService.listInsurers(options),
+    ]);
     if (res.ok) {
+      const validIds = new Set(res.data.map((p) => p.productId));
       set((state) => ({
         products: res.data,
+        insurers: insRes.ok ? insRes.data : state.insurers,
+        shortlistedProductIds:
+          options?.serviceMode === "live"
+            ? state.shortlistedProductIds.filter((id) => validIds.has(id))
+            : state.shortlistedProductIds,
         capabilityFeedback: {
           ...state.capabilityFeedback,
           catalog: { status: "success", mode: res.mode, message: res.message },
@@ -173,6 +186,8 @@ export const useInsuranceDiscoveryStore = create<InsuranceDiscoveryState>((set, 
 
     set((state) => ({
       products: options?.serviceMode === "live" ? [] : state.products,
+      insurers: insRes.ok ? insRes.data : state.insurers,
+      shortlistedProductIds: options?.serviceMode === "live" ? [] : state.shortlistedProductIds,
       capabilityFeedback: {
         ...state.capabilityFeedback,
         catalog: { status: "error", mode: "failed", message: res.message },
@@ -353,9 +368,10 @@ export const useInsuranceDiscoveryStore = create<InsuranceDiscoveryState>((set, 
   resetDiscoveryStore: () =>
     set({
       requestedMode: "anonymous_public",
-      products: getEnrichedSyntheticCatalog(),
+      products: getServiceMode() === "live" ? [] : getEnrichedSyntheticCatalog(),
       filters: createDefaultCatalogFilters(),
-      shortlistedProductIds: ["syn-prod-01", "syn-prod-03"],
+      shortlistedProductIds:
+        getServiceMode() === "live" ? [] : ["syn-prod-01", "syn-prod-03"],
       selectedProductId: null,
       activeRecommendationRun: null,
       qaThreadsByProductId: {},

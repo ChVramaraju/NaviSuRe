@@ -538,7 +538,7 @@ export function getEnrichedSyntheticCatalog(): EnrichedInsuranceProduct[] {
       maxSumAssuredInr: overlay.maxSumAssuredInr,
       minTenureYears: overlay.minTenureYears,
       maxTenureYears: overlay.maxTenureYears,
-      indicativeAnnualPremiumInr: overlay.indicativeAnnualPremiumInr,
+      indicativeAnnualPremiumInr: overlay.indicativeAnnualPremiumInr ?? undefined,
       overlay: enrichedOverlay,
     };
   });

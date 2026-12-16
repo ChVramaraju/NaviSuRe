@@ -168,19 +168,21 @@ export function evaluateFinancialAnalysisConsent(
 export function hydrateCustomerEngineDraft(params: {
   onboardingRecord: SharedOnboardingRecord;
   accountProfile: CustomerAccountProfileInput;
-  accountProfileOrigin?: "synthetic_demo" | "local_preview_edited";
+  accountProfileOrigin?: "synthetic_demo" | "local_preview_edited" | "live_verified";
   consents?: ConsentRecord[];
   supplementalInputs?: SupplementalEngineInputs;
   syntheticFallback?: CustomerDiscoveryProfile;
+  serviceMode?: "mock" | "live";
 }): HydratedCustomerEngineDraft {
+  const isLiveMode = params.serviceMode === "live";
   const fallback = params.syntheticFallback ?? MOCK_DISCOVERY_PROFILE;
-  const consents = params.consents ?? MOCK_CONSENTS;
+  const consents = params.consents ?? (isLiveMode ? [] : MOCK_CONSENTS);
   const supplemental = params.supplementalInputs ?? createInitialSupplementalEngineInputs();
   const consentGuard = evaluateFinancialAnalysisConsent(consents);
 
   const { addressedCount, totalFields } = countSharedFieldPopulation(params.onboardingRecord);
   const hasSessionOnboarding = addressedCount > 0;
-  const useSyntheticFallback = !hasSessionOnboarding;
+  const useSyntheticFallback = !hasSessionOnboarding && !isLiveMode;
 
   const r = params.onboardingRecord;
   let displayName: string | null = null;
@@ -191,14 +193,22 @@ export function hydrateCustomerEngineDraft(params: {
     displayNameOrigin = "f4_onboarding";
   } else if (
     hasSessionOnboarding &&
-    params.accountProfileOrigin === "local_preview_edited" &&
+    (params.accountProfileOrigin === "local_preview_edited" ||
+      params.accountProfileOrigin === "live_verified") &&
     params.accountProfile.fullName
   ) {
     displayName = params.accountProfile.fullName;
     displayNameOrigin = "f2c_account";
+  } else if (isLiveMode && params.accountProfile.fullName) {
+    displayName = params.accountProfile.fullName;
+    displayNameOrigin = "f2c_account";
   } else if (useSyntheticFallback) {
-    displayName = `${params.accountProfile.fullName || "Aarav Sharma"} (Synthetic Baseline)`;
-    displayNameOrigin = "synthetic_baseline";
+    displayName =
+      params.accountProfileOrigin === "live_verified" && params.accountProfile.fullName
+        ? params.accountProfile.fullName
+        : `${params.accountProfile.fullName || "Aarav Sharma"} (Synthetic Baseline)`;
+    displayNameOrigin =
+      params.accountProfileOrigin === "live_verified" ? "f2c_account" : "synthetic_baseline";
   }
 
   const fallbackLiquidCash = fallback.assets
@@ -427,6 +437,10 @@ export function hydrateCustomerEngineDraft(params: {
     limitations.unshift(
       "Using Synthetic Baseline Fixture (Aarav Sharma · syn-profile-001) because no session onboarding entries exist yet.",
     );
+  } else if (isLiveMode && !hasSessionOnboarding) {
+    limitations.unshift(
+      "No customer onboarding details are saved yet. Complete Guided Onboarding so calculations reflect your actual age, income, expenses, and liabilities.",
+    );
   } else if (displayName === null) {
     limitations.unshift(
       "Partial in-session onboarding detected without a customer name; synthetic fallback name is suppressed.",
@@ -434,10 +448,16 @@ export function hydrateCustomerEngineDraft(params: {
   }
 
   return {
-    sourceOrigin: hasSessionOnboarding ? "session_onboarding" : "synthetic_baseline_fixture",
+    sourceOrigin: hasSessionOnboarding
+      ? "session_onboarding"
+      : isLiveMode
+        ? "live_empty_profile"
+        : "synthetic_baseline_fixture",
     sourceLabel: hasSessionOnboarding
       ? "Confirmed / In-Session Onboarding"
-      : "Synthetic Baseline Fixture",
+      : isLiveMode
+        ? "Onboarding Needed (No Profile Yet)"
+        : "Synthetic Baseline Fixture",
     onboardingAddressedCount: addressedCount,
     onboardingTotalCount: totalFields,
     customerConfirmedOnboarding: r.confirmation.customerConfirmed,

@@ -27,6 +27,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { getNaviSureService } from "@/services/service-provider";
 import { useHydratedDiscoveryContext } from "../hooks/useHydratedDiscoveryContext";
 import {
   applyCatalogFiltersAndSort,
@@ -74,9 +75,27 @@ export function ProductCatalogExperience({
   const activePlanParam = searchParams.get("plan");
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [insurerReadinessOpen, setInsurerReadinessOpen] = useState(false);
+  const [clientAuthActive, setClientAuthActive] = useState(hasLiveAuthSession);
+
+  useEffect(() => {
+    if (serviceMode !== "live" || hasLiveAuthSession) return;
+    let active = true;
+    getNaviSureService()
+      .getCurrentSession()
+      .then((s) => {
+        if (active && s) setClientAuthActive(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [serviceMode, hasLiveAuthSession]);
+
+  const effectiveLiveAuth = hasLiveAuthSession || clientAuthActive;
 
   const {
     products,
+    insurers,
     filters,
     shortlistedProductIds,
     requestedMode,
@@ -88,10 +107,11 @@ export function ProductCatalogExperience({
     loadCatalog,
   } = useInsuranceDiscoveryStore();
 
-  const isAuthenticatedSession = serviceMode === "mock" ? true : hasLiveAuthSession;
+  const isAuthenticatedSession = serviceMode === "mock" ? true : effectiveLiveAuth;
 
   const { consentGuards, context } = useHydratedDiscoveryContext({
     isAuthenticatedSession,
+    serviceMode,
   });
 
   const adapterOptions = useMemo(
@@ -224,11 +244,26 @@ export function ProductCatalogExperience({
         imageSrc="/branding/discovery/hero-catalog-sanctuary.jpg"
         imageAlt="Architectural burgundy sanctuary sheltering a modern family walking down a warm golden sunlit pathway"
         asideBadge={
-          <StatusBadge tone="warning">
-            {products.some((p) => p.isSyntheticFixture)
-              ? `${products.length} Synthetic Demo Products`
-              : `${products.length} Live Plans`}
-          </StatusBadge>
+          (() => {
+            const liveCount = products.filter((p) => !p.isSyntheticFixture).length;
+            const synthCount = products.filter((p) => p.isSyntheticFixture).length;
+            if (liveCount > 0 && synthCount > 0) {
+              return (
+                <StatusBadge tone="accent">
+                  {liveCount} Live Verified · {synthCount} Synthetic Demo
+                </StatusBadge>
+              );
+            }
+            return (
+              <StatusBadge tone={liveCount > 0 ? "success" : "warning"}>
+                {serviceMode === "live"
+                  ? liveCount > 0
+                    ? `${liveCount} Live Verified Plans`
+                    : "0 Live Published Plans"
+                  : `${products.length} Synthetic Demo Products`}
+              </StatusBadge>
+            );
+          })()
         }
         actions={
           <>
@@ -432,7 +467,7 @@ export function ProductCatalogExperience({
         </div>
       </section>
 
-      {/* Real-World Insurer Readiness & 6-Tier Provenance Banner */}
+      {/* Official Indian Insurers & Provenance Registry Banner */}
       <section
         aria-label="Insurer registry and provenance tiers"
         data-testid="insurer-readiness-section"
@@ -442,7 +477,9 @@ export function ProductCatalogExperience({
           <div className="flex flex-wrap items-center gap-2">
             <Building2 className="h-4 w-4 text-primary dark:text-accent" aria-hidden="true" />
             <strong className="text-foreground">
-              Real-Insurer Contract Readiness &amp; Verification Provenance
+              {serviceMode === "live"
+                ? `Official Indian Life Insurers (${insurers.length})`
+                : "Real-Insurer Contract Readiness & Verification Provenance"}
             </strong>
             <StatusBadge tone="neutral">6-Tier Source Attribution</StatusBadge>
           </div>
@@ -455,8 +492,10 @@ export function ProductCatalogExperience({
           >
             <span>
               {insurerReadinessOpen
-                ? "Hide Registry Matrix"
-                : "Inspect Licensed Indian Insurer Slots (5 Pending)"}
+                ? "Hide Insurer Directory"
+                : serviceMode === "live"
+                  ? `Inspect Registered Indian Insurers (${insurers.length})`
+                  : "Inspect Licensed Indian Insurer Slots (5 Pending)"}
             </span>
             {insurerReadinessOpen ? (
               <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
@@ -472,28 +511,91 @@ export function ProductCatalogExperience({
               NaviSuRe supports <strong>Officially Verified</strong>,{" "}
               <strong>Insurer-Provided</strong>, <strong>Document-Extracted</strong>,{" "}
               <strong>Indicative</strong>, <strong>Unknown / Not Verified</strong>, and{" "}
-              <strong>Synthetic Demo</strong> provenance per product attribute. Below licensed Indian
-              insurer slots await authorized Stage 4 backend integration (zero partnerships or live
-              terms claimed today):
+              <strong>Synthetic Demo</strong> provenance per product attribute.
+              {serviceMode === "live"
+                ? " Live Indian insurer profiles come from official IRDAI / insurer websites and remain gated behind Admin verification."
+                : " Below licensed Indian insurer slots await authorized backend integration:"}
             </p>
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-              {INDIA_LICENSED_INSURER_READINESS_SLOTS.map((slot) => (
-                <div
-                  key={slot.insurerId}
-                  className="rounded-xl border border-border bg-surface/80 p-3 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-semibold text-foreground">{slot.shortCode}</span>
-                    <StatusBadge tone="warning">Pending Stage 4</StatusBadge>
-                  </div>
-                  <p className="text-[10.5px] text-muted-foreground">
-                    IRDAI Reg #{slot.irdaiRegNumber}
+              {serviceMode === "live" ? (
+                insurers.length > 0 ? (
+                  insurers.map((ins) => {
+                    const isVerifiedLive = ins.readinessState === "verified_live";
+                    const isSelected = filters.insurerIds.includes(ins.insurerId);
+                    return (
+                      <div
+                        key={ins.insurerId}
+                        className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface/80 p-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-1">
+                            <span className="font-semibold text-foreground">{ins.brandName ?? ins.displayName}</span>
+                            <StatusBadge tone={isVerifiedLive ? "success" : "warning"}>
+                              {isVerifiedLive ? "Verified Live" : "Awaiting Review"}
+                            </StatusBadge>
+                          </div>
+                          <p className="text-[10.5px] font-medium text-primary dark:text-accent">
+                            {ins.regulatoryRef}
+                          </p>
+                          <p className="text-[10.5px] leading-snug text-muted-foreground">
+                            {ins.companyDescription ?? ins.freshnessNote ?? "Official Indian insurer profile."}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground">
+                            {ins.publishedProductCount} Live · {ins.underReviewProductCount} Under Review
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/50 pt-2">
+                          {ins.websiteUrl ? (
+                            <a
+                              href={ins.websiteUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[10.5px] font-semibold text-primary underline dark:text-accent"
+                            >
+                              Official Site
+                            </a>
+                          ) : (
+                            <span />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleInsurer(ins.insurerId)}
+                            className={`rounded-lg px-2 py-0.5 text-[10px] font-semibold ${
+                              isSelected
+                                ? "bg-primary text-primary-foreground"
+                                : "border border-border-interactive bg-card text-foreground"
+                            }`}
+                          >
+                            {isSelected ? "Filtered" : "Filter Plans"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p className="col-span-full text-xs text-muted-foreground">
+                    Live insurer registry empty or loading from FastAPI (`/api/v1/insurers`).
                   </p>
-                  <p className="text-[10.5px] leading-snug text-muted-foreground">
-                    {slot.readinessNote}
-                  </p>
-                </div>
-              ))}
+                )
+              ) : (
+                INDIA_LICENSED_INSURER_READINESS_SLOTS.map((slot) => (
+                    <div
+                      key={slot.insurerId}
+                      className="rounded-xl border border-border bg-surface/80 p-3 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-foreground">{slot.shortCode}</span>
+                        <StatusBadge tone="warning">Pending Stage 4</StatusBadge>
+                      </div>
+                      <p className="text-[10.5px] text-muted-foreground">
+                        IRDAI Reg #{slot.irdaiRegNumber}
+                      </p>
+                      <p className="text-[10.5px] leading-snug text-muted-foreground">
+                        {slot.readinessNote}
+                      </p>
+                    </div>
+                  ))
+                )}
             </div>
           </div>
         ) : null}
@@ -621,28 +723,58 @@ export function ProductCatalogExperience({
         </div>
 
         {/* Insurer Filter Pills (Desktop + Tablet) */}
-        <div className="hidden flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5 md:flex">
-          <span className="mr-1 text-[11px] font-semibold text-muted-foreground">Insurer:</span>
-          {SYNTHETIC_INSURER_DIRECTORY.map((insurer) => {
-            const active = filters.insurerIds.includes(insurer.insurerId);
-            return (
-              <button
-                key={insurer.insurerId}
-                type="button"
-                aria-pressed={active}
-                data-testid={`insurer-filter-${insurer.insurerId}`}
-                onClick={() => toggleInsurer(insurer.insurerId)}
-                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  active
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border-interactive/75 bg-surface text-foreground hover:bg-elevated"
-                }`}
-              >
-                {insurer.shortCode} (Demo)
-              </button>
-            );
-          })}
-        </div>
+        {serviceMode !== "live" ? (
+          <div className="hidden flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5 md:flex">
+            <span className="mr-1 text-[11px] font-semibold text-muted-foreground">Insurer:</span>
+            {SYNTHETIC_INSURER_DIRECTORY.map((insurer) => {
+              const active = filters.insurerIds.includes(insurer.insurerId);
+              return (
+                <button
+                  key={insurer.insurerId}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`insurer-filter-${insurer.insurerId}`}
+                  onClick={() => toggleInsurer(insurer.insurerId)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border-interactive/75 bg-surface text-foreground hover:bg-elevated"
+                  }`}
+                >
+                  {insurer.shortCode} (Demo)
+                </button>
+              );
+            })}
+          </div>
+        ) : products.length > 0 ? (
+          <div className="hidden flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5 md:flex">
+            <span className="mr-1 text-[11px] font-semibold text-muted-foreground">Insurer:</span>
+            {Array.from(
+              new Map(
+                products.map((p) => [p.overlay.insurerMeta?.insurerId ?? p.insurerName, p.insurerName]),
+              ).entries(),
+            ).map(([insurerId, insurerName]) => {
+                const active = filters.insurerIds.includes(insurerId);
+                return (
+                  <button
+                    key={insurerId}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`insurer-filter-${insurerId}`}
+                    onClick={() => toggleInsurer(insurerId)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border-interactive/75 bg-surface text-foreground hover:bg-elevated"
+                    }`}
+                  >
+                    {insurerName}
+                  </button>
+                );
+              },
+            )}
+          </div>
+        ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-xs">
           <span className="font-medium text-muted-foreground" data-testid="catalog-result-count">
@@ -723,18 +855,49 @@ export function ProductCatalogExperience({
           className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border-interactive bg-card/75 px-6 py-12 text-center"
         >
           <FilterX className="h-8 w-8 text-muted-foreground" aria-hidden="true" />
-          <div className="space-y-1">
-            <h3 className="font-display text-lg font-medium text-foreground">
-              No plans match your selected filters
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Adjust maximum annual premium, cover ceiling, or reset categories to see all{" "}
-              {products.length} synthetic plans.
-            </p>
-          </div>
-          <Button type="button" size="sm" onClick={resetFilters}>
-            Reset All Filters
-          </Button>
+          {serviceMode === "live" && products.length === 0 ? (
+            (() => {
+              const underReviewPlanCount = insurers.reduce(
+                (sum, ins) => sum + (ins.underReviewProductCount ?? 0),
+                0,
+              );
+              return (
+                <div className="space-y-2 max-w-xl">
+                  <h3 className="font-display text-lg font-medium text-foreground">
+                    No Verified Live Insurer Products Published Yet
+                  </h3>
+                  {underReviewPlanCount > 0 ? (
+                    <p className="text-xs font-medium text-foreground">
+                      {underReviewPlanCount} real Indian life insurance plan
+                      {underReviewPlanCount === 1 ? " is" : "s are"} currently staged in{" "}
+                      <strong>Under Review</strong> awaiting Admin Governance verification of
+                      official UINs and brochure evidence before public release.
+                    </p>
+                  ) : null}
+                  <p className="text-xs text-muted-foreground">
+                    {capabilityFeedback.catalog.status === "loading"
+                      ? "Loading verified insurer catalog from PostgreSQL..."
+                      : "Synthetic demo products (14 plans) remain strictly isolated in Mock / Local Preview mode and will never appear as verified live policies. Insurer plans appear here only after Admin verification approves them for live publication."}
+                  </p>
+                </div>
+              );
+            })()
+          ) : (
+            <>
+              <div className="space-y-1">
+                <h3 className="font-display text-lg font-medium text-foreground">
+                  No plans match your selected filters
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Adjust maximum annual premium, cover ceiling, or reset categories to see all{" "}
+                  {products.length} {serviceMode === "live" ? "verified live" : "synthetic"} plans.
+                </p>
+              </div>
+              <Button type="button" size="sm" onClick={resetFilters}>
+                Reset All Filters
+              </Button>
+            </>
+          )}
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -752,7 +915,9 @@ export function ProductCatalogExperience({
               >
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <StatusBadge tone="warning">Synthetic Demo</StatusBadge>
+                    <StatusBadge tone={product.isSyntheticFixture ? "warning" : "success"}>
+                      {product.isSyntheticFixture ? "Synthetic Demo" : "Live Verified"}
+                    </StatusBadge>
                     <StatusBadge tone="accent">{categoryMeta.shortLabel}</StatusBadge>
                   </div>
 
@@ -760,9 +925,24 @@ export function ProductCatalogExperience({
                     <h3 className="font-display text-xl font-medium tracking-tight text-foreground">
                       {product.productName}
                     </h3>
-                    <p className="mt-0.5 text-[11.5px] font-medium text-muted-foreground">
-                      {product.insurerName}
-                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px] font-medium text-muted-foreground">
+                      <span>{product.insurerName}</span>
+                      {product.uin && (
+                        <span className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-foreground">
+                          UIN: {product.uin}
+                        </span>
+                      )}
+                      {product.brochureUrl && (
+                        <a
+                          href={product.brochureUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[10.5px] font-semibold text-primary underline dark:text-accent"
+                        >
+                          Official PDF
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   {/* Customer-mode Deterministic Verdict Strip (Strictly when D1 + D2 authorized) */}
@@ -794,7 +974,9 @@ export function ProductCatalogExperience({
                     <div>
                       <dt className="text-[10.5px] text-muted-foreground">Indicative Annual</dt>
                       <dd className="font-semibold text-foreground">
-                        {formatDiscoveryInr(product.overlay.indicativeAnnualPremiumInr)}/yr
+                        {typeof product.overlay.indicativeAnnualPremiumInr === "number"
+                          ? `${formatDiscoveryInr(product.overlay.indicativeAnnualPremiumInr)}/yr`
+                          : "Quote Required"}
                       </dd>
                     </div>
                     <div>
@@ -963,28 +1145,30 @@ export function ProductCatalogExperience({
                 </select>
               </div>
 
-              <div>
-                <p className="mb-1.5 font-semibold text-foreground">Synthetic Insurer Filter</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {SYNTHETIC_INSURER_DIRECTORY.map((insurer) => {
-                    const active = filters.insurerIds.includes(insurer.insurerId);
-                    return (
-                      <button
-                        key={insurer.insurerId}
-                        type="button"
-                        onClick={() => toggleInsurer(insurer.insurerId)}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                          active
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-border-interactive bg-surface text-foreground"
-                        }`}
-                      >
-                        {insurer.shortCode} (Demo)
-                      </button>
-                    );
-                  })}
+              {serviceMode !== "live" ? (
+                <div>
+                  <p className="mb-1.5 font-semibold text-foreground">Synthetic Insurer Filter</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SYNTHETIC_INSURER_DIRECTORY.map((insurer) => {
+                      const active = filters.insurerIds.includes(insurer.insurerId);
+                      return (
+                        <button
+                          key={insurer.insurerId}
+                          type="button"
+                          onClick={() => toggleInsurer(insurer.insurerId)}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                            active
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border-interactive bg-surface text-foreground"
+                          }`}
+                        >
+                          {insurer.shortCode} (Demo)
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              ) : null}
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-border pt-3">

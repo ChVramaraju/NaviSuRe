@@ -434,8 +434,9 @@ export function PostAuthConsentPanel({
                   Capability-Gated Communication Channels
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  Locked by system capability checks until verified external provider integrations are
-                  active.
+                  Locked by system capability checks until verified external PSTN telephony and
+                  messaging provider integrations are active. (In-browser Multilingual Voice AI via
+                  Sarvam + Gemini is already ready above under <strong>ai_advisory</strong>.)
                 </p>
               </div>
               <StatusBadge tone="warning">Provider Verification Required</StatusBadge>

@@ -1,7 +1,7 @@
 import { ApiConflictError, apiFetchJson } from "@navisure/api-client";
 import { bookingRequestSchema } from "@navisure/shared-schemas";
 import type { AvailabilitySlot } from "@navisure/shared-types";
-import { getLiveApiBaseUrl } from "@/services/live-adapter";
+import { resolveConfiguredLiveApiBaseUrl } from "@/services/live-adapter";
 import { MOCK_ADVISOR_SLOTS, SYNTHETIC_ADVISORS } from "@/services/mock-data";
 import type {
   AdvisorMatchReason,
@@ -171,7 +171,7 @@ export const advisorConnectionService = {
     }
 
     if (params.options.serviceMode === "live") {
-      const baseUrl = (params.options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
+      const baseUrl = resolveConfiguredLiveApiBaseUrl(params.options.liveApiBaseUrl);
       if (!baseUrl) {
         throw new Error(
           "Live Advisor Booking API is not configured. Local simulation is disabled in live mode.",
@@ -199,7 +199,7 @@ export const advisorConnectionService = {
     options: AdvisorAdapterOptions;
   }): Promise<{ ok: true; dataOrigin: "mock_adapter" | "live_verified" }> {
     if (params.options.serviceMode === "live") {
-      const baseUrl = (params.options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
+      const baseUrl = resolveConfiguredLiveApiBaseUrl(params.options.liveApiBaseUrl);
       await apiFetchJson(
         { baseUrl },
         `/api/v1/appointments/${encodeURIComponent(params.appointmentId)}/reschedule`,
@@ -219,7 +219,7 @@ export const advisorConnectionService = {
     options: AdvisorAdapterOptions;
   }): Promise<{ ok: true; dataOrigin: "mock_adapter" | "live_verified" }> {
     if (params.options.serviceMode === "live") {
-      const baseUrl = (params.options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
+      const baseUrl = resolveConfiguredLiveApiBaseUrl(params.options.liveApiBaseUrl);
       await apiFetchJson(
         { baseUrl },
         `/api/v1/appointments/${encodeURIComponent(params.appointmentId)}/cancel`,

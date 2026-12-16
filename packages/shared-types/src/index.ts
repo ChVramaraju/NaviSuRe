@@ -8,9 +8,15 @@ export interface AuthSession {
   email: string;
   fullName: string;
   role: AppRole;
+  availableRoles?: AppRole[];
+  advisorVerificationStage?: string | null;
   preferredLocale: SupportedLocale;
   verifiedMethods: Array<"email_password" | "email_otp" | "mobile_otp" | "google_oauth">;
   dataOrigin: DataOrigin;
+  cityBand?: string | null;
+  platformPrivacyAcknowledged?: boolean;
+  hasCustomerProfile?: boolean;
+  onboardingCompletionPercent?: number | null;
 }
 
 export interface AuthProviderCapabilities {
@@ -106,6 +112,7 @@ export interface CustomerDiscoveryProfile {
   missingFields: string[];
   updatedAt: string;
   dataOrigin: DataOrigin;
+  onboardingRecordSnapshot?: unknown;
 }
 
 export interface CalculationProvenance {
@@ -134,7 +141,7 @@ export interface FinancialCalculationRun {
   protectionGapInr: number;
   recommendedTenureYears: number;
   estimatedAffordablePremiumInr: number;
-  affordabilityStatus: "within_budget" | "stretched" | "exceeds_budget";
+  affordabilityStatus: "within_budget" | "stretched" | "exceeds_budget" | "budget_not_provided";
   provenance: CalculationProvenance;
 }
 
@@ -173,22 +180,97 @@ export interface EvidenceSourceMetadata {
   reviewStatus: "verified" | "requires_human_review" | "synthetic_fixture";
 }
 
+export interface ProductRiderOption {
+  name: string;
+  description?: string | null;
+  eligibilityNote?: string | null;
+  uin?: string | null;
+}
+
+export interface ProductExtractionEvidenceItem {
+  evidenceId?: string;
+  fieldKey: string;
+  extractedValueText: string | null;
+  sourceUrl: string;
+  documentName: string;
+  pageNumber?: number | null;
+  sectionRef?: string | null;
+  supportingText: string;
+  extractionMethod: string;
+  confidence?: number | null;
+  verificationStatus: "pending_review" | "verified" | "rejected" | "conflicting" | "unknown";
+  verifiedAt?: string | null;
+}
+
+export interface VerifiedInsurerProfile {
+  insurerCode: string;
+  displayName: string;
+  legalName?: string | null;
+  brandName?: string | null;
+  shortCode: string;
+  category: "india_readiness_slot" | "synthetic_demo_insurer" | "official_indian_insurer";
+  irdaiRegNumber?: string | null;
+  regulatoryRef: string;
+  readinessState: string;
+  websiteUrl?: string | null;
+  customerServiceSummary?: string | null;
+  contactDetails?: Record<string, string | null>;
+  companyDescription?: string | null;
+  logoAssetUrl?: string | null;
+  sourceUrls: string[];
+  verifiedAt?: string | null;
+  lastCheckedAt?: string | null;
+  isActive: boolean;
+  isSyntheticFixture: boolean;
+  dataOrigin: DataOrigin;
+}
+
 export interface InsuranceProduct {
   productId: string;
   insurerName: string;
+  insurerCode?: string;
   productName: string;
+  uin?: string | null;
   category: "pure_term" | "term_return_of_premium" | "whole_life" | "savings_hybrid";
+  productType?: string | null;
+  planVariant?: string | null;
   minEntryAge: number;
   maxEntryAge: number;
+  maxMaturityAge?: number | null;
   minSumAssuredInr: number;
   maxSumAssuredInr: number;
   minTenureYears: number;
   maxTenureYears: number;
-  indicativeAnnualPremiumInr?: number;
+  premiumPaymentTermSummary?: string | null;
+  premiumPaymentFrequencies?: string[];
+  premiumPaymentOptions?: string[];
+  indicativeAnnualPremiumInr?: number | null;
+  isQuoteApiSupported?: boolean;
+  premiumNotes?: string | null;
+  brochureUrl?: string | null;
+  policyWordingUrl?: string | null;
+  prospectusUrl?: string | null;
+  pidUrl?: string | null;
+  deathBenefitSummary?: string | null;
+  maturityBenefitSummary?: string | null;
+  survivalBenefitSummary?: string | null;
+  guaranteedBenefitsSummary?: string | null;
+  nonGuaranteedBenefitsSummary?: string | null;
+  bonusInfo?: string | null;
+  ridersAvailable?: ProductRiderOption[];
+  riderEligibilitySummary?: string | null;
+  conditionsSummary?: string | null;
+  surrenderProvisions?: string | null;
+  loanProvisions?: string | null;
+  gracePeriodSummary?: string | null;
+  revivalConditions?: string | null;
+  taxInformation?: string | null;
+  availabilityConditions?: string | null;
   keyBenefits: string[];
   keyExclusions: string[];
   limitations: string[];
   evidence: EvidenceSourceMetadata;
+  fieldEvidence?: ProductExtractionEvidenceItem[];
   isSyntheticFixture: boolean;
   dataOrigin: DataOrigin;
 }
@@ -316,4 +398,45 @@ export interface ModelHealthEntry {
   purpose: string;
   status: "not_deployed" | "pretrained_evaluated" | "fine_tuned_evaluated" | "live";
   notes: string;
+}
+
+export interface VoiceGatewayCapabilities {
+  browserAiVoiceEnabled: boolean;
+  telephonyPstnEnabled: boolean;
+  sttAvailable: boolean;
+  ttsAvailable: boolean;
+  primarySttProvider: string;
+  primaryTtsProvider: string;
+  fallbackSttProvider: string;
+  fallbackTtsProvider: string;
+  supportedLocales: SupportedLocale[];
+  localeBcp47Map: Record<SupportedLocale, string>;
+  requiredConsent: string;
+  aiAdvisoryConsentGranted: boolean;
+  providerReadiness: Record<string, boolean>;
+  limitations: string[];
+}
+
+export interface VoiceTranscribeResult {
+  transcript: string;
+  detectedLocale: SupportedLocale;
+  expectedLocale: SupportedLocale | null;
+  confidence: number | null;
+  scriptLocale: SupportedLocale | null;
+  providerUsed: string;
+  modelUsed: string;
+  processingLatencyMs: number;
+  languageSwitched: boolean;
+  fallbackUsed: boolean;
+}
+
+export interface VoiceSynthesisResult {
+  audioBlob: Blob;
+  providerUsed: string;
+  modelUsed: string;
+  locale: SupportedLocale;
+  voiceId: string;
+  latencyMs: number;
+  fallbackUsed: boolean;
+  sampleRate: number | null;
 }

@@ -28,6 +28,7 @@ import { CustomerGlobalSearchModal } from "@/features/customer/components/Custom
 import { SidebarLighthouseVisual } from "@/features/customer/components/SidebarLighthouseVisual";
 import { WorkspaceAmbientParticlesCanvas } from "@/features/customer/components/WorkspaceAmbientParticlesCanvas";
 import { useCustomerWorkspaceStore } from "@/features/customer/store/useCustomerWorkspaceStore";
+import { useLiveCustomerSessionSync } from "@/features/customer/hooks/useLiveCustomerSessionSync";
 import { countSharedFieldPopulation } from "@/features/onboarding/model/onboardingState";
 import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
 import { evaluateFinancialAnalysisConsent } from "../model/hydrateCustomerEngineDraft";
@@ -87,6 +88,11 @@ export function FinancialWorkspaceShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
+  const { activeSession } = useLiveCustomerSessionSync({
+    serviceMode,
+    ssrSession: session,
+  });
+
   const onboardingRecord = useOnboardingStore((s) => s.record);
   const { addressedCount, totalFields } = countSharedFieldPopulation(onboardingRecord);
   const accountProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
@@ -95,16 +101,20 @@ export function FinancialWorkspaceShell({
 
   const consentGuard = evaluateFinancialAnalysisConsent(consents);
 
-  const displayName = session?.fullName
-    ? session.fullName
-    : onboardingRecord.personal.fullName.status === "known" &&
-        onboardingRecord.personal.fullName.value
-      ? onboardingRecord.personal.fullName.value
-      : accountOrigin === "local_preview_edited"
-        ? accountProfile.fullName
-        : addressedCount > 0
-          ? "Session Customer"
-          : accountProfile.fullName;
+  const displayName = activeSession?.fullName
+    ? activeSession.fullName
+    : activeSession?.email
+      ? activeSession.email.split("@")[0] || "Customer"
+      : onboardingRecord.personal.fullName.status === "known" &&
+          onboardingRecord.personal.fullName.value
+        ? onboardingRecord.personal.fullName.value
+        : accountOrigin === "local_preview_edited" || accountOrigin === "live_verified"
+          ? accountProfile.fullName
+          : addressedCount > 0
+            ? "Session Customer"
+            : serviceMode === "live"
+              ? "Customer"
+              : accountProfile.fullName;
 
   const activeNav =
     F3_FINANCIAL_NAV.slice()

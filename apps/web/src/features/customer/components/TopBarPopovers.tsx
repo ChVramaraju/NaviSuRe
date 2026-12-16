@@ -12,6 +12,7 @@ import {
   KeyRound,
   ListChecks,
   LogIn,
+  LogOut,
   Settings,
   ShieldCheck,
   UserCheck,
@@ -21,14 +22,25 @@ import {
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { StatusBadge } from "@/components/ui/status-badge";
-import type { NotificationPreferences, VoiceProviderStatus } from "@navisure/shared-types";
+import type { AuthSession, NotificationPreferences, VoiceProviderStatus } from "@navisure/shared-types";
 import { useNotificationStore } from "@/features/notifications/store/useNotificationStore";
+import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
+import { useFinancialIntelligenceStore } from "@/features/financial-intelligence/store/useFinancialIntelligenceStore";
+import { useCustomerWorkspaceStore } from "../store/useCustomerWorkspaceStore";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import {
+  buildLiveApiUrl,
+  clearBrowserLiveSessionTokens,
+  getBrowserAccessToken,
+} from "@/services/live-adapter";
+import { getWorkspaceLinksForRoles } from "@/services/role-routing";
 import type { SyntheticCustomerActivityItem } from "@/services/mock-data";
 
 export type OpenTopPopover = "notifications" | "help" | "preview" | "profile" | null;
 
 export interface TopBarPopoversProps {
   serviceMode: "mock" | "live";
+  session?: AuthSession | null;
   displayName: string;
   notificationPrefs: NotificationPreferences;
   voiceStatus: VoiceProviderStatus;
@@ -46,12 +58,14 @@ function getInitials(name: string): string {
 
 export function TopBarPopovers({
   serviceMode,
+  session = null,
   displayName,
   notificationPrefs,
   voiceStatus,
   syntheticActivity,
 }: TopBarPopoversProps) {
   const [openMenu, setOpenMenu] = useState<OpenTopPopover>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const notificationItems = useNotificationStore((s) => s.items);
   const storedPreferences = useNotificationStore((s) => s.preferences);
@@ -80,12 +94,14 @@ export function TopBarPopovers({
   const toggle = (menu: Exclude<OpenTopPopover, null>) =>
     setOpenMenu((prev) => (prev === menu ? null : menu));
 
-  const shortName = displayName.replace(/\(.*?\)/g, "").trim() || "Aarav Sharma";
+  const shortName =
+    displayName.replace(/\(.*?\)/g, "").trim() ||
+    (serviceMode === "live" ? "Customer" : "Aarav Sharma");
   const initials = getInitials(shortName);
 
   return (
     <div ref={containerRef} className="relative flex flex-wrap items-center gap-2">
-      {/* Local Preview Info Pill */}
+      {/* Mode / Preview Info Pill */}
       <div className="relative">
         <button
           type="button"
@@ -95,7 +111,13 @@ export function TopBarPopovers({
           data-testid="topbar-preview-trigger"
           className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border-interactive/80 bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-elevated"
         >
-          <span>Local Preview ({serviceMode === "mock" ? "Mock Mode" : "Live"})</span>
+          <span>
+            {serviceMode === "mock"
+              ? "Local Preview (Mock Mode)"
+              : session
+                ? "Live Session"
+                : "Live Mode"}
+          </span>
           <Info className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
         </button>
 
@@ -107,12 +129,14 @@ export function TopBarPopovers({
             className="absolute right-0 z-50 mt-2 w-80 rounded-2xl border border-border-interactive bg-card p-4 text-xs shadow-lg"
           >
             <p className="font-semibold text-foreground">
-              Local Preview Environment ({serviceMode.toUpperCase()} MODE)
+              {serviceMode === "live"
+                ? "Live Connected Environment (PostgreSQL + FastAPI)"
+                : `Local Preview Environment (${serviceMode.toUpperCase()} MODE)`}
             </p>
             <p className="mt-1.5 leading-relaxed text-muted-foreground">
-              Displays clearly labelled synthetic hackathon fixtures (14 fictional products, 200
-              synthetic profiles, 15 synthetic advisors) and in-session onboarding state. Not live
-              insurer data, verified financial advice, or PostgreSQL persistence.
+              {serviceMode === "live"
+                ? "Connected to FastAPI deterministic financial engine, Supabase Auth/PostgreSQL RLS, PolicyLens OCR, and LangGraph AI. Synthetic fixtures remain labelled when displayed alongside verified data."
+                : "Displays clearly labelled synthetic hackathon fixtures (14 fictional products, 200 synthetic profiles, 15 synthetic advisors) and in-session onboarding state. Not live insurer data, verified financial advice, or PostgreSQL persistence."}
             </p>
           </div>
         ) : null}
@@ -171,9 +195,9 @@ export function TopBarPopovers({
               </div>
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Email: {effectivePrefs.emailEnabled ? "On (Mock)" : "Off"} · WhatsApp:{" "}
-              {effectivePrefs.whatsappProviderSupported ? "On" : "Off (Unverified)"} · Voice:{" "}
-              {voiceStatus.providerConfigured ? "Connected" : "Unavailable"}
+              Email: {effectivePrefs.emailEnabled ? (serviceMode === "live" ? "On" : "On (Mock)") : "Off"} · WhatsApp:{" "}
+              {effectivePrefs.whatsappProviderSupported ? "On" : "Off (Compliance Locked)"} · Browser Voice:{" "}
+              {serviceMode === "live" ? "Sarvam/Gemini Ready" : voiceStatus.providerConfigured ? "Connected" : "Preview"}
             </p>
             <ul className="mt-3 space-y-2">
               {(notificationItems.length > 0 ? notificationItems.slice(0, 3) : syntheticActivity.slice(0, 2).map((act) => ({
@@ -322,9 +346,48 @@ export function TopBarPopovers({
             <div className="border-b border-border pb-2.5">
               <p className="font-semibold text-foreground">{shortName}</p>
               <p className="text-[11px] text-muted-foreground">
-                Local Preview Session · No Live Auth Cookie
+                {serviceMode === "live" && session
+                  ? `Live Session · ${session.email}`
+                  : serviceMode === "live"
+                    ? "Live Mode · No Authenticated Session"
+                    : "Local Preview Session · No Live Auth Cookie"}
               </p>
+              {serviceMode === "live" && session ? (
+                <p className="mt-1 text-[10px] font-medium uppercase tracking-wider text-primary dark:text-accent">
+                  Role: {(session.availableRoles ?? [session.role]).join(" · ")}
+                </p>
+              ) : null}
             </div>
+
+            {serviceMode === "live" &&
+            session &&
+            ((session.availableRoles?.length ?? 0) > 1 ||
+              session.role === "admin" ||
+              session.role === "ops" ||
+              session.role === "advisor") ? (
+              <div
+                data-testid="authorized-workspaces-switcher"
+                className="mt-2.5 rounded-xl border border-primary/25 bg-primary/8 p-2"
+              >
+                <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-primary dark:text-accent">
+                  Authorized Workspaces
+                </p>
+                <div className="space-y-1">
+                  {getWorkspaceLinksForRoles(session.availableRoles ?? [session.role]).map((ws) => (
+                    <Link
+                      key={ws.href}
+                      href={ws.href}
+                      onClick={() => setOpenMenu(null)}
+                      data-testid={`switch-workspace-${ws.role}`}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-surface/90 px-2 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-elevated"
+                    >
+                      <span>{ws.label}</span>
+                      <ArrowRight className="h-3 w-3 text-primary dark:text-accent" aria-hidden="true" />
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="mt-2.5 space-y-1">
               <Link
@@ -391,10 +454,58 @@ export function TopBarPopovers({
                 <UserPlus className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
                 <span>Create Account (/register)</span>
               </Link>
-              <div className="mt-1 flex items-center gap-2 rounded-lg bg-surface px-2.5 py-2 text-[11px] text-muted-foreground">
-                <UserCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Live password &amp; RBAC connect in Stage 2</span>
-              </div>
+              {serviceMode === "live" && session ? (
+                <button
+                  type="button"
+                  disabled={signingOut}
+                  data-testid="topbar-signout-button"
+                  onClick={async () => {
+                    setSigningOut(true);
+                    try {
+                      const token = await getBrowserAccessToken();
+                      if (token) {
+                        await fetch(
+                          buildLiveApiUrl("/api/v1/auth/logout"),
+                          {
+                            method: "POST",
+                            headers: {
+                              Authorization: `Bearer ${token}`,
+                              Accept: "application/json",
+                            },
+                          },
+                        ).catch(() => undefined);
+                      }
+                      await clearBrowserLiveSessionTokens();
+                      const sb = createSupabaseBrowserClient();
+                      if (sb) {
+                        await sb.auth.signOut().catch(() => undefined);
+                      }
+                      useCustomerWorkspaceStore.getState().clearLiveSession();
+                      useOnboardingStore.getState().resetOnboardingSession();
+                      useFinancialIntelligenceStore.getState().resetFinancialIntelligence();
+                    } finally {
+                      setOpenMenu(null);
+                      if (typeof window !== "undefined") {
+                        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+                        window.location.assign("/login");
+                      }
+                    }
+                  }}
+                  className="mt-1 flex w-full items-center gap-2 rounded-lg border border-border-interactive bg-surface px-2.5 py-2 text-left font-medium text-foreground hover:bg-elevated disabled:opacity-60"
+                >
+                  <LogOut className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
+                  <span>{signingOut ? "Signing out..." : "Sign Out"}</span>
+                </button>
+              ) : (
+                <div className="mt-1 flex items-center gap-2 rounded-lg bg-surface px-2.5 py-2 text-[11px] text-muted-foreground">
+                  <UserCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {serviceMode === "live"
+                      ? "Sign in to link a live verified session"
+                      : "Live password & RBAC connect in Stage 2"}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         ) : null}

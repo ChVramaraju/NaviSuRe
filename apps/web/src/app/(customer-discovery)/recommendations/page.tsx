@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { RecommendationsExperience } from "@/features/insurance-discovery/components/RecommendationsExperience";
-import { getNaviSureService, getServiceMode } from "@/services/service-provider";
+import { getServiceMode } from "@/services/service-provider";
+import { getServerNaviSureService } from "@/services/server-service-provider";
 
 export const metadata: Metadata = {
   title: "Find My Insurance & Suitability | NaviSuRe",
@@ -9,9 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default async function RecommendationsPage() {
-  const service = getNaviSureService();
+  const service = getServerNaviSureService();
   const serviceMode = getServiceMode();
-  const session = await service.getCurrentSession();
+  const session = await service.getCurrentSession().catch(() => null);
 
   return (
     <RecommendationsExperience

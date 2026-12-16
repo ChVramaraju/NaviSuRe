@@ -93,12 +93,12 @@ export const CONSENT_CATALOG_ITEMS: ConsentMetadataDescriptor[] = [
   },
   {
     purpose: "ai_advisory",
-    title: "Unified Conversational AI Explanations",
+    title: "Unified Conversational AI & Browser Voice Explanations",
     tier: "optional_feature",
     enablesSummary:
-      "Allows NaviSuRe's unified advisor to summarize your deterministic needs outputs, explain AI-assisted insurance recommendation trade-offs, answer per-recommendation customer Q&A, and retrieve policy evidence citations.",
+      "Allows NaviSuRe's unified advisor and in-browser Multilingual Voice AI (Sarvam AI + Gemini Fallback across 9 Indian languages — Ready) to summarize deterministic needs, explain recommendation trade-offs, answer per-recommendation customer Q&A, and cite policy evidence.",
     decliningConsequence:
-      "Automated AI explanations, per-recommendation Q&A, and conversational guidance stay turned off; deterministic breakdowns and manual review remain available.",
+      "Automated AI explanations, browser speech/voice assistant interactions, and conversational Q&A stay turned off; deterministic breakdowns and manual review remain available.",
   },
   {
     purpose: "insurance_suitability_matching",
@@ -120,12 +120,12 @@ export const CONSENT_CATALOG_ITEMS: ConsentMetadataDescriptor[] = [
   },
   {
     purpose: "voice_calling",
-    title: "Voice AI Assisted Sessions",
+    title: "PSTN Telephone Calling & Outbound Voice Calls",
     tier: "capability_gated",
     enablesSummary:
-      "Permits future Voice AI sessions and human advisor voice handoff once provider capability and applicable verification checks are satisfied.",
+      "Permits future PSTN telephone calling and human advisor phone bridge calls once telephony provider capability and applicable Indian telecom compliance checks are satisfied. (Separate from Browser Multilingual Voice AI, which runs under ai_advisory.)",
     decliningConsequence:
-      "Voice calling remains inactive. This control stays disabled until provider readiness and compliance checks are verified.",
+      "PSTN telephone calling remains inactive and locked pending telephony compliance verification. In-browser Multilingual Voice AI in NaviSuRe assistants remains available whenever ai_advisory is granted.",
   },
   {
     purpose: "email_notifications",

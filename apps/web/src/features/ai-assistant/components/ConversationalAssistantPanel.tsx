@@ -21,25 +21,21 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useIsHydrated } from "@/i18n/useAppMessages";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useAppMessages } from "@/i18n/useAppMessages";
+import { useUiStore } from "@/stores/ui-store";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type {
   AssistantActionChip,
   AssistantConversationMessage,
   AssistantPersonaId,
-  MicrophonePermissionState,
-  VoiceOrbState,
 } from "../model/aiAssistantTypes";
-import {
-  detectVoiceCapabilities,
-  speechRecognitionAdapter,
-  speechSynthesisAdapter,
-  type SpeechCaptureSession,
-} from "../services/voiceServiceAdapters";
+import { useMultilingualVoiceSession } from "../hooks/useMultilingualVoiceSession";
 import { useAiAssistantStore } from "../store/useAiAssistantStore";
 import { AssistantVoiceOrb } from "./AssistantVoiceOrb";
+import { MultilingualVoiceControls } from "./MultilingualVoiceControls";
 
 export interface ConversationalAssistantPanelProps {
   persona: AssistantPersonaId;
@@ -53,6 +49,7 @@ export interface ConversationalAssistantPanelProps {
   onSubmitTurn: (
     question: string,
     inputMode: "text" | "voice",
+    spokenLocale?: SupportedLocale,
   ) => Promise<AssistantConversationMessage | null>;
   onExecuteAction: (action: AssistantActionChip) => void;
   contextBadgeLabel?: string;
@@ -93,28 +90,42 @@ export function ConversationalAssistantPanel({
   const [textInput, setTextInput] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const { locale, m } = useAppMessages();
+  const voiceAutoSpeak = useUiStore((s) => s.voiceAutoSpeak);
+  const setVoiceHandsFree = useUiStore((s) => s.setVoiceHandsFree);
+
   // Voice & Audio state
-  const [orbState, setOrbState] = useState<VoiceOrbState>("idle");
-  const [micPermission, setMicPermission] = useState<MicrophonePermissionState>("prompt");
   const [transcriptPreview, setTranscriptPreview] = useState<string | null>(null);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [handsFreeMode, setHandsFreeMode] = useState(false);
   const [audioMuted, setAudioMuted] = useState(false);
+  const [mockSampleOrbState, setMockSampleOrbState] = useState<"idle" | "listening" | null>(null);
 
-  const hydrated = useIsHydrated();
-  const captureSessionRef = useRef<SpeechCaptureSession | null>(null);
-  const voiceCapabilities = useMemo(
-    () =>
-      hydrated
-        ? detectVoiceCapabilities()
-        : {
-            speechRecognitionSupported: false,
-            speechSynthesisSupported: false,
-            productionVoiceConnected: false,
-            statusMessage: "Production Voice AI awaits backend Stage 5/7 integration.",
-          },
-    [hydrated],
-  );
+  const dispatchQuestionRef = useRef<
+    ((rawQuestion: string, inputMode: "text" | "voice", spokenLocale?: SupportedLocale) => Promise<void>) | null
+  >(null);
+
+  const voiceSession = useMultilingualVoiceSession({
+    serviceMode,
+    locale,
+    consentGranted: consentAllowed,
+    handsFree: handsFreeMode,
+    autoSpeak: !audioMuted && voiceAutoSpeak,
+    onTranscriptReady: async ({ transcript, detectedLocale }) => {
+      if (serviceMode === "live") {
+        setTranscriptPreview(null);
+        if (transcript.trim().length >= 2) {
+          await dispatchQuestionRef.current?.(transcript, "voice", detectedLocale);
+        }
+        return;
+      }
+      setTranscriptPreview(transcript);
+      if (handsFreeMode && transcript.trim().length >= 3) {
+        await dispatchQuestionRef.current?.(transcript, "voice", locale);
+      }
+    },
+  });
+
+  const effectiveOrbState = busy ? "generating" : (mockSampleOrbState ?? voiceSession.orbState);
 
   const hasActivePendingPrompt =
     persona === "navisure_ai" && Boolean(pendingNavisurePrompt) && consentAllowed;
@@ -126,141 +137,87 @@ export function ConversationalAssistantPanel({
         : "";
   const effectivePanelOpen = thread.panelOpen || hasActivePendingPrompt;
 
-  useEffect(() => {
-    return () => {
-      captureSessionRef.current?.stop();
-      speechSynthesisAdapter.stop();
-    };
-  }, []);
+  const dispatchQuestion = useCallback(
+    async (
+      rawQuestion: string,
+      inputMode: "text" | "voice",
+      spokenLocale?: SupportedLocale,
+    ) => {
+      const trimmed = rawQuestion.trim();
+      if (!trimmed || !consentAllowed || busy) return;
 
-  const speakResponseText = (content: string) => {
-    if (audioMuted || !voiceCapabilities.speechSynthesisSupported) {
-      return;
-    }
-    setOrbState("speaking");
-    speechSynthesisAdapter.speak(content, {
-      muted: audioMuted,
-      onStart: () => setOrbState("speaking"),
-      onEnd: () => setOrbState((curr) => (curr === "speaking" ? "idle" : curr)),
-      onUnavailable: (reason) => {
-        setOrbState("idle");
-        setVoiceError(reason);
-      },
-    });
-  };
+      setBusy(true);
+      voiceSession.clearError();
 
-  const dispatchQuestion = async (rawQuestion: string, inputMode: "text" | "voice") => {
-    const trimmed = rawQuestion.trim();
-    if (!trimmed || !consentAllowed || busy) return;
+      const userMsg: AssistantConversationMessage = {
+        messageId: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: "user",
+        content: trimmed,
+        createdAt: new Date().toISOString(),
+        inputMode,
+        dataOrigin: serviceMode === "mock" ? "simulated_local_preview" : "live_verified_llm",
+      };
 
-    setBusy(true);
-    setVoiceError(null);
-    setOrbState("processing");
+      const activeSpokenLocale = spokenLocale ?? voiceSession.activeVoiceLocale;
+      const reply = await onSubmitTurn(trimmed, inputMode, activeSpokenLocale);
+      setBusy(false);
 
-    const userMsg: AssistantConversationMessage = {
-      messageId: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: "user",
-      content: trimmed,
-      createdAt: new Date().toISOString(),
-      inputMode,
-      dataOrigin: serviceMode === "mock" ? "simulated_local_preview" : "live_verified_llm",
-    };
-
-    const reply = await onSubmitTurn(trimmed, inputMode);
-    setBusy(false);
-
-    if (reply) {
-      appendUserAndAssistantMessages(persona, userMsg, reply);
-      if (inputMode === "text") {
-        setTextInput("");
-        if (persona === "navisure_ai" && pendingNavisurePrompt) {
-          setPendingNavisurePrompt(null);
+      if (reply) {
+        if (reply.responseLocale) {
+          voiceSession.setActiveVoiceLocale(reply.responseLocale);
         }
-      } else {
-        setTranscriptPreview(null);
-      }
+        appendUserAndAssistantMessages(persona, userMsg, reply);
+        if (inputMode === "text") {
+          setTextInput("");
+          if (persona === "navisure_ai" && pendingNavisurePrompt) {
+            setPendingNavisurePrompt(null);
+          }
+        } else {
+          setTranscriptPreview(null);
+        }
 
-      if (inputMode === "voice" && !audioMuted) {
-        speakResponseText(reply.content);
-      } else {
-        setOrbState("idle");
+        const shouldSpeak =
+          !audioMuted &&
+          (inputMode === "voice" || (serviceMode === "live" && voiceAutoSpeak));
+        if (shouldSpeak) {
+          const activeLocale = useUiStore.getState().locale;
+          const replyLocale =
+            reply.responseLocale ?? spokenLocale ?? voiceSession.activeVoiceLocale ?? activeLocale;
+          void voiceSession.speakReply(reply.content, replyLocale);
+        }
       }
-      return;
-    }
+    },
+    [
+      appendUserAndAssistantMessages,
+      audioMuted,
+      busy,
+      consentAllowed,
+      onSubmitTurn,
+      pendingNavisurePrompt,
+      persona,
+      serviceMode,
+      setPendingNavisurePrompt,
+      voiceAutoSpeak,
+      voiceSession,
+    ],
+  );
 
-    setOrbState("idle");
-  };
+  useEffect(() => {
+    dispatchQuestionRef.current = dispatchQuestion;
+  }, [dispatchQuestion]);
 
   const handleToggleVoiceCapture = () => {
-    setVoiceError(null);
-
-    if (orbState === "speaking") {
-      speechSynthesisAdapter.stop();
-      setOrbState("interrupted");
-      return;
-    }
-
-    if (orbState === "listening") {
-      captureSessionRef.current?.stop();
-      captureSessionRef.current = null;
-      setOrbState("idle");
-      return;
-    }
-
-    if (!consentAllowed) {
-      setVoiceError(consentBlockedReason);
-      return;
-    }
-
-    if (serviceMode === "live") {
-      setOrbState("unavailable");
-      setMicPermission("unsupported");
-      setVoiceError(
-        "Production cloud Voice AI awaits Stage 5 integration. Live mode refuses simulated speech.",
-      );
-      return;
-    }
-
-    if (!speechRecognitionAdapter.isSupported()) {
-      setOrbState("unavailable");
-      setMicPermission("unsupported");
-      setVoiceError(voiceCapabilities.statusMessage);
-      return;
-    }
-
-    setOrbState("listening");
-    const session = speechRecognitionAdapter.startCapture({
-      lang: "en-IN",
-      onTranscript: (text, isFinal) => {
-        setMicPermission("granted");
-        setTranscriptPreview(text);
-        if (isFinal && handsFreeMode && text.trim().length >= 3) {
-          void dispatchQuestion(text, "voice");
-        }
-      },
-      onError: (code, message) => {
-        setVoiceError(message);
-        if (code === "not-allowed") {
-          setMicPermission("denied");
-          setOrbState("unavailable");
-        } else {
-          setOrbState("interrupted");
-        }
-      },
-      onEnd: () => {
-        setOrbState((prev) => (prev === "listening" ? "idle" : prev));
-      },
-    });
-    captureSessionRef.current = session;
+    setMockSampleOrbState(null);
+    void voiceSession.toggleListening();
   };
 
   const handleSimulateLocalVoiceSample = () => {
     if (!consentAllowed || serviceMode !== "mock") return;
-    setVoiceError(null);
-    setOrbState("listening");
+    voiceSession.clearError();
+    setMockSampleOrbState("listening");
     setTranscriptPreview(sampleVoicePhrase);
     window.setTimeout(() => {
-      setOrbState("idle");
+      setMockSampleOrbState(null);
     }, 280);
   };
 
@@ -273,7 +230,7 @@ export function ConversationalAssistantPanel({
       <div className="rounded-2xl border border-border-interactive/60 bg-surface/90 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <AssistantVoiceOrb
-            orbState={orbState}
+            orbState={effectiveOrbState}
             personaTitle={title}
             onPress={handleToggleVoiceCapture}
             compact
@@ -286,7 +243,11 @@ export function ConversationalAssistantPanel({
               aria-checked={handsFreeMode}
               data-testid={`${testIdPrefix}-handsfree-toggle`}
               disabled={!consentAllowed}
-              onClick={() => setHandsFreeMode((prev) => !prev)}
+              onClick={() => {
+                const next = !handsFreeMode;
+                setHandsFreeMode(next);
+                setVoiceHandsFree(next);
+              }}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
                 handsFreeMode
                   ? "border-primary bg-primary text-primary-foreground"
@@ -302,7 +263,7 @@ export function ConversationalAssistantPanel({
               aria-label={audioMuted ? "Unmute spoken responses" : "Mute spoken responses"}
               data-testid={`${testIdPrefix}-mute-toggle`}
               onClick={() => {
-                if (!audioMuted) speechSynthesisAdapter.stop();
+                if (!audioMuted) voiceSession.interruptSpeaking();
                 setAudioMuted((prev) => !prev);
               }}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border-interactive bg-card text-foreground hover:bg-elevated"
@@ -313,26 +274,28 @@ export function ConversationalAssistantPanel({
                 <Volume2 className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
               )}
             </button>
-
-            {orbState === "speaking" ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                data-testid={`${testIdPrefix}-interrupt-btn`}
-                onClick={() => {
-                  speechSynthesisAdapter.stop();
-                  setOrbState("interrupted");
-                }}
-              >
-                Stop Speaking
-              </Button>
-            ) : null}
           </div>
         </div>
 
+        <MultilingualVoiceControls
+          serviceMode={serviceMode}
+          locale={locale}
+          activeVoiceLocale={voiceSession.activeVoiceLocale}
+          orbState={effectiveOrbState}
+          micLevel={voiceSession.micLevel}
+          isSpeaking={voiceSession.isSpeaking}
+          canReplay={voiceSession.canReplay}
+          detectedLocaleNotice={voiceSession.detectedLocaleNotice}
+          lastProviderMeta={voiceSession.lastProviderMeta}
+          testIdPrefix={testIdPrefix}
+          onInterrupt={voiceSession.interruptSpeaking}
+          onReplay={() => void voiceSession.replayLastReply()}
+          onAcceptLocaleSwitch={voiceSession.acceptDetectedLocaleSwitch}
+          onDismissLocaleSwitch={voiceSession.dismissDetectedLocaleSwitch}
+        />
+
         {/* Visible Active Mic Indicator when listening */}
-        {orbState === "listening" ? (
+        {effectiveOrbState === "listening" ? (
           <div
             role="status"
             data-testid={`${testIdPrefix}-mic-active-indicator`}
@@ -340,14 +303,14 @@ export function ConversationalAssistantPanel({
           >
             <span className="inline-flex items-center gap-1.5">
               <Mic className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-              <span>Microphone Active ({handsFreeMode ? "Hands-Free Mode" : "Push-to-Talk"})</span>
+              <span>Microphone Active ({handsFreeMode ? m.voiceUi.handsFreeLabel : "Push-to-Talk"})</span>
             </span>
             <button
               type="button"
-              onClick={handleToggleVoiceCapture}
+              onClick={() => voiceSession.stopListening()}
               className="underline underline-offset-2"
             >
-              Stop
+              {m.voiceUi.micStop}
             </button>
           </div>
         ) : null}
@@ -355,11 +318,11 @@ export function ConversationalAssistantPanel({
         {/* Explicit Voice Boundary & Preview Transcript Action */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span>
-            {micPermission === "denied"
-              ? "Microphone denied — text mode remains active."
-              : voiceCapabilities.speechRecognitionSupported
-                ? "Browser speech adapter active (Stage 5 Whisper/TTS pending)."
-                : "Cloud Voice AI unconfigured — speak via browser when supported or preview transcript."}
+            {voiceSession.errorCode === "PERMISSION_DENIED"
+              ? m.voiceUi.permissionDenied
+              : serviceMode === "live"
+                ? m.voiceUi.liveVoiceBadge
+                : m.voiceUi.mockVoiceBadge}
           </span>
           {serviceMode === "mock" ? (
             <button
@@ -374,14 +337,14 @@ export function ConversationalAssistantPanel({
           ) : null}
         </div>
 
-        {voiceError ? (
+        {voiceSession.errorMessage ? (
           <p
             role="status"
             data-testid={`${testIdPrefix}-voice-error`}
             className="flex items-start gap-1.5 rounded-lg border border-[var(--nsr-warning-border)]/45 bg-[var(--nsr-warning-bg)]/45 p-2 text-[11px] text-[var(--nsr-warning-text)]"
           >
             <MicOff className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{voiceError}</span>
+            <span>{voiceSession.errorMessage}</span>
           </p>
         ) : null}
 
@@ -511,16 +474,19 @@ export function ConversationalAssistantPanel({
                               ? "Simulated Local Preview"
                               : "Live AI"}
                           </StatusBadge>
-                          {voiceCapabilities.speechSynthesisSupported ? (
-                            <button
-                              type="button"
-                              aria-label="Listen to response"
-                              onClick={() => speakResponseText(msg.content)}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:text-foreground"
-                            >
-                              <Volume2 className="h-3 w-3" aria-hidden="true" />
-                            </button>
-                          ) : null}
+                          <button
+                            type="button"
+                            aria-label="Listen to response"
+                            onClick={() =>
+                              void voiceSession.speakReply(
+                                msg.content,
+                                msg.responseLocale ?? locale,
+                              )
+                            }
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-muted-foreground hover:text-foreground"
+                          >
+                            <Volume2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
                         </>
                       ) : null}
                     </div>

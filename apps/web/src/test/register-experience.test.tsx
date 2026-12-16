@@ -186,22 +186,37 @@ describe("Stage F3 Registration (Gates A-D) — Lifecycle Safety, OTP, Consent &
 
   it("enforces consent-first registration lifecycle: blocks premature Step 2 user creation and blocks unconsented completion", async () => {
     const signInWithOtpSpy = vi.fn();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          otp_dispatched: true,
+          cooldown_seconds: 30,
+          message: "6-digit verification code sent via Resend. No account created before consent.",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
     vi.spyOn(supabaseClient, "isSupabaseConfigured").mockReturnValue(true);
     vi.spyOn(serviceProvider, "getServiceMode").mockReturnValue("live");
     vi.spyOn(supabaseClient, "createSupabaseBrowserClient").mockReturnValue({
       auth: { signInWithOtp: signInWithOtpSpy, verifyOtp: vi.fn() },
     } as never);
 
-    // Step 2 must NEVER invoke client signInWithOtp(shouldCreateUser: true) before consent
+    // Step 2 invokes backend pre-consent challenge and NEVER calls signInWithOtp(shouldCreateUser: true)
     const preConsentReq = await requestRegistrationVerification({
       fullName: "Meera Nair",
       contactChannel: "email",
       destination: "meera@example.com",
     });
-    expect(preConsentReq.ok).toBe(false);
-    if (!preConsentReq.ok) {
-      expect(preConsentReq.code).toBe("pre_consent_backend_required");
+    expect(preConsentReq.ok).toBe(true);
+    if (preConsentReq.ok) {
+      expect(preConsentReq.mode).toBe("live_provider");
+      expect(preConsentReq.otpDispatched).toBe(true);
     }
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/auth/register/challenge"),
+      expect.objectContaining({ method: "POST" }),
+    );
     expect(signInWithOtpSpy).not.toHaveBeenCalled();
 
     // Completion strictly rejects missing consent
@@ -235,7 +250,16 @@ describe("Stage F3 Registration (Gates A-D) — Lifecycle Safety, OTP, Consent &
     }
   });
 
-  it("surfaces pre-consent backend block cleanly in UI when live provider mode lacks Stage 2 challenge endpoint", async () => {
+  it("surfaces live backend challenge error honestly in UI when pre-consent dispatch fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail:
+            "Email OTP delivery is restricted in Resend sandbox mode to verified owner addresses until a custom sender domain is verified.",
+        }),
+        { status: 422, headers: { "Content-Type": "application/json" } },
+      ),
+    );
     vi.spyOn(supabaseClient, "isSupabaseConfigured").mockReturnValue(true);
     vi.spyOn(serviceProvider, "getServiceMode").mockReturnValue("live");
 
@@ -247,10 +271,8 @@ describe("Stage F3 Registration (Gates A-D) — Lifecycle Safety, OTP, Consent &
     await user.type(screen.getByLabelText("Create password", { exact: true }), "SecurePass9");
     await user.click(screen.getByRole("button", { name: /continue to verification/i }));
 
-    expect(await screen.findByText("Pre-consent verification unavailable")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Stage 2 backend challenge service so no account is created/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Verification delivery failed")).toBeInTheDocument();
+    expect(screen.getByText(/Resend sandbox mode to verified owner addresses/i)).toBeInTheDocument();
   }, 15000);
 
   it("handles disabled provider capability honestly and counts down resend timer", async () => {

@@ -2,13 +2,16 @@
 
 import { AlertCircle, ArrowLeft, FileSearch } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConversationalAssistantPanel } from "@/features/ai-assistant/components/ConversationalAssistantPanel";
 import { generatePolicyLensAiReply } from "@/features/ai-assistant/services/policyLensAiEngine";
+import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
 import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/DiscoveryHeroBanner";
 import { useHydratedDiscoveryContext } from "@/features/insurance-discovery/hooks/useHydratedDiscoveryContext";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import type { PolicyLensTrustLayer } from "../model/policyLensTypes";
 import { usePolicyLensStore } from "../store/usePolicyLensStore";
 
@@ -48,8 +51,9 @@ export function PolicyComparisonExperience({
   const { locale, m } = useAppMessages();
   const { policyConsentGuards } = useHydratedDiscoveryContext({
     forceAuthenticatedCustomer: true,
+    serviceMode,
   });
-  const { analyses, comparisonMatrix, capabilityFeedback, comparePolicyPair } =
+  const { analyses, comparisonMatrix, capabilityFeedback, loadAnalyses, comparePolicyPair } =
     usePolicyLensStore();
 
   const [leftId, setLeftId] = useState<string>(analyses[0]?.analysisId ?? "");
@@ -57,30 +61,93 @@ export function PolicyComparisonExperience({
     analyses[2]?.analysisId ?? analyses[1]?.analysisId ?? "",
   );
 
+  const adapterOptions = useMemo(
+    () => ({
+      serviceMode,
+      liveApiBaseUrl: getLiveApiBaseUrl(),
+    }),
+    [serviceMode],
+  );
+
   useEffect(() => {
-    if (leftId && rightId) {
-      comparePolicyPair(leftId, rightId);
+    if (
+      serviceMode === "live" &&
+      policyConsentGuards.uploadAndExtractionAllowed &&
+      capabilityFeedback.catalog.status === "idle"
+    ) {
+      void loadAnalyses(adapterOptions);
     }
-  }, [leftId, rightId, comparePolicyPair]);
+  }, [
+    serviceMode,
+    policyConsentGuards.uploadAndExtractionAllowed,
+    capabilityFeedback.catalog.status,
+    loadAnalyses,
+    adapterOptions,
+  ]);
 
-  const leftDoc = analyses.find((a) => a.analysisId === leftId) ?? null;
-  const rightDoc = analyses.find((a) => a.analysisId === rightId) ?? null;
+  const effectiveLeftId = leftId || analyses[0]?.analysisId || "";
+  const effectiveRightId = rightId || analyses[2]?.analysisId || analyses[1]?.analysisId || "";
 
-  const handleCompareAiTurn = async (question: string, inputMode: "text" | "voice") => {
-    if (serviceMode !== "mock") {
-      return {
-        messageId: `live-pl-cmp-${Date.now()}`,
-        role: "assistant" as const,
-        content:
-          "Live PolicyLens document comparison AI is unavailable until the Stage 4 backend connects.",
-        inputMode,
-        createdAt: new Date().toISOString(),
-        dataOrigin: "live_verified_llm" as const,
-      };
+  useEffect(() => {
+    if (effectiveLeftId && effectiveRightId) {
+      comparePolicyPair(effectiveLeftId, effectiveRightId);
     }
+  }, [effectiveLeftId, effectiveRightId, comparePolicyPair]);
 
+  const leftDoc = analyses.find((a) => a.analysisId === effectiveLeftId) ?? null;
+  const rightDoc = analyses.find((a) => a.analysisId === effectiveRightId) ?? null;
+
+  const liveConvIdRef = useRef<string | null>(null);
+
+  const handleCompareAiTurn = async (
+    question: string,
+    inputMode: "text" | "voice",
+    spokenLocale?: SupportedLocale,
+  ) => {
     if (!leftDoc) {
       return null;
+    }
+
+    if (serviceMode !== "mock") {
+      try {
+        const res = await submitLiveAdvisorTurn({
+          message: rightDoc
+            ? `Compare policy '${leftDoc.fileName}' against '${rightDoc.fileName}': ${question}`
+            : question,
+          locale,
+          inputMode,
+          autoDetectLanguage: true,
+          detectedSpeechLocale: spokenLocale,
+          scope: "policylens",
+          policyDocumentId: leftDoc.analysisId,
+          secondaryPolicyDocumentId: rightDoc?.analysisId,
+          conversationId: liveConvIdRef.current,
+        });
+        if (res.conversationId) {
+          liveConvIdRef.current = res.conversationId;
+        }
+        return {
+          messageId: res.checkpointId || `live-pl-cmp-${Date.now()}`,
+          role: "assistant" as const,
+          content: res.assistantReply || "No response returned from PolicyLens comparison AI.",
+          inputMode,
+          responseLocale: res.responseLocale,
+          createdAt: new Date().toISOString(),
+          dataOrigin: "live_verified_llm" as const,
+        };
+      } catch (err) {
+        return {
+          messageId: `live-pl-cmp-err-${Date.now()}`,
+          role: "assistant" as const,
+          content:
+            err instanceof Error
+              ? err.message
+              : "Live PolicyLens comparison AI request failed. Ensure policy_document_intelligence and ai_advisory consents are granted.",
+          inputMode,
+          createdAt: new Date().toISOString(),
+          dataOrigin: "live_verified_llm" as const,
+        };
+      }
     }
 
     return generatePolicyLensAiReply({
@@ -127,7 +194,7 @@ export function PolicyComparisonExperience({
           <select
             id="policy-compare-left"
             data-testid="policy-compare-select-left"
-            value={leftId}
+            value={effectiveLeftId}
             onChange={(e) => setLeftId(e.target.value)}
             className="h-10 w-full rounded-xl border border-border-interactive bg-surface px-3 text-foreground"
           >
@@ -146,7 +213,7 @@ export function PolicyComparisonExperience({
           <select
             id="policy-compare-right"
             data-testid="policy-compare-select-right"
-            value={rightId}
+            value={effectiveRightId}
             onChange={(e) => setRightId(e.target.value)}
             className="h-10 w-full rounded-xl border border-border-interactive bg-surface px-3 text-foreground"
           >
@@ -158,6 +225,29 @@ export function PolicyComparisonExperience({
           </select>
         </div>
       </section>
+
+      {serviceMode === "live" && analyses.length < 2 ? (
+        <div
+          data-testid="policy-compare-live-empty"
+          className="rounded-2xl border border-dashed border-border-interactive bg-card/85 p-6 text-center text-xs text-muted-foreground space-y-2"
+        >
+          <p className="font-semibold text-foreground">
+            {capabilityFeedback.catalog.status === "loading"
+              ? "Loading your private PolicyLens documents..."
+              : "Upload at least two policy documents to compare wordings side-by-side."}
+          </p>
+          <p>
+            Currently available live documents: <strong>{analyses.length}</strong>. Synthetic samples
+            remain strictly isolated in Mock / Local Preview mode.
+          </p>
+          <Link
+            href="/policy-lens"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 font-semibold text-primary-foreground"
+          >
+            <span>Return to PolicyLens Upload</span>
+          </Link>
+        </div>
+      ) : null}
 
       {capabilityFeedback.compare.status === "error" ? (
         <div

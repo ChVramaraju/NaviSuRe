@@ -70,7 +70,7 @@ export interface ProductCatalogOverlay {
   maxSumAssuredInr: number;
   minTenureYears: number;
   maxTenureYears: number;
-  indicativeAnnualPremiumInr: number;
+  indicativeAnnualPremiumInr: number | null;
   claimSettlementRatioPercent: number | null;
   solvencyRatioNote: string | null;
   waitingPeriodSummary: string;
@@ -96,17 +96,23 @@ export type EnrichedInsuranceProduct = InsuranceProduct & {
 };
 
 export type ComparisonMatrixFieldKey =
+  | "uin"
   | "category"
   | "insurer"
   | "entry_age_band"
   | "sum_assured_band"
   | "tenure_band"
+  | "premium_payment_options"
   | "indicative_annual_premium"
+  | "death_benefit_summary"
+  | "maturity_benefit_summary"
   | "claim_settlement_ratio"
   | "solvency_ratio"
   | "waiting_period"
+  | "grace_revival_terms"
   | "rider_options"
   | "surrender_paid_up"
+  | "loan_tax_terms"
   | "key_exclusions"
   | "underwriting_notice"
   | "evidence_review_status";

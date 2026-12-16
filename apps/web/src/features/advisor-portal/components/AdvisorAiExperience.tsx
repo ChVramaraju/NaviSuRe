@@ -1,7 +1,13 @@
 "use client";
 
-import { Bot, FileLock2, Send, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { Bot, FileLock2, Mic, Send, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useAppMessages } from "@/i18n/useAppMessages";
+import { MultilingualVoiceControls } from "@/features/ai-assistant/components/MultilingualVoiceControls";
+import { useMultilingualVoiceSession } from "@/features/ai-assistant/hooks/useMultilingualVoiceSession";
+import { submitLiveAdvisorPortalTurn } from "@/features/ai-assistant/services/voiceApiClient";
+import { getServiceMode } from "@/services/service-provider";
 import { projectBriefForAdvisorAppointment } from "../services/advisorPortalAdapter";
 import { useAdvisorPortalStore } from "../store/useAdvisorPortalStore";
 
@@ -11,8 +17,16 @@ const QUICK_PROMPTS = [
   "Draft closing checklist before logging follow-up",
 ] as const;
 
-export function AdvisorAiExperience() {
+export interface AdvisorAiExperienceProps {
+  serviceMode?: "mock" | "live";
+}
+
+export function AdvisorAiExperience({ serviceMode }: AdvisorAiExperienceProps = {}) {
+  const effectiveServiceMode = serviceMode ?? getServiceMode();
+  const { locale, m } = useAppMessages();
   const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
   const activeAdvisorId = useAdvisorPortalStore((s) => s.activeAdvisorId);
   const appointments = useAdvisorPortalStore((s) => s.appointments);
   const selectedCustomerBriefApptId = useAdvisorPortalStore(
@@ -23,6 +37,7 @@ export function AdvisorAiExperience() {
   );
   const aiMessages = useAdvisorPortalStore((s) => s.aiMessages);
   const sendAdvisorAiMessage = useAdvisorPortalStore((s) => s.sendAdvisorAiMessage);
+  const appendLiveAdvisorAiTurn = useAdvisorPortalStore((s) => s.appendLiveAdvisorAiTurn);
 
   const ownedAppts = appointments.filter((a) => a.advisorId === activeAdvisorId);
   const selectedAppt =
@@ -33,11 +48,81 @@ export function AdvisorAiExperience() {
     ? projectBriefForAdvisorAppointment(selectedAppt, activeAdvisorId)
     : null;
 
+  const submitAdvisorTurnRef = useRef<
+    ((questionText: string, mode: "text" | "voice", spokenLocale?: SupportedLocale) => Promise<void>) | null
+  >(null);
+
+  const voiceSession = useMultilingualVoiceSession({
+    serviceMode: effectiveServiceMode,
+    locale,
+    consentGranted: true,
+    onTranscriptReady: async ({ transcript, detectedLocale }) => {
+      if (effectiveServiceMode === "live" && transcript.trim()) {
+        await submitAdvisorTurnRef.current?.(transcript, "voice", detectedLocale);
+        return;
+      }
+      setPrompt(transcript);
+    },
+  });
+
+  const submitAdvisorTurn = async (
+    questionText: string,
+    mode: "text" | "voice",
+    spokenLocale?: SupportedLocale,
+  ) => {
+    const cleaned = questionText.trim();
+    if (!cleaned || busy) return;
+    setLiveError(null);
+
+    if (effectiveServiceMode === "live") {
+      setBusy(true);
+      try {
+        const activeLocale = spokenLocale ?? voiceSession.activeVoiceLocale ?? locale;
+        const res = await submitLiveAdvisorPortalTurn({
+          prompt: cleaned,
+          locale,
+          inputMode: mode,
+          autoDetectLanguage: true,
+          detectedSpeechLocale: spokenLocale ?? activeLocale,
+          appointmentId: selectedAppt?.appointmentId ?? null,
+        });
+        const replyLocale = res.responseLocale ?? res.locale ?? activeLocale;
+        voiceSession.setActiveVoiceLocale(replyLocale);
+        appendLiveAdvisorAiTurn({
+          prompt: cleaned,
+          assistantReply: res.assistantReply,
+          inputMode: mode,
+          scopedAppointmentId: res.scopedAppointmentId || selectedAppt?.appointmentId || null,
+        });
+        if (mode === "text") setPrompt("");
+        if (mode === "voice" || voiceSession.autoSpeak) {
+          void voiceSession.speakReply(res.assistantReply, replyLocale);
+        }
+      } catch (err) {
+        setLiveError(err instanceof Error ? err.message : "Advisor AI turn failed.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    const res = sendAdvisorAiMessage(cleaned, mode);
+    if (res.ok && mode === "text") setPrompt("");
+    if (res.ok && mode === "voice") {
+      const latest = useAdvisorPortalStore.getState().aiMessages.at(-1);
+      if (latest?.role === "assistant") {
+        void voiceSession.speakReply(latest.content, locale);
+      }
+    }
+  };
+
+  useEffect(() => {
+    submitAdvisorTurnRef.current = submitAdvisorTurn;
+  });
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prompt.trim()) return;
-    const res = sendAdvisorAiMessage(prompt, "text");
-    if (res.ok) setPrompt("");
+    void submitAdvisorTurn(prompt, "text");
   };
 
   return (
@@ -46,7 +131,9 @@ export function AdvisorAiExperience() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-[11px] font-semibold tracking-wider text-primary uppercase dark:text-accent">
-              Isolated Advisor Copilot · Stage 7 LangGraph Pending
+              {effectiveServiceMode === "live"
+                ? `Isolated Advisor Copilot · ${m.voiceUi.liveVoiceBadge}`
+                : "Isolated Advisor Copilot · Stage 7 LangGraph Pending"}
             </p>
             <h1 className="mt-1 font-display text-2xl font-semibold text-foreground">
               Advisor AI Preparation Workspace
@@ -83,7 +170,9 @@ export function AdvisorAiExperience() {
             Customer Unified AI History Isolated
           </span>
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 font-medium text-amber-800 dark:text-amber-200">
-            Simulated Local Preview Responses Only
+            {effectiveServiceMode === "live"
+              ? "Live Consented-Brief Scoping Active"
+              : "Simulated Local Preview Responses Only"}
           </span>
         </div>
       </header>
@@ -106,7 +195,9 @@ export function AdvisorAiExperience() {
                   )}
                   <span>
                     {msg.role === "assistant"
-                      ? "Simulated Advisor AI (Local Preview)"
+                      ? effectiveServiceMode === "live"
+                        ? "Live Advisor Prep AI"
+                        : "Simulated Advisor AI (Local Preview)"
                       : "Advisor Query"}
                   </span>
                 </div>
@@ -116,13 +207,41 @@ export function AdvisorAiExperience() {
           </div>
 
           <div className="space-y-3 border-t border-border pt-3">
+            <MultilingualVoiceControls
+              serviceMode={effectiveServiceMode}
+              locale={locale}
+              activeVoiceLocale={voiceSession.activeVoiceLocale}
+              orbState={busy ? "generating" : voiceSession.orbState}
+              micLevel={voiceSession.micLevel}
+              isSpeaking={voiceSession.isSpeaking}
+              canReplay={voiceSession.canReplay}
+              detectedLocaleNotice={voiceSession.detectedLocaleNotice}
+              lastProviderMeta={voiceSession.lastProviderMeta}
+              testIdPrefix="advisor-ai"
+              onInterrupt={voiceSession.interruptSpeaking}
+              onReplay={() => void voiceSession.replayLastReply()}
+              onAcceptLocaleSwitch={voiceSession.acceptDetectedLocaleSwitch}
+              onDismissLocaleSwitch={voiceSession.dismissDetectedLocaleSwitch}
+            />
+
+            {liveError || voiceSession.errorMessage ? (
+              <p
+                role="status"
+                data-testid="advisor-ai-error"
+                className="text-[11px] text-[var(--nsr-warning-text)]"
+              >
+                {liveError ?? voiceSession.errorMessage}
+              </p>
+            ) : null}
+
             <div className="flex flex-wrap gap-1.5">
               {QUICK_PROMPTS.map((q) => (
                 <button
                   key={q}
                   type="button"
-                  onClick={() => sendAdvisorAiMessage(q, "text")}
-                  className="inline-flex items-center gap-1 rounded-full border border-border-interactive bg-surface px-3 py-1 text-[11px] font-medium text-foreground hover:bg-background"
+                  disabled={busy}
+                  onClick={() => void submitAdvisorTurn(q, "text")}
+                  className="inline-flex items-center gap-1 rounded-full border border-border-interactive bg-surface px-3 py-1 text-[11px] font-medium text-foreground hover:bg-background disabled:opacity-50"
                 >
                   <Sparkles className="h-3 w-3 text-primary dark:text-accent" aria-hidden="true" />
                   <span>{q}</span>
@@ -131,6 +250,19 @@ export function AdvisorAiExperience() {
             </div>
 
             <form onSubmit={handleSend} className="flex gap-2">
+              <button
+                type="button"
+                data-testid="advisor-ai-mic-btn"
+                aria-label={voiceSession.isRecording ? m.voiceUi.micStop : m.voiceUi.micStart}
+                onClick={() => void voiceSession.toggleListening()}
+                className={`inline-flex items-center justify-center rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  voiceSession.isRecording
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border-interactive bg-surface text-foreground hover:bg-background"
+                }`}
+              >
+                <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
               <input
                 type="text"
                 value={prompt}
@@ -141,11 +273,12 @@ export function AdvisorAiExperience() {
               />
               <button
                 type="submit"
+                disabled={busy}
                 data-testid="send-advisor-ai-btn"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Send</span>
+                <span>{m.actions.send}</span>
               </button>
             </form>
           </div>

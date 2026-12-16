@@ -130,7 +130,9 @@ export function generateNaviSuReAiReply(
     qLower.includes("cost")
   ) {
     const sortedByPremium = [...(recs.length > 0 ? recs.map((r) => r.product) : params.products)].sort(
-      (a, b) => a.overlay.indicativeAnnualPremiumInr - b.overlay.indicativeAnnualPremiumInr,
+      (a, b) =>
+        (a.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER) -
+        (b.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER),
     );
     const leanest = sortedByPremium[0];
     const priciest = sortedByPremium[sortedByPremium.length - 1];
@@ -139,10 +141,20 @@ export function generateNaviSuReAiReply(
       const picked = params.shortlistedIds
         .map((id) => params.products.find((p) => p.productId === id))
         .filter((p): p is EnrichedInsuranceProduct => Boolean(p))
-        .sort((a, b) => a.overlay.indicativeAnnualPremiumInr - b.overlay.indicativeAnnualPremiumInr);
+        .sort(
+          (a, b) =>
+            (a.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER) -
+            (b.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER),
+        );
       const low = picked[0];
       const high = picked[picked.length - 1];
-      if (low && high && low.productId !== high.productId) {
+      if (
+        low &&
+        high &&
+        low.productId !== high.productId &&
+        high.overlay.indicativeAnnualPremiumInr !== null &&
+        low.overlay.indicativeAnnualPremiumInr !== null
+      ) {
         const diff =
           high.overlay.indicativeAnnualPremiumInr - low.overlay.indicativeAnnualPremiumInr;
         return {

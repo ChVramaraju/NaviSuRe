@@ -17,6 +17,7 @@ export interface SecondaryWorkspaceRowProps {
   advisors: AdvisorDirectoryEntry[];
   notificationPrefs: NotificationPreferences;
   voiceStatus: VoiceProviderStatus;
+  serviceMode?: "mock" | "live";
   onSelectFeature: (topic: Exclude<FeaturePreviewTopic, null>) => void;
 }
 
@@ -24,6 +25,7 @@ export function SecondaryWorkspaceRow({
   advisors,
   notificationPrefs,
   voiceStatus,
+  serviceMode = "mock",
 }: SecondaryWorkspaceRowProps) {
   const { m } = useAppMessages();
   const consents = useCustomerWorkspaceStore((s) => s.consents);
@@ -57,7 +59,7 @@ export function SecondaryWorkspaceRow({
               </h3>
             </div>
             <p className="text-xs font-semibold text-foreground/90">
-              {advisors.length} Synthetic Advisors
+              {advisors.length} {serviceMode === "live" ? "Catalog Advisors" : "Synthetic Advisors"}
             </p>
             <p className="text-[11px] text-muted-foreground">
               Filter specialists, review shared scope &amp; book IST slots.
@@ -88,7 +90,11 @@ export function SecondaryWorkspaceRow({
                 {m.dashboard.secondary.notificationsTitle}
               </h3>
               <StatusBadge tone="neutral">
-                {unreadCount > 0 ? `${unreadCount} Unread` : "Mock Preferences"}
+                {unreadCount > 0
+                  ? `${unreadCount} Unread`
+                  : serviceMode === "live"
+                    ? "Live Preferences"
+                    : "Mock Preferences"}
               </StatusBadge>
             </div>
             <p className="text-xs font-medium text-foreground/90">

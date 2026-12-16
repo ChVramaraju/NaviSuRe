@@ -59,17 +59,30 @@ export interface AdminCustomerScrubbedSummary {
   dataOrigin: DataOrigin;
 }
 
-export type AdminInsurerCategory = "india_readiness_slot" | "synthetic_demo_insurer";
+export type AdminInsurerCategory =
+  | "india_readiness_slot"
+  | "synthetic_demo_insurer"
+  | "official_indian_insurer";
 
 export interface AdminInsurerRecord {
   insurerId: string;
   displayName: string;
+  legalName?: string | null;
+  brandName?: string | null;
   category: AdminInsurerCategory;
   regulatoryRef: string;
-  readinessState: "pending_stage_4_partner_agreement" | "synthetic_preview_active" | "on_hold";
+  readinessState:
+    | "pending_stage_4_partner_agreement"
+    | "synthetic_preview_active"
+    | "on_hold"
+    | "live_active"
+    | "verified_live";
   maintenanceHold: boolean;
   supportedCategories: string[];
   freshnessNote: string;
+  websiteUrl?: string | null;
+  companyDescription?: string | null;
+  verifiedAt?: string | null;
   dataOrigin: DataOrigin;
 }
 
@@ -77,6 +90,7 @@ export type AdminPublicationState =
   | "draft"
   | "under_review"
   | "published_demo"
+  | "published_live"
   | "unpublished";
 
 export interface AdminManagedProduct extends InsuranceProduct {
@@ -150,9 +164,26 @@ export interface AdminFeedbackItem {
   dataOrigin: DataOrigin;
 }
 
+export interface AdminExtractionEvidenceItem {
+  id: string;
+  fieldKey: string;
+  extractedValueText: string | null;
+  sourceUrl: string;
+  documentName: string;
+  pageNumber: number | null;
+  sectionRef: string | null;
+  supportingText: string | null;
+  extractionMethod: string;
+  confidence: number;
+  verificationStatus: "pending_review" | "verified" | "rejected" | "conflicting" | "unknown";
+  reviewerNote: string | null;
+  verifiedAt: string | null;
+}
+
 export interface AdminIngestionJobItem {
   jobId: string;
   sourceTitle: string;
+  sourceUrl?: string;
   insurerName: string;
   pipelineStage:
     | "authorized_fetch"
@@ -166,8 +197,18 @@ export interface AdminIngestionJobItem {
     | "requires_review";
   parserVersion: string;
   checksum: string;
-  freshnessStatus: "synthetic_baseline" | "stale_review_needed" | "pending_stage_4_worker";
+  freshnessStatus: "synthetic_baseline" | "stale_review_needed" | "pending_stage_4_worker" | "fresh";
   errorDetail: string | null;
+  detectedUin?: string | null;
+  archivedDocumentPath?: string | null;
+  archivedPdfUrls?: string[];
+  duplicateOfProductId?: string | null;
+  conflictNotes?: string | null;
+  pendingEvidenceCount?: number;
+  verifiedEvidenceCount?: number;
+  rejectedEvidenceCount?: number;
+  unknownEvidenceCount?: number;
+  reviewDisposition?: string | null;
   updatedAt: string;
   dataOrigin: DataOrigin;
 }
@@ -180,13 +221,27 @@ export interface AdminModelOpsEntry extends ModelHealthEntry {
   datasetProvenanceStatus: "synthetic_pipeline_only" | "labelled_dataset_pending";
   evalSliceReadiness: Record<SupportedLocale, "not_evaluated" | "synthetic_smoke">;
   rollbackGateReady: boolean;
+  evalSummary?: string | null;
+  workerReachable?: boolean;
+  residentInMemory?: boolean;
+}
+
+export interface AdminSpecialistRuntimeItem {
+  node: string;
+  scope: string;
+  runtimeStatus: string;
+  liveDependency: string;
 }
 
 export interface AdminServiceIntegrationNode {
   serviceId: string;
   name: string;
   layer: "frontend" | "backend" | "database" | "ai_ml" | "automation_voice";
-  readinessState: "local_preview_mock" | "not_connected" | "pending_compliance_verification";
+  readinessState:
+    | "verified_live"
+    | "local_preview_mock"
+    | "not_connected"
+    | "pending_compliance_verification";
   detail: string;
   stageOwner: string;
 }
@@ -201,10 +256,17 @@ export interface AdminConsentTemplateItem {
 
 export interface AdminOutboxQueueItem {
   outboxId: string;
-  channel: "in_app" | "email" | "sms" | "whatsapp";
+  channel: "in_app" | "email" | "sms" | "whatsapp" | "google_calendar";
   templateKey: string;
   recipientAlias: string;
-  deliveryState: "local_preview_held" | "provider_locked_stage_9";
+  deliveryState:
+    | "pending"
+    | "processing"
+    | "dispatched"
+    | "dead_letter"
+    | "deferred_quiet_hours"
+    | "local_preview_held"
+    | "provider_locked_stage_9";
   createdAt: string;
 }
 
@@ -221,6 +283,7 @@ export interface AdminAuditLogEntry {
     | "appointment_mediation"
     | "recommendation_audit"
     | "ingestion_job"
+    | "model_registry"
     | "rbac_change"
     | "platform_config"
     | "consent_policy";
@@ -228,7 +291,7 @@ export interface AdminAuditLogEntry {
   targetResourceId: string;
   reason: string;
   confirmationVerified: boolean;
-  persistenceScope: "local_preview_session_only";
+  persistenceScope: "live_postgresql_worm_audit" | "local_preview_session_only";
 }
 
 export interface AdminRbacOperatorAccount {
@@ -248,4 +311,21 @@ export interface AdminGlobalPlatformConfig {
   maintenanceBannerEnabled: boolean;
   maintenanceBannerMessage: string;
   weeklyNotificationCap: number;
+}
+
+export interface AdminPrivacyRequestItem {
+  requestId: string;
+  requestCode: string;
+  requestType: string;
+  status: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface AdminChannelReadinessEntry {
+  enabled?: boolean;
+  locked?: boolean;
+  blocker?: string;
+  scope?: string;
+  from_address?: string;
 }

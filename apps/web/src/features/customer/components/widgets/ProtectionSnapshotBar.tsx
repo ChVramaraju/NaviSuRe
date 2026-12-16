@@ -23,11 +23,13 @@ function formatInrExact(amountInr: number): string {
 
 export interface ProtectionSnapshotBarProps {
   latestRun: FinancialCalculationRun | null;
+  serviceMode?: "mock" | "live";
   onViewFullAnalysis?: () => void;
 }
 
 export function ProtectionSnapshotBar({
   latestRun,
+  serviceMode = "mock",
 }: ProtectionSnapshotBarProps) {
   const { m } = useAppMessages();
 
@@ -51,7 +53,17 @@ export function ProtectionSnapshotBar({
             >
               {m.dashboard.snapshot.title}
             </h2>
-            <StatusBadge tone="warning">{m.dashboard.snapshot.syntheticBadge}</StatusBadge>
+            {latestRun ? (
+              latestRun.provenance.dataOrigin === "live_verified" ? (
+                <StatusBadge tone="success">Live Calculation</StatusBadge>
+              ) : (
+                <StatusBadge tone="warning">{m.dashboard.snapshot.syntheticBadge}</StatusBadge>
+              )
+            ) : serviceMode === "live" ? (
+              <StatusBadge tone="neutral">No Calculation Run Yet</StatusBadge>
+            ) : (
+              <StatusBadge tone="warning">{m.dashboard.snapshot.syntheticBadge}</StatusBadge>
+            )}
             {latestRun ? (
               <span className="text-[11px] text-muted-foreground">
                 Engine {latestRun.provenance.engineVersion}

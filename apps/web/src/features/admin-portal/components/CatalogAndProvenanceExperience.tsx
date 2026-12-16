@@ -51,11 +51,20 @@ export function CatalogAndProvenanceExperience() {
   const [modalRequest, setModalRequest] = useState<AdminHighRiskModalRequest | null>(null);
 
   const personaMode = useAdminPortalStore((s) => s.personaMode);
+  const liveSessionRole = useAdminPortalStore((s) => s.liveSessionRole);
+  const liveActorId = useAdminPortalStore((s) => s.liveActorId);
+  const liveActorName = useAdminPortalStore((s) => s.liveActorName);
   const products = useAdminPortalStore((s) => s.products);
   const createDraftProduct = useAdminPortalStore((s) => s.createDraftProduct);
   const setProductPublicationState = useAdminPortalStore((s) => s.setProductPublicationState);
 
-  const access = resolveAdminPortalAccess({ serviceMode: getServiceMode(), personaMode });
+  const access = resolveAdminPortalAccess({
+    serviceMode: getServiceMode(),
+    personaMode,
+    liveSessionRole,
+    liveActorId,
+    liveActorName,
+  });
   const isAdmin = access.allowed && access.role === "admin";
 
   const {

@@ -2,8 +2,15 @@
 
 import Link from "next/link";
 import { CalendarClock, CheckCircle2, Lock, MessageSquareWarning, XCircle } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { apiFetchJson } from "@navisure/api-client";
 import { cn } from "@/lib/cn";
+import {
+  ensureBrowserAuthTokenProviderRegistered,
+  getLiveApiBaseUrl,
+} from "@/services/live-adapter";
+import { getServiceMode } from "@/services/service-provider";
+import type { AdvisorConsentedCustomerBrief } from "../model/advisorPortalTypes";
 import {
   formatIstSlotWindow,
   projectBriefForAdvisorAppointment,
@@ -21,6 +28,9 @@ export function AdvisorAppointmentsExperience() {
   } | null>(null);
   const [textInput, setTextInput] = useState("");
   const [selectedSlotId, setSelectedSlotId] = useState("");
+  const [liveBriefByApptId, setLiveBriefByApptId] = useState<
+    Record<string, AdvisorConsentedCustomerBrief>
+  >({});
 
   const activeAdvisorId = useAdvisorPortalStore((s) => s.activeAdvisorId);
   const advisorProfilesById = useAdvisorPortalStore((s) => s.advisorProfilesById);
@@ -57,8 +67,72 @@ export function AdvisorAppointmentsExperience() {
     myAppointments[0] ??
     null;
 
+  useEffect(() => {
+    if (getServiceMode() !== "live" || !selectedAppt) return;
+    const apptId = selectedAppt.appointmentId;
+    if (!apptId || apptId.startsWith("syn-") || liveBriefByApptId[apptId]) return;
+    let active = true;
+    ensureBrowserAuthTokenProviderRegistered();
+    void apiFetchJson<Record<string, unknown>>(
+      { baseUrl: getLiveApiBaseUrl() },
+      `/api/v1/appointments/${encodeURIComponent(apptId)}/brief`,
+      { method: "GET" },
+    )
+      .then((raw) => {
+        if (!active || !raw) return;
+        const gap =
+          typeof raw.shared_financial_gap_summary === "string"
+            ? raw.shared_financial_gap_summary
+            : null;
+        const horizon =
+          typeof raw.shared_horizon_and_dependents === "string"
+            ? raw.shared_horizon_and_dependents
+            : null;
+        const shortlist = Array.isArray(raw.shared_shortlisted_plan_codes)
+          ? raw.shared_shortlisted_plan_codes.map((c) => String(c))
+          : [];
+        const liveBrief: AdvisorConsentedCustomerBrief = {
+          appointmentId: String(raw.appointment_id ?? apptId),
+          customerId: selectedAppt.customerId,
+          customerDisplayName: String(raw.customer_display_name ?? selectedAppt.customerDisplayName),
+          advisorId: activeAdvisorId,
+          scheduledStartsAt: String(raw.scheduled_starts_at ?? selectedAppt.startsAt),
+          scheduledEndsAt: String(raw.scheduled_ends_at ?? selectedAppt.endsAt),
+          topic: String(raw.topic ?? selectedAppt.topic),
+          preferredLanguage: String(raw.preferred_language ?? selectedAppt.preferredLanguage),
+          meetingMode:
+            (raw.meeting_mode as AdvisorConsentedCustomerBrief["meetingMode"]) ??
+            selectedAppt.meetingMode,
+          customerNotes: selectedAppt.customerNotes || "Consented API brief fetched from FastAPI.",
+          sharingPreferences: {
+            shareFinancialGapSummary: gap !== null,
+            sharePreferredHorizonAndDependents: horizon !== null,
+            shareShortlistedPlans: shortlist.length > 0,
+          },
+          sharedFinancialGapSummary: gap,
+          financialGapAccessStatus: gap !== null ? "shared" : "redacted_by_customer",
+          sharedHorizonAndDependents: horizon,
+          horizonAccessStatus: horizon !== null ? "shared" : "redacted_by_customer",
+          sharedShortlistedPlanNames: shortlist,
+          shortlistAccessStatus: shortlist.length > 0 ? "shared" : "redacted_by_customer",
+          policyLensAccessStatus: "isolated_pending_stage_4_6_rbac",
+          rawAiHistoryAccessStatus: "private_to_customer",
+          projectedAt: new Date().toISOString(),
+          sourceOrigin: "live_verified_api",
+        };
+        setLiveBriefByApptId((prev) => ({ ...prev, [apptId]: liveBrief }));
+      })
+      .catch(() => {
+        // Fallback to local projection cleanly if unauthenticated or unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedAppt, activeAdvisorId, liveBriefByApptId]);
+
   const brief = selectedAppt
-    ? projectBriefForAdvisorAppointment(selectedAppt, activeAdvisorId)
+    ? (liveBriefByApptId[selectedAppt.appointmentId] ??
+      projectBriefForAdvisorAppointment(selectedAppt, activeAdvisorId))
     : null;
 
   return (

@@ -41,7 +41,12 @@ export type FinancialCapabilityScope =
 export interface CapabilityFeedbackState {
   status: FinancialRequestStatus;
   message: string | null;
-  recoveryRoute: "/settings/privacy" | "/onboarding/consent" | "/onboarding" | null;
+  recoveryRoute:
+    | "/settings/privacy"
+    | "/onboarding/consent"
+    | "/onboarding"
+    | "/needs-analysis"
+    | null;
 }
 
 function createEmptyCapabilityFeedback(): Record<
@@ -79,7 +84,12 @@ interface FinancialIntelligenceState {
   capabilityFeedback: Record<FinancialCapabilityScope, CapabilityFeedbackState>;
   requestStatus: FinancialRequestStatus;
   statusMessage: string | null;
-  recoveryRoute: "/settings/privacy" | "/onboarding/consent" | "/onboarding" | null;
+  recoveryRoute:
+    | "/settings/privacy"
+    | "/onboarding/consent"
+    | "/onboarding"
+    | "/needs-analysis"
+    | null;
 
   updateSupplementalInputs: (
     patch: Partial<SupplementalEngineInputs>,
@@ -97,6 +107,14 @@ interface FinancialIntelligenceState {
     options?: FinancialAdapterCallOptions,
   ) => Promise<boolean>;
   loadCalculationHistory: (
+    consents?: ConsentRecord[],
+    options?: FinancialAdapterCallOptions,
+  ) => Promise<boolean>;
+  loadScenarioHistory: (
+    consents?: ConsentRecord[],
+    options?: FinancialAdapterCallOptions,
+  ) => Promise<boolean>;
+  loadFutureShieldHistory: (
     consents?: ConsentRecord[],
     options?: FinancialAdapterCallOptions,
   ) => Promise<boolean>;
@@ -360,6 +378,45 @@ export const useFinancialIntelligenceStore = create<FinancialIntelligenceState>(
       requestStatus: "success",
       statusMessage: result.message,
       recoveryRoute: null,
+    }));
+    return true;
+  },
+
+  loadScenarioHistory: async (consents = MOCK_CONSENTS, options) => {
+    const result = await financialEngineService.listScenarioRuns(consents, options);
+    if (!result.ok || result.data.length === 0) return false;
+    set((state) => ({
+      latestComparison: state.latestComparison ?? result.data[0] ?? null,
+      savedComparisons:
+        state.savedComparisons.length > 0
+          ? state.savedComparisons
+          : result.data.map((cmp, idx) => ({
+              savedId: cmp.comparisonId || `live-cmp-${idx}`,
+              label: `${cmp.coverageFocus.replace(/_/g, " ")} (${cmp.options.length} tenures)`,
+              savedAt: cmp.computedAt,
+              dataOrigin: cmp.dataOrigin,
+              persistenceMode: "saved_live" as const,
+              comparison: cmp,
+            })),
+    }));
+    return true;
+  },
+
+  loadFutureShieldHistory: async (consents = MOCK_CONSENTS, options) => {
+    const result = await futureShieldService.listRuns(consents, options);
+    if (!result.ok || result.data.length === 0) return false;
+    set((state) => ({
+      latestSensitivityRun: state.latestSensitivityRun ?? result.data[0] ?? null,
+      savedSensitivityRuns:
+        state.savedSensitivityRuns.length > 0
+          ? state.savedSensitivityRuns
+          : result.data.map((run, idx) => ({
+              savedId: run.scenarioId || `live-fs-${idx}`,
+              label: `Income -${run.input.incomeShockPercent}% / Exp +${run.input.expenseIncreasePercent}%`,
+              savedAt: run.computedAt,
+              persistenceMode: "saved_live" as const,
+              result: run,
+            })),
     }));
     return true;
   },

@@ -4,6 +4,7 @@ import type {
   PolicyClaimVerification,
   PolicyLensDocumentAnalysis,
 } from "@navisure/shared-types";
+import { resolveConfiguredLiveApiBaseUrl } from "@/services/live-adapter";
 import { getServiceMode } from "@/services/service-provider";
 import {
   livePolicyAnalysisSchema,
@@ -89,7 +90,7 @@ export function evaluatePolicyLensConsentGuards(
 }
 
 function resolveBaseUrl(options?: PolicyLensAdapterOptions): string {
-  return (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  return resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
 }
 
 function formatLiveError(err: unknown, label: string): PolicyLensAdapterResult<never> {
@@ -224,6 +225,70 @@ export const policyLensService = {
       };
     } catch (err) {
       return formatLiveError(err, "Live PolicyLens document lookup");
+    }
+  },
+
+  async getSignedDocumentUrl(
+    analysisId: string,
+    options?: PolicyLensAdapterOptions,
+  ): Promise<
+    PolicyLensAdapterResult<{
+      signedUrl: string;
+      expiresInSeconds: number | null;
+      fileName: string;
+      mimeType: string | null;
+      storageMode: string;
+    }>
+  > {
+    const mode = options?.serviceMode ?? getServiceMode();
+    if (mode === "mock") {
+      return {
+        ok: false,
+        mode: "failed",
+        message: "Signed private Storage document URLs require live mode.",
+      };
+    }
+    const baseUrl = resolveBaseUrl(options);
+    if (!baseUrl) {
+      return {
+        ok: false,
+        mode: "failed",
+        message: "Live PolicyLens document URL endpoint is unconfigured.",
+      };
+    }
+    try {
+      const payload = await apiFetchJson<{
+        signedUrl?: string;
+        expiresInSeconds?: number | null;
+        fileName?: string;
+        mimeType?: string | null;
+        storageMode?: string;
+      }>(
+        { baseUrl },
+        `/api/v1/policylens/analyses/${encodeURIComponent(analysisId)}/document-url`,
+        { method: "GET" },
+      );
+      if (!payload.signedUrl) {
+        return {
+          ok: false,
+          mode: "failed",
+          message: "Signed URL response did not include a document URL.",
+        };
+      }
+      return {
+        ok: true,
+        mode: "live_verified",
+        data: {
+          signedUrl: payload.signedUrl,
+          expiresInSeconds: payload.expiresInSeconds ?? null,
+          fileName: payload.fileName ?? "policy-document",
+          mimeType: payload.mimeType ?? null,
+          storageMode: payload.storageMode ?? "supabase_signed_url",
+        },
+        message: "Generated owner-scoped private storage document URL.",
+      };
+    } catch (err) {
+      return formatLiveError(err, "Live PolicyLens signed document URL");
     }
   },
 
@@ -463,7 +528,7 @@ export const policyLensService = {
         `/api/v1/policylens/analyses/${encodeURIComponent(params.analysis.analysisId)}/verify-claim`,
         {
           method: "POST",
-          body: JSON.stringify({ claimText: inputValid.data.claimText }),
+          body: JSON.stringify({ claim_text: inputValid.data.claimText }),
         },
       );
       const parsed = livePolicyClaimVerdictSchema.safeParse(payload);

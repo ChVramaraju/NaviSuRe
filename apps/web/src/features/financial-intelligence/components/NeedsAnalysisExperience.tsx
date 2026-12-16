@@ -24,7 +24,7 @@ export function NeedsAnalysisExperience({
 }: NeedsAnalysisExperienceProps) {
   const { locale, m } = useAppMessages();
   const { draft, consents, consentGuard, gatedResults } =
-    useHydratedFinancialContext();
+    useHydratedFinancialContext(serviceMode);
 
   const supplementalInputs = useFinancialIntelligenceStore(
     (s) => s.supplementalInputs,
@@ -62,18 +62,28 @@ export function NeedsAnalysisExperience({
     [serviceMode],
   );
 
+  const hasCoreCustomerInputs =
+    draft.reusedFromF4AndF2C.ageYears.status === "known" ||
+    draft.reusedFromF4AndF2C.monthlyIncomeInr.status === "known" ||
+    draft.reusedFromF4AndF2C.monthlyHouseholdExpensesInr.status === "known";
+
   useEffect(() => {
     if (!consentGuard.allowed) {
       return;
-    }
-    if (!gatedResults.activeRun && needsFeedback.status === "idle") {
-      void runNeedsAnalysis(draft, consents, adapterOptions);
     }
     if (
       gatedResults.runHistory.length === 0 &&
       historyFeedback.status === "idle"
     ) {
       void loadCalculationHistory(consents, adapterOptions);
+      return;
+    }
+    if (
+      !gatedResults.activeRun &&
+      needsFeedback.status === "idle" &&
+      (serviceMode === "mock" || (historyFeedback.status !== "loading" && hasCoreCustomerInputs))
+    ) {
+      void runNeedsAnalysis(draft, consents, adapterOptions);
     }
   }, [
     consentGuard.allowed,
@@ -81,6 +91,8 @@ export function NeedsAnalysisExperience({
     gatedResults.runHistory.length,
     needsFeedback.status,
     historyFeedback.status,
+    hasCoreCustomerInputs,
+    serviceMode,
     draft,
     consents,
     runNeedsAnalysis,
@@ -194,10 +206,28 @@ export function NeedsAnalysisExperience({
             data-testid="needs-loading-or-empty-card"
             className="rounded-2xl border border-border-interactive/60 bg-card/95 p-6 text-center text-sm text-muted-foreground"
           >
-            {needsFeedback.status === "loading"
-              ? "Loading deterministic financial analysis snapshot..."
-              : needsFeedback.message ??
-                "Run your Financial Needs Analysis snapshot below to view HLV and Needs breakdown."}
+            {needsFeedback.status === "loading" || historyFeedback.status === "loading" ? (
+              "Loading deterministic financial analysis snapshot..."
+            ) : serviceMode === "live" && !hasCoreCustomerInputs ? (
+              <div className="space-y-3">
+                <p className="font-medium text-foreground">
+                  No customer onboarding or calculation data saved yet.
+                </p>
+                <p className="mx-auto max-w-xl text-xs text-muted-foreground">
+                  NaviSuRe will not substitute synthetic profiles (e.g., Aarav Sharma) in Live Mode. Complete Guided Onboarding so the Python engine calculates HLV, Needs Approach, and protection gap from your real details.
+                </p>
+                <Link
+                  href="/onboarding"
+                  data-testid="needs-complete-onboarding-cta"
+                  className="inline-flex h-9 items-center rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
+                >
+                  Complete Guided Onboarding
+                </Link>
+              </div>
+            ) : (
+              needsFeedback.message ??
+              "Run your Financial Needs Analysis snapshot below to view HLV and Needs breakdown."
+            )}
           </section>
         )
       ) : null}

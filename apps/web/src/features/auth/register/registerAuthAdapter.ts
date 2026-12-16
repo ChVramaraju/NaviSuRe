@@ -1,7 +1,7 @@
 import { otpVerifySchema } from "@navisure/shared-schemas";
 import type { AuthProviderCapabilities } from "@navisure/shared-types";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { getLiveApiBaseUrl } from "@/services/live-adapter";
+import { buildLiveApiUrl, persistBrowserLiveSessionTokens } from "@/services/live-adapter";
 import { getNaviSureService, getServiceMode } from "@/services/service-provider";
 
 export type RegistrationContactChannel = "email" | "mobile";
@@ -45,6 +45,7 @@ export type OtpVerifyResult =
       ok: true;
       mode: "live_provider";
       verifiedAt: string;
+      verificationProof?: string;
     }
   | {
       ok: false;
@@ -62,6 +63,7 @@ export interface RegistrationOtpRequestInput {
   fullName: string;
   contactChannel: RegistrationContactChannel;
   destination: string;
+  preferredLocale?: string;
 }
 
 export interface RegistrationOtpVerifyInput {
@@ -76,6 +78,7 @@ export interface RegistrationCompletionInput {
   destination: string;
   password?: string;
   preferredLocale?: string;
+  verificationProof?: string;
   verificationMode: "live_provider" | "simulated_preview";
   consentAccepted: boolean;
 }
@@ -123,17 +126,61 @@ export async function requestRegistrationVerification(
   }
 
   /**
-   * Lifecycle Audit Guard (Stage F3 Gate C/D):
-   * Client-side `supabase.auth.signInWithOtp` defaults `shouldCreateUser` to `true`, which
-   * inserts an `auth.users` row during Step 2 before OTP verification completes and before Step 3
-   * Terms & Privacy consent is accepted. New-user pre-consent OTP verification must execute
-   * through the Stage 2 `apps/api` ephemeral challenge service (never `shouldCreateUser: true`).
+   * Ephemeral Pre-Consent Email Challenge (`apps/api` + Redis + Resend):
+   * Verifies email ownership before Step 3 Terms & Privacy consent WITHOUT creating any
+   * `auth.users` or `public.users` row prior to consent.
    */
+  if (input.contactChannel === "email") {
+    try {
+      const res = await fetch(
+        buildLiveApiUrl("/api/v1/auth/register/challenge"),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            full_name: input.fullName,
+            email: input.destination,
+            preferred_locale: input.preferredLocale ?? "en",
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        detail?: string;
+        cooldown_seconds?: number;
+        message?: string;
+      };
+      if (!res.ok) {
+        return {
+          ok: false,
+          code: res.status === 429 ? "rate_limited" : "delivery_failed",
+          message:
+            data.detail ??
+            `Unable to dispatch email verification challenge (${res.status}).`,
+        };
+      }
+      return {
+        ok: true,
+        mode: "live_provider",
+        otpDispatched: true,
+        cooldownSeconds: Number(data.cooldown_seconds ?? 30),
+        message:
+          data.message ??
+          "6-digit verification code sent. No account is created until you accept consent.",
+      };
+    } catch {
+      return {
+        ok: false,
+        code: "delivery_failed",
+        message: "Live authentication backend is currently unreachable.",
+      };
+    }
+  }
+
   return {
     ok: false,
     code: "pre_consent_backend_required",
     message:
-      "Pre-consent OTP verification requires the Stage 2 backend challenge service so no account is created prior to Terms & Privacy consent.",
+      "Pre-consent OTP verification requires an active backend challenge service for this channel.",
   };
 }
 
@@ -183,6 +230,46 @@ export async function verifyRegistrationOtp(
     };
   }
 
+  if (input.contactChannel === "email") {
+    try {
+      const res = await fetch(
+        buildLiveApiUrl("/api/v1/auth/register/verify"),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            email: parsed.data.destination,
+            code: parsed.data.code,
+          }),
+        },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        verified?: boolean;
+        verification_proof?: string;
+        detail?: string;
+      };
+      if (!res.ok || !data.verified || !data.verification_proof) {
+        return {
+          ok: false,
+          code: res.status === 400 ? "expired_otp" : "invalid_otp",
+          message: data.detail ?? "Invalid or expired 6-digit verification code.",
+        };
+      }
+      return {
+        ok: true,
+        mode: "live_provider",
+        verifiedAt: new Date().toISOString(),
+        verificationProof: data.verification_proof,
+      };
+    } catch {
+      return {
+        ok: false,
+        code: "provider_unavailable",
+        message: "Verification service unreachable. Please retry.",
+      };
+    }
+  }
+
   return {
     ok: false,
     code: "provider_unavailable",
@@ -225,6 +312,52 @@ export async function completeRegistrationWithConsent(
     (input.password || isSupabaseConfigured())
   ) {
     try {
+      if (input.verificationProof && input.password) {
+        const res = await fetch(
+          buildLiveApiUrl("/api/v1/auth/register/complete"),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+              full_name: input.fullName,
+              email: input.destination,
+              password: input.password,
+              preferred_locale: input.preferredLocale ?? "en",
+              verification_proof: input.verificationProof,
+              consent_accepted: true,
+            }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          detail?: string;
+          access_token?: string;
+          refresh_token?: string;
+          account_created?: boolean;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            code: "provider_error",
+            message: data.detail ?? "Could not complete consented account creation.",
+          };
+        }
+        if (data.access_token) {
+          await persistBrowserLiveSessionTokens({
+            accessToken: data.access_token,
+            refreshToken: data.refresh_token,
+          });
+        }
+        return {
+          ok: true,
+          mode: "live_provider",
+          accountCreated: Boolean(data.account_created ?? true),
+          completedAt: new Date().toISOString(),
+          nextRoute: "/dashboard",
+          message:
+            "Email verification, Privacy & Terms consent, and live Supabase account setup completed.",
+        };
+      }
+
       const supabase = createSupabaseBrowserClient();
       if (supabase && input.password) {
         const { data, error } = await supabase.auth.signUp({
@@ -245,19 +378,16 @@ export async function completeRegistrationWithConsent(
           };
         }
         if (data.session?.access_token) {
-          await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/customer/consents`, {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${data.session.access_token}`,
-            },
-            body: JSON.stringify({
-              consents: [
-                { purpose: "financial_analysis", granted: true },
-                { purpose: "email_notifications", granted: true },
-              ],
-            }),
-          }).catch(() => undefined);
+          for (const purpose of ["financial_analysis", "email_notifications"] as const) {
+            await fetch(buildLiveApiUrl(`/api/v1/consents/${purpose}`), {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${data.session.access_token}`,
+              },
+              body: JSON.stringify({ granted: true, source_surface: "register_step_consent" }),
+            }).catch(() => undefined);
+          }
         }
         return {
           ok: true,
@@ -270,7 +400,7 @@ export async function completeRegistrationWithConsent(
         };
       }
 
-      const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/send`, {
+      const res = await fetch(buildLiveApiUrl("/api/v1/auth/otp/send"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({

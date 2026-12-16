@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LOCALE_METADATA, SUPPORTED_LOCALES } from "@navisure/shared-config";
 import type { AvailabilitySlot } from "@navisure/shared-types";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,7 @@ import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/D
 import { useInsuranceDiscoveryStore } from "@/features/insurance-discovery/store/useInsuranceDiscoveryStore";
 import { formatDiscoveryCompactInr } from "@/features/insurance-discovery/utils/formatDiscoveryDisplay";
 import { useUnifiedAdvisorStore } from "@/features/unified-advisor/store/useUnifiedAdvisorStore";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { MOCK_CALCULATION_RUN, SYNTHETIC_PRODUCTS } from "@/services/mock-data";
 import type {
   AdvisorSharingPreference,
@@ -82,15 +83,23 @@ export function AdvisorDiscoveryExperience({
     lastBookingNotice,
     setFilters,
     resetFilters,
+    hydrateLiveAdvisorConnection,
     refreshSlotsForAdvisor,
     clearAlerts,
     bookAppointment,
   } = useAdvisorConnectionStore();
 
+  const liveProducts = useInsuranceDiscoveryStore((s) => s.products);
   const handoffBrief = useUnifiedAdvisorStore((s) => s.handoffBrief);
   const latestRun = useFinancialIntelligenceStore((s) => s.activeRun);
   const savedProductIds = useInsuranceDiscoveryStore((s) => s.shortlistedProductIds);
   const accountLocale = useUiStore((s) => s.locale);
+
+  useEffect(() => {
+    if (serviceMode === "live") {
+      void hydrateLiveAdvisorConnection();
+    }
+  }, [serviceMode, hydrateLiveAdvisorConnection]);
 
   const [profileModalAdvisorId, setProfileModalAdvisorId] = useState<string | null>(null);
   const [bookingAdvisorId, setBookingAdvisorId] = useState<string>("syn-adv-01");
@@ -168,32 +177,37 @@ export function AdvisorDiscoveryExperience({
   );
 
   const effectiveGap =
-    latestRun?.protectionGapInr ?? MOCK_CALCULATION_RUN.protectionGapInr;
+    latestRun?.protectionGapInr ??
+    (serviceMode === "live" ? null : MOCK_CALCULATION_RUN.protectionGapInr);
 
   const sharedContextSummary = useMemo(() => {
     const parts: string[] = [];
     if (sharingPreferences.shareFinancialGapSummary) {
       parts.push(
-        `Synthetic Protection Gap ${formatDiscoveryCompactInr(effectiveGap)} (${latestRun ? "Customer Preview" : "Sample Demo Run"})`,
+        effectiveGap !== null
+          ? `Protection Gap ${formatDiscoveryCompactInr(effectiveGap)} (${latestRun ? (serviceMode === "live" ? "Verified Engine" : "Customer Preview") : "Sample Demo Run"})`
+          : "Protection Gap analysis pending in Financial Health",
       );
     }
     if (sharingPreferences.sharePreferredHorizonAndDependents) {
       parts.push("Dependents & Horizon scope shared");
     }
     if (sharingPreferences.shareShortlistedPlans) {
-      const names = SYNTHETIC_PRODUCTS.filter((p) => savedProductIds.includes(p.productId))
+      const catalogSource = serviceMode === "live" ? liveProducts : SYNTHETIC_PRODUCTS;
+      const names = catalogSource
+        .filter((p) => savedProductIds.includes(p.productId))
         .map((p) => p.productName)
         .slice(0, 3);
       parts.push(
         names.length > 0
-          ? `Shortlisted synthetic plans: ${names.join(", ")}`
-          : "Shortlisted synthetic plans: None selected yet",
+          ? `Shortlisted plans: ${names.join(", ")}`
+          : "Shortlisted plans: None selected yet",
       );
     }
     return parts.length > 0
       ? parts.join(" · ")
       : "Minimal Contact Scope Only — No financial summary or plans shared.";
-  }, [effectiveGap, latestRun, savedProductIds, sharingPreferences]);
+  }, [effectiveGap, latestRun, liveProducts, savedProductIds, serviceMode, sharingPreferences]);
 
   const handleSelectAdvisorForBooking = (adv: EnrichedAdvisorProfile) => {
     clearAlerts();
@@ -217,7 +231,7 @@ export function AdvisorDiscoveryExperience({
       simulateConflict409,
       options: {
         serviceMode,
-        liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+        liveApiBaseUrl: getLiveApiBaseUrl(),
       },
     });
   };

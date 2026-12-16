@@ -1,22 +1,35 @@
 "use client";
 
 import { Lock, Mic, MicOff, PhoneOff, Volume2 } from "lucide-react";
-import { useState } from "react";
-import { useIsHydrated } from "@/i18n/useAppMessages";
+import { useEffect, useRef, useState } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useAppMessages, useIsHydrated } from "@/i18n/useAppMessages";
+import { MultilingualVoiceControls } from "@/features/ai-assistant/components/MultilingualVoiceControls";
+import { useMultilingualVoiceSession } from "@/features/ai-assistant/hooks/useMultilingualVoiceSession";
+import { submitLiveAdvisorPortalTurn } from "@/features/ai-assistant/services/voiceApiClient";
 import { cn } from "@/lib/cn";
 import { MOCK_VOICE_STATUS } from "@/services/mock-data";
+import { getServiceMode } from "@/services/service-provider";
 import { detectAdvisorVoiceCapabilities } from "../services/advisorPortalAdapter";
 import { useAdvisorPortalStore } from "../store/useAdvisorPortalStore";
 
 type VoiceOrbState = "idle" | "listening" | "processing" | "speaking" | "muted";
 
-export function AdvisorVoiceExperience() {
+export interface AdvisorVoiceExperienceProps {
+  serviceMode?: "mock" | "live";
+}
+
+export function AdvisorVoiceExperience({ serviceMode }: AdvisorVoiceExperienceProps = {}) {
+  const effectiveServiceMode = serviceMode ?? getServiceMode();
+  const { locale, m } = useAppMessages();
   const hydrated = useIsHydrated();
   const capabilities = hydrated
     ? detectAdvisorVoiceCapabilities()
     : { speechRecognitionSupported: false, speechSynthesisSupported: false, mode: "text_fallback_preview" as const };
 
-  const [orbState, setOrbState] = useState<VoiceOrbState>("idle");
+  const [mockOrbState, setMockOrbState] = useState<VoiceOrbState>("idle");
+  const [busy, setBusy] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
   const [draftTranscript, setDraftTranscript] = useState(
     "Summarize Aarav's consented gap focus and checklist for this evening's IST session.",
   );
@@ -24,6 +37,7 @@ export function AdvisorVoiceExperience() {
   const voiceLogs = useAdvisorPortalStore((s) => s.voiceLogs);
   const recordVoiceSession = useAdvisorPortalStore((s) => s.recordVoiceSession);
   const sendAdvisorAiMessage = useAdvisorPortalStore((s) => s.sendAdvisorAiMessage);
+  const appendLiveAdvisorAiTurn = useAdvisorPortalStore((s) => s.appendLiveAdvisorAiTurn);
   const activeAdvisorId = useAdvisorPortalStore((s) => s.activeAdvisorId);
   const appointments = useAdvisorPortalStore((s) => s.appointments);
   const selectedCustomerBriefApptId = useAdvisorPortalStore(
@@ -34,24 +48,102 @@ export function AdvisorVoiceExperience() {
     (a) => a.appointmentId === selectedCustomerBriefApptId && a.advisorId === activeAdvisorId,
   );
 
-  const handleTriggerBriefing = () => {
-    setOrbState("processing");
-    sendAdvisorAiMessage(draftTranscript, "voice");
+  const triggerBriefingRef = useRef<
+    ((spokenText: string, spokenLocale?: SupportedLocale) => Promise<void>) | null
+  >(null);
+
+  const voiceSession = useMultilingualVoiceSession({
+    serviceMode: effectiveServiceMode,
+    locale,
+    consentGranted: true,
+    onTranscriptReady: async ({ transcript, detectedLocale }) => {
+      setDraftTranscript(transcript);
+      if (effectiveServiceMode === "live" && transcript.trim()) {
+        await triggerBriefingRef.current?.(transcript, detectedLocale);
+      }
+    },
+  });
+
+  const handleTriggerBriefing = async (
+    explicitText?: string,
+    spokenLocale?: SupportedLocale,
+  ) => {
+    const textToRun = (explicitText ?? draftTranscript).trim();
+    if (!textToRun || busy) return;
+    setLiveError(null);
+
+    if (effectiveServiceMode === "live") {
+      setBusy(true);
+      try {
+        const activeLocale = spokenLocale ?? voiceSession.activeVoiceLocale ?? locale;
+        const res = await submitLiveAdvisorPortalTurn({
+          prompt: textToRun,
+          locale,
+          inputMode: "voice",
+          autoDetectLanguage: true,
+          detectedSpeechLocale: spokenLocale ?? activeLocale,
+          appointmentId: selectedAppt?.appointmentId ?? null,
+        });
+        const replyLocale = res.responseLocale ?? res.locale ?? activeLocale;
+        voiceSession.setActiveVoiceLocale(replyLocale);
+        appendLiveAdvisorAiTurn({
+          prompt: textToRun,
+          assistantReply: res.assistantReply,
+          inputMode: "voice",
+          scopedAppointmentId: res.scopedAppointmentId || selectedAppt?.appointmentId || null,
+        });
+        recordVoiceSession({
+          transcript: textToRun,
+          assistantSummary: res.assistantReply,
+          scopedCustomerLabel: selectedAppt?.customerDisplayName ?? null,
+          mode: "text_fallback_preview",
+        });
+        if (voiceSession.autoSpeak) {
+          void voiceSession.speakReply(res.assistantReply, replyLocale);
+        }
+      } catch (err) {
+        setLiveError(err instanceof Error ? err.message : "Advisor live voice briefing failed.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    setMockOrbState("processing");
+    sendAdvisorAiMessage(textToRun, "voice");
     recordVoiceSession({
-      transcript: draftTranscript,
+      transcript: textToRun,
       assistantSummary:
         "Generated Local Preview pre-call briefing grounded strictly in consented appointment context.",
       scopedCustomerLabel: selectedAppt?.customerDisplayName ?? null,
       mode: capabilities.mode,
     });
-    setOrbState("speaking");
+    setMockOrbState("speaking");
   };
+
+  useEffect(() => {
+    triggerBriefingRef.current = handleTriggerBriefing;
+  });
+
+  const orbState: VoiceOrbState =
+    effectiveServiceMode === "live"
+      ? busy || voiceSession.orbState === "processing"
+        ? "processing"
+        : voiceSession.orbState === "listening"
+          ? "listening"
+          : voiceSession.orbState === "speaking"
+            ? "speaking"
+            : voiceSession.orbState === "interrupted" || voiceSession.orbState === "unavailable"
+              ? "muted"
+              : "idle"
+      : mockOrbState;
 
   return (
     <div data-testid="advisor-voice-page" className="space-y-6">
       <header className="rounded-2xl border border-border bg-card p-6 shadow-xs">
         <p className="text-[11px] font-semibold tracking-wider text-primary uppercase dark:text-accent">
-          Isolated Voice Briefing Console · Compliance-Gated Telephony
+          Isolated Voice Briefing Console ·{" "}
+          {effectiveServiceMode === "live" ? m.voiceUi.liveVoiceBadge : "Compliance-Gated Telephony"}
         </p>
         <h1 className="mt-1 font-display text-2xl font-semibold text-foreground">
           Advisor Voice Briefing & Hands-Free Prep
@@ -88,30 +180,90 @@ export function AdvisorVoiceExperience() {
                 Orb Status: {orbState}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {hydrated
-                  ? capabilities.speechRecognitionSupported
-                    ? "Browser Web Speech preview available locally · Editable transcript below"
-                    : "Web Speech unavailable in this browser — editable text briefing fallback active"
-                  : "Initializing local audio capability check..."}
+                {effectiveServiceMode === "live"
+                  ? `${m.voiceUi.liveVoiceBadge} · Spoken preparation stays scoped to consented brief`
+                  : hydrated
+                    ? capabilities.speechRecognitionSupported
+                      ? "Browser Web Speech preview available locally · Editable transcript below"
+                      : "Web Speech unavailable in this browser — editable text briefing fallback active"
+                    : "Initializing local audio capability check..."}
               </p>
             </div>
+
+            <div className="w-full text-left">
+              <MultilingualVoiceControls
+                serviceMode={effectiveServiceMode}
+                locale={locale}
+                activeVoiceLocale={voiceSession.activeVoiceLocale}
+                orbState={
+                  effectiveServiceMode === "live"
+                    ? busy
+                      ? "generating"
+                      : voiceSession.orbState
+                    : mockOrbState === "muted"
+                      ? "interrupted"
+                      : mockOrbState
+                }
+                micLevel={voiceSession.micLevel}
+                isSpeaking={voiceSession.isSpeaking}
+                canReplay={voiceSession.canReplay}
+                detectedLocaleNotice={voiceSession.detectedLocaleNotice}
+                lastProviderMeta={voiceSession.lastProviderMeta}
+                testIdPrefix="advisor-voice"
+                onInterrupt={voiceSession.interruptSpeaking}
+                onReplay={() => void voiceSession.replayLastReply()}
+                onAcceptLocaleSwitch={voiceSession.acceptDetectedLocaleSwitch}
+                onDismissLocaleSwitch={voiceSession.dismissDetectedLocaleSwitch}
+              />
+            </div>
+
+            {liveError || voiceSession.errorMessage ? (
+              <p
+                role="status"
+                data-testid="advisor-voice-error"
+                className="text-xs text-[var(--nsr-warning-text)]"
+              >
+                {liveError ?? voiceSession.errorMessage}
+              </p>
+            ) : null}
 
             <div className="flex flex-wrap justify-center gap-2">
               <button
                 type="button"
-                onClick={() => setOrbState("listening")}
+                data-testid="advisor-voice-start-btn"
+                onClick={() => {
+                  if (effectiveServiceMode === "live") {
+                    void voiceSession.toggleListening();
+                  } else {
+                    setMockOrbState("listening");
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-border-interactive bg-surface px-3.5 py-2 text-xs font-medium text-foreground hover:bg-background"
               >
                 <Mic className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
-                <span>Start Local Voice Preview</span>
+                <span>
+                  {effectiveServiceMode === "live"
+                    ? voiceSession.isRecording
+                      ? m.voiceUi.micStop
+                      : m.voiceUi.micStart
+                    : "Start Local Voice Preview"}
+                </span>
               </button>
               <button
                 type="button"
-                onClick={() => setOrbState("muted")}
+                data-testid="advisor-voice-interrupt-btn-legacy"
+                onClick={() => {
+                  if (effectiveServiceMode === "live") {
+                    voiceSession.stopListening();
+                    voiceSession.interruptSpeaking();
+                  } else {
+                    setMockOrbState("muted");
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-border-interactive bg-surface px-3.5 py-2 text-xs font-medium text-foreground hover:bg-background"
               >
                 <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Mute / Interrupt</span>
+                <span>{effectiveServiceMode === "live" ? m.voiceUi.stopSpeaking : "Mute / Interrupt"}</span>
               </button>
             </div>
           </div>
@@ -129,11 +281,14 @@ export function AdvisorVoiceExperience() {
             />
             <button
               type="button"
+              disabled={busy}
               data-testid="log-voice-briefing-btn"
-              onClick={handleTriggerBriefing}
-              className="w-full rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+              onClick={() => void handleTriggerBriefing()}
+              className="w-full rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
-              Generate Consented Voice Briefing Summary (Local Preview)
+              {effectiveServiceMode === "live"
+                ? "Generate Consented Live Voice Briefing"
+                : "Generate Consented Voice Briefing Summary (Local Preview)"}
             </button>
           </div>
         </section>
@@ -147,8 +302,9 @@ export function AdvisorVoiceExperience() {
               <span>External Telephony & Compliance Lock</span>
             </div>
             <p className="leading-relaxed text-muted-foreground">
-              {MOCK_VOICE_STATUS.statusMessage} Live inbound/outbound client calling remains locked
-              until provider verification (`complianceVerified === true`).
+              {effectiveServiceMode === "live"
+                ? "Browser Voice AI (Sarvam primary + Gemini fallback) is active for advisor preparation notes. External PSTN client telephony remains Compliance Locked (HTTP 423) until telecom/TRAI approval."
+                : `${MOCK_VOICE_STATUS.statusMessage} Live inbound/outbound client calling remains locked until provider verification (complianceVerified === true).`}
             </p>
           </section>
 

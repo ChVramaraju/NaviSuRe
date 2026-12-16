@@ -23,12 +23,14 @@ import {
   CATEGORY_EDITORIAL_MAP,
   formatDiscoveryCompactInr,
   formatDiscoveryInr,
+  sanitizeDiscoveryCopy,
 } from "../utils/formatDiscoveryDisplay";
 
 export interface RecommendationCandidateCardProps {
   candidate: EnrichedRecommendationCandidate;
   isPrimaryRecommendation: boolean;
   aiAdvisoryGranted: boolean;
+  serviceMode?: "mock" | "live";
   qaTurns: RecommendationQaTurn[];
   isShortlisted: boolean;
   shortlistCount: number;
@@ -55,6 +57,7 @@ export function RecommendationCandidateCard({
   candidate,
   isPrimaryRecommendation,
   aiAdvisoryGranted,
+  serviceMode,
   qaTurns,
   isShortlisted,
   shortlistCount,
@@ -63,6 +66,8 @@ export function RecommendationCandidateCard({
   onOpenChallenge,
 }: RecommendationCandidateCardProps) {
   const { product } = candidate;
+  const isLiveAiMode =
+    serviceMode === "live" || candidate.aiNarrativeOrigin === "live_verified_llm";
   const [qaOpen, setQaOpen] = useState(isPrimaryRecommendation);
   const [questionDraft, setQuestionDraft] = useState("");
   const [qaBusy, setQaBusy] = useState(false);
@@ -95,7 +100,9 @@ export function RecommendationCandidateCard({
                 ? `Rank #${candidate.rank} · Top Eligible Match`
                 : `Alternative Match #${candidate.rank}`}
             </StatusBadge>
-            <StatusBadge tone="warning">Synthetic Demo Product</StatusBadge>
+            <StatusBadge tone={product.isSyntheticFixture ? "warning" : "success"}>
+              {product.isSyntheticFixture ? "Synthetic Demo Product" : "Live Verified Product"}
+            </StatusBadge>
             <StatusBadge tone="success">{categoryMeta.shortLabel}</StatusBadge>
           </div>
           <h3 className="font-display text-2xl font-medium tracking-tight text-foreground">
@@ -106,7 +113,9 @@ export function RecommendationCandidateCard({
             <strong className="text-foreground">{candidate.compositeFitScore}/100</strong>{" "}
             (Deterministic Factors) ·{" "}
             <strong className="text-foreground">
-              {formatDiscoveryInr(product.overlay.indicativeAnnualPremiumInr)}/yr
+              {product.overlay.indicativeAnnualPremiumInr !== null
+                ? `${formatDiscoveryInr(product.overlay.indicativeAnnualPremiumInr)}/yr`
+                : "Quote Required"}
             </strong>{" "}
             · Cover up to{" "}
             <strong className="text-foreground">
@@ -181,7 +190,7 @@ export function RecommendationCandidateCard({
               <p className="font-semibold text-foreground">Why This May Suit Your Profile</p>
               <ul className="space-y-1 text-muted-foreground">
                 {candidate.whyRecommended.map((line, idx) => (
-                  <li key={idx}>• {line}</li>
+                  <li key={idx}>• {sanitizeDiscoveryCopy(line)}</li>
                 ))}
               </ul>
             </div>
@@ -198,10 +207,10 @@ export function RecommendationCandidateCard({
             </p>
             <ul className="grid gap-1 text-foreground/90 sm:grid-cols-2">
               {candidate.exclusionsToNote.map((exc, idx) => (
-                <li key={idx}>• {exc}</li>
+                <li key={idx}>• {sanitizeDiscoveryCopy(exc)}</li>
               ))}
               {candidate.uncertaintyNotices.map((unc, idx) => (
-                <li key={`u-${idx}`}>• {unc}</li>
+                <li key={`u-${idx}`}>• {sanitizeDiscoveryCopy(unc)}</li>
               ))}
             </ul>
           </div>
@@ -216,23 +225,41 @@ export function RecommendationCandidateCard({
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>AI Plain-Language Explanation</span>
               </span>
-              <StatusBadge tone={aiAdvisoryGranted ? "neutral" : "warning"}>
-                {aiAdvisoryGranted
-                  ? "Simulated AI Template (Mock Mode)"
-                  : "Paused (ai_advisory Revoked)"}
+              <StatusBadge
+                tone={
+                  !aiAdvisoryGranted
+                    ? "warning"
+                    : isLiveAiMode
+                      ? "success"
+                      : "neutral"
+                }
+              >
+                {!aiAdvisoryGranted
+                  ? "Paused (ai_advisory Revoked)"
+                  : isLiveAiMode
+                    ? candidate.aiPlainLanguageNarrative
+                      ? "Live Verified AI Summary"
+                      : "Live AI Ready"
+                    : "Simulated AI Template (Mock Mode)"}
               </StatusBadge>
             </div>
-            {aiAdvisoryGranted && candidate.aiPlainLanguageNarrative ? (
-              <p className="leading-relaxed text-muted-foreground">
-                {candidate.aiPlainLanguageNarrative}
-              </p>
-            ) : (
+            {!aiAdvisoryGranted ? (
               <p className="text-muted-foreground">
                 AI narrative is paused because{" "}
                 <Link href="/settings/privacy" className="font-semibold underline">
                   Unified Conversational AI Explanations (ai_advisory)
                 </Link>{" "}
                 is turned off. Deterministic filter results and factors above remain unaffected.
+              </p>
+            ) : candidate.aiPlainLanguageNarrative ? (
+              <p className="leading-relaxed text-muted-foreground">
+                {candidate.aiPlainLanguageNarrative}
+              </p>
+            ) : (
+              <p className="text-muted-foreground">
+                Unified Conversational AI (<strong>ai_advisory</strong>) is active. Select{" "}
+                <strong>Ask About This Plan</strong> below or use NaviSuRe Voice/Text AI above for a
+                live explanation grounded in verified insurer brochure disclosures.
               </p>
             )}
           </div>

@@ -1,4 +1,21 @@
+import type { SupportedLocale } from "@navisure/shared-config";
 import type { VoiceCapabilityReport } from "../model/aiAssistantTypes";
+
+export const LOCALE_TO_BCP47: Record<SupportedLocale, string> = {
+  en: "en-IN",
+  hi: "hi-IN",
+  te: "te-IN",
+  ta: "ta-IN",
+  kn: "kn-IN",
+  ml: "ml-IN",
+  bn: "bn-IN",
+  mr: "mr-IN",
+  gu: "gu-IN",
+};
+
+export function resolveVoiceBcp47(locale: SupportedLocale): string {
+  return LOCALE_TO_BCP47[locale] ?? "en-IN";
+}
 
 interface BrowserSpeechRecognitionAlternative {
   transcript: string;
@@ -167,6 +184,7 @@ export const speechSynthesisAdapter = {
     text: string,
     callbacks: {
       muted: boolean;
+      lang?: string;
       onStart: () => void;
       onEnd: () => void;
       onUnavailable: (reason: string) => void;
@@ -184,7 +202,7 @@ export const speechSynthesisAdapter = {
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text.slice(0, 600));
-      utterance.lang = "en-IN";
+      utterance.lang = callbacks.lang ?? "en-IN";
       utterance.rate = 1.0;
       utterance.onstart = callbacks.onStart;
       utterance.onend = callbacks.onEnd;
@@ -205,3 +223,59 @@ export const speechSynthesisAdapter = {
     }
   },
 };
+
+export function startBrowserSpeechRecognition(
+  locale: SupportedLocale,
+  callbacks: {
+    onTranscript: (transcript: string) => void;
+    onError: (message: string) => void;
+    onEnd: () => void;
+  },
+): () => void {
+  if (!speechRecognitionAdapter.isSupported()) {
+    callbacks.onError(
+      "Web Speech API speech recognition is unavailable in this browser environment. Continue by typing or use live mode.",
+    );
+    return () => undefined;
+  }
+  let latestTranscript = "";
+  const session = speechRecognitionAdapter.startCapture({
+    lang: resolveVoiceBcp47(locale),
+    onTranscript: (text, isFinal) => {
+      latestTranscript = text;
+      if (isFinal && text.trim()) {
+        callbacks.onTranscript(text.trim());
+      }
+    },
+    onError: (_code, msg) => callbacks.onError(msg),
+    onEnd: () => {
+      if (latestTranscript.trim()) {
+        callbacks.onTranscript(latestTranscript.trim());
+      }
+      callbacks.onEnd();
+    },
+  });
+  return () => {
+    session?.stop();
+  };
+}
+
+export function speakWithBrowserVoice(
+  text: string,
+  locale: SupportedLocale,
+  callbacks: {
+    onEnd: () => void;
+    onError: (reason: string) => void;
+  },
+): () => void {
+  speechSynthesisAdapter.speak(text, {
+    muted: false,
+    lang: resolveVoiceBcp47(locale),
+    onStart: () => undefined,
+    onEnd: callbacks.onEnd,
+    onUnavailable: callbacks.onError,
+  });
+  return () => {
+    speechSynthesisAdapter.stop();
+  };
+}

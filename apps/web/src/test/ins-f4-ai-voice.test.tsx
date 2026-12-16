@@ -8,7 +8,9 @@ import { useAiAssistantStore } from "@/features/ai-assistant/store/useAiAssistan
 import { useCustomerWorkspaceStore } from "@/features/customer/store/useCustomerWorkspaceStore";
 import { PlanComparisonExperience } from "@/features/insurance-discovery/components/PlanComparisonExperience";
 import { ProductCatalogExperience } from "@/features/insurance-discovery/components/ProductCatalogExperience";
+import { RecommendationCandidateCard } from "@/features/insurance-discovery/components/RecommendationCandidateCard";
 import { RecommendationsExperience } from "@/features/insurance-discovery/components/RecommendationsExperience";
+import { sanitizeDiscoveryCopy } from "@/features/insurance-discovery/utils/formatDiscoveryDisplay";
 import { useInsuranceDiscoveryStore } from "@/features/insurance-discovery/store/useInsuranceDiscoveryStore";
 import { PolicyAnalysisWorkbench } from "@/features/policylens/components/PolicyAnalysisWorkbench";
 import { PolicyComparisonExperience } from "@/features/policylens/components/PolicyComparisonExperience";
@@ -321,5 +323,49 @@ describe("INS-F4 Real-Insurer Readiness, 6-Tier Provenance, Dual AI Assistants &
 
     render(<PolicyComparisonExperience serviceMode="mock" />);
     expect(screen.getByTestId("policylens-compare-ai-desktop-panel")).toBeInTheDocument();
+  });
+
+  it("never displays mock badge or false paused notice in live mode when ai_advisory is granted, and sanitizes <add SA> placeholders", () => {
+    const cleaned = sanitizeDiscoveryCopy(" Sum Assured on Death: <add SA> *");
+    expect(cleaned).not.toContain("<add");
+    expect(cleaned).not.toContain("");
+    expect(cleaned).toMatch(/quotation/i);
+
+    const sampleProduct = useInsuranceDiscoveryStore.getState().products[0]!;
+    render(
+      <RecommendationCandidateCard
+        candidate={{
+          product: { ...sampleProduct, isSyntheticFixture: false },
+          rank: 1,
+          compositeFitScore: 95,
+          suitabilitySummary: "Passed deterministic rules.",
+          whyRecommended: [" Sum Assured on Death: <add SA> *"],
+          exclusionsToNote: ["Suicide exclusion applies in year 1."],
+          uncertaintyNotices: [],
+          tradeOffSummary: "Quote required at insurer checkout.",
+          aiPlainLanguageNarrative: null,
+          aiNarrativeOrigin: "live_verified_llm",
+          underwritingNotice: "Subject to Insurer Medical & Financial Underwriting",
+          factors: [],
+        }}
+        isPrimaryRecommendation
+        aiAdvisoryGranted
+        serviceMode="live"
+        qaTurns={[]}
+        isShortlisted={false}
+        shortlistCount={0}
+        onToggleShortlist={vi.fn()}
+        onAskQuestion={vi.fn(async () => undefined)}
+        onOpenChallenge={vi.fn()}
+      />,
+    );
+
+    const aiBox = screen.getByTestId(`rec-ai-narrative-${sampleProduct.productId}`);
+    expect(aiBox).toHaveTextContent(/Live AI Ready/i);
+    expect(aiBox).not.toHaveTextContent(/Simulated AI Template/i);
+    expect(aiBox).not.toHaveTextContent(/is turned off/i);
+    const card = screen.getByTestId(`recommendation-card-${sampleProduct.productId}`);
+    expect(card).not.toHaveTextContent("<add SA>");
+    expect(card).not.toHaveTextContent("");
   });
 });

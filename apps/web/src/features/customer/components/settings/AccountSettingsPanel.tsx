@@ -91,6 +91,7 @@ export function AccountSettingsPanel({
 
   const accountProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
   const accountProfileOrigin = useCustomerWorkspaceStore((s) => s.accountProfileOrigin);
+  const hydratedUserId = useCustomerWorkspaceStore((s) => s.hydratedUserId);
   const accountSaveStatus = useCustomerWorkspaceStore((s) => s.accountSaveStatus);
   const accountSaveMessage = useCustomerWorkspaceStore((s) => s.accountSaveMessage);
   const accountLastUpdatedAt = useCustomerWorkspaceStore((s) => s.accountLastUpdatedAt);
@@ -154,12 +155,19 @@ export function AccountSettingsPanel({
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge tone="accent">PROD-006 · Account &amp; Preferences</StatusBadge>
             <StatusBadge
-              tone={accountProfileOrigin === "local_preview_edited" ? "success" : "warning"}
+              tone={
+                accountProfileOrigin === "local_preview_edited" ||
+                accountProfileOrigin === "live_verified"
+                  ? "success"
+                  : "warning"
+              }
               data-testid="account-origin-badge"
             >
-              {accountProfileOrigin === "local_preview_edited"
-                ? "Local Preview Edited (Session Only)"
-                : "Synthetic Demo Baseline"}
+              {accountProfileOrigin === "live_verified"
+                ? "Live Verified Account"
+                : accountProfileOrigin === "local_preview_edited"
+                  ? "Local Preview Edited (Session Only)"
+                  : "Synthetic Demo Baseline"}
             </StatusBadge>
           </div>
 
@@ -521,7 +529,13 @@ export function AccountSettingsPanel({
                   </strong>
                 </p>
               </div>
-              <StatusBadge tone="neutral">Stage 2 Pending</StatusBadge>
+              <StatusBadge tone={effectiveServiceMode === "live" && hydratedUserId ? "success" : "neutral"}>
+                {effectiveServiceMode === "live" && hydratedUserId
+                  ? "Live Auth Active"
+                  : effectiveServiceMode === "live"
+                    ? "Sign-In Required"
+                    : "Local Preview"}
+              </StatusBadge>
             </div>
 
             <ul className="mt-4 space-y-2.5">

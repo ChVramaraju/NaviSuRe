@@ -1,14 +1,20 @@
 "use client";
 
-import { FileCheck2, Lock, ShieldCheck } from "lucide-react";
+import { FileCheck2, Lock, ShieldCheck, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
+import { getServiceMode } from "@/services/service-provider";
 import { useAdminPortalStore } from "../store/useAdminPortalStore";
 import { AdminIllustrationStage } from "./AdminIllustrationStage";
 
 export function ConsentPrivacyOpsExperience() {
   const { m } = useAppMessages();
+  const serviceMode = getServiceMode();
   const consentTemplates = useAdminPortalStore((s) => s.consentTemplates);
   const customers = useAdminPortalStore((s) => s.customers);
+  const privacyRequests = useAdminPortalStore((s) => s.privacyRequests);
+  const executePrivacyDeletion = useAdminPortalStore((s) => s.executePrivacyDeletion);
+  const [deletionFeedback, setDeletionFeedback] = useState<string | null>(null);
 
   const triageQueueCount = customers.filter((c) => c.supportNoteStatus === "open_triage").length;
   const fullConsentCount = customers.filter((c) => c.grantedConsentCount >= 6).length;
@@ -107,6 +113,69 @@ export function ConsentPrivacyOpsExperience() {
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section
+        aria-label="DPDP export and erasure requests"
+        className="rounded-2xl border border-border/80 bg-card/94 p-5 shadow-xs space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-semibold text-foreground">
+            DPDP Export &amp; Account Deletion Queue ({privacyRequests.length})
+          </h2>
+          <span className="text-[11px] text-muted-foreground">
+            {serviceMode === "live"
+              ? "Live PostgreSQL privacy_requests governance queue."
+              : "Connects to PostgreSQL privacy_requests in live mode."}
+          </span>
+        </div>
+        {deletionFeedback ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {deletionFeedback}
+          </p>
+        ) : null}
+        {privacyRequests.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No pending DPDP privacy requests.</p>
+        ) : (
+          <div className="space-y-2">
+            {privacyRequests.map((req) => (
+              <div
+                key={req.requestId}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 text-xs"
+              >
+                <div>
+                  <p className="font-semibold text-foreground">
+                    {req.requestType} · <code>{req.requestCode}</code>
+                  </p>
+                  <p className="text-muted-foreground">
+                    Status: {req.status} · {req.reason}
+                  </p>
+                </div>
+                {req.requestType === "account_deletion" && req.status === "requested" ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await executePrivacyDeletion({
+                        requestId: req.requestId,
+                        rationale:
+                          "Admin executed customer-requested DPDP account erasure SLA cleanly.",
+                      });
+                      setDeletionFeedback(
+                        res.ok
+                          ? `Completed DPDP erasure for ${req.requestCode}.`
+                          : res.error ?? "Failed.",
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-rose-700 px-3 py-1.5 font-semibold text-white hover:opacity-95"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Execute DPDP Deletion</span>
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

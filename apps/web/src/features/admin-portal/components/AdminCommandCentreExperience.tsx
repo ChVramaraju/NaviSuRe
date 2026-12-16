@@ -11,6 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAppMessages } from "@/i18n/useAppMessages";
+import { getServiceMode } from "@/services/service-provider";
 import { useAdminPortalStore } from "../store/useAdminPortalStore";
 import { AdminIllustrationStage } from "./AdminIllustrationStage";
 import {
@@ -20,6 +21,8 @@ import {
 
 export function AdminCommandCentreExperience() {
   const { m } = useAppMessages();
+  const serviceMode = getServiceMode();
+  const liveHydrated = useAdminPortalStore((s) => s.liveHydrated);
   const advisors = useAdminPortalStore((s) => s.advisors);
   const customers = useAdminPortalStore((s) => s.customers);
   const products = useAdminPortalStore((s) => s.products);
@@ -29,12 +32,32 @@ export function AdminCommandCentreExperience() {
   const services = useAdminPortalStore((s) => s.services);
   const auditLogs = useAdminPortalStore((s) => s.auditLogs);
 
+  if (serviceMode === "live" && !liveHydrated) {
+    return (
+      <div data-testid="admin-command-centre-page" className="space-y-6">
+        <AdminIllustrationStage
+          variant="command"
+          eyebrow={m.adminPortal.heroEyebrow}
+          title={m.adminPortal.heroTitle}
+          subtitle={m.adminPortal.heroSubtitle}
+        />
+        <div
+          role="status"
+          className="rounded-2xl border border-border/80 bg-card/90 p-6 text-xs text-muted-foreground"
+        >
+          Synchronizing live governance telemetry, ML runtime probes, and audit logs from FastAPI…
+        </div>
+      </div>
+    );
+  }
+
   const pendingAdvisors = advisors.filter((a) => a.verificationStage === "pending_admin_review");
   const openChallenges = recommendationAudits.filter((r) => r.disposition === "open_challenge");
   const failedOrReviewJobs = ingestionJobs.filter(
     (j) => j.pipelineStage === "failed" || j.pipelineStage === "requires_review",
   );
 
+  const liveModelsCount = models.filter((mod) => mod.status === "live").length;
   const kpis = [
     {
       label: "Pending Advisor Verifications",
@@ -48,7 +71,7 @@ export function AdminCommandCentreExperience() {
       value: customers.length,
       href: "/admin/customers",
       Icon: Users,
-      hint: "PII-minimized synthetic summaries",
+      hint: `${customers.filter((c) => c.dataOrigin !== "synthetic_demo").length} live · PII-minimized views`,
     },
     {
       label: "Ingestion / Challenged Runs",
@@ -58,11 +81,17 @@ export function AdminCommandCentreExperience() {
       hint: `${failedOrReviewJobs.length} docs · ${openChallenges.length} challenge`,
     },
     {
-      label: "HF Registry Targets (`not_deployed`)",
+      label:
+        liveModelsCount > 0
+          ? `HF Registry (${liveModelsCount} Live)`
+          : "HF Registry Targets (`not_deployed`)",
       value: models.length,
       href: "/admin/models",
       Icon: Cpu,
-      hint: "Honest Stage 5 ML readiness",
+      hint:
+        liveModelsCount > 0
+          ? `${liveModelsCount} commercial live · ${models.length - liveModelsCount} NC-blocked`
+          : "Honest Stage 5 ML readiness",
     },
   ];
 
@@ -210,10 +239,10 @@ export function AdminCommandCentreExperience() {
       <div className="flex items-start gap-2 rounded-2xl border border-border/80 bg-surface/75 p-4 text-xs text-muted-foreground">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary dark:text-accent" aria-hidden="true" />
         <span>
-          <strong className="text-foreground">Deterministic & Honesty Boundary:</strong> Live
-          integrations (Supabase RLS, Stage 4 official insurer ingestion, Stage 5 HF weights, Stage 7
-          LangGraph observability, Stage 9 Twilio/WhatsApp/n8n outbox) remain explicitly labelled
-          offline/pending until verified.
+          <strong className="text-foreground">Deterministic &amp; Honesty Boundary:</strong>{" "}
+          {services.some((s) => s.readinessState === "verified_live")
+            ? "Live FastAPI, Deterministic Engine, Supabase RLS, Olostep Ingestion, LangGraph Supervisor & licensed HF inference models are probed dynamically. PSTN Telephony, WhatsApp WABA & LayoutLMv3 remain Compliance Locked."
+            : "Live integrations remain explicitly labelled offline/pending until verified."}
         </span>
       </div>
     </div>

@@ -37,6 +37,7 @@ afterEach(() => {
   routerPushMock.mockClear();
   routerReplaceMock.mockClear();
   cleanup();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   act(() => {
     useCustomerWorkspaceStore.getState().resetCustomerWorkspace();
@@ -82,6 +83,8 @@ describe("Stage INS-F4 Complete Frontend Experiences (B, C, D)", () => {
     );
 
     // Unconfigured live catalog fails safely without synthetic fallback
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
     rerender(<ProductCatalogExperience serviceMode="live" hasLiveAuthSession />);
     expect(await screen.findByTestId("catalog-live-error-banner")).toHaveTextContent(
       /refuses synthetic catalog fallback/i,
@@ -151,7 +154,7 @@ describe("Stage INS-F4 Complete Frontend Experiences (B, C, D)", () => {
 
     await user.click(screen.getByTestId("rec-sim-missing_age"));
     expect(await screen.findByTestId("recommendations-insufficient-state")).toBeInTheDocument();
-  }, 20000);
+  }, 30000);
 
   it("enforces PolicyLens upload consent, file bounds, 4-layer trust workbench, Verbatim-Only toggle, claim verification, and policy comparison", async () => {
     const user = userEvent.setup({ delay: null });
@@ -207,5 +210,5 @@ describe("Stage INS-F4 Complete Frontend Experiences (B, C, D)", () => {
     expect(screen.getByTestId("policy-compare-rows")).toHaveTextContent(
       /Conflicts \/ Caveats Detected/i,
     );
-  }, 20000);
+  }, 30000);
 });

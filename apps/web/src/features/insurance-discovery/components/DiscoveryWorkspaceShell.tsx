@@ -30,6 +30,7 @@ import { useAppMessages } from "@/i18n/useAppMessages";
 import { CustomerGlobalSearchModal } from "@/features/customer/components/CustomerGlobalSearchModal";
 import { SidebarLighthouseVisual } from "@/features/customer/components/SidebarLighthouseVisual";
 import { WorkspaceAmbientParticlesCanvas } from "@/features/customer/components/WorkspaceAmbientParticlesCanvas";
+import { useLiveCustomerSessionSync } from "@/features/customer/hooks/useLiveCustomerSessionSync";
 import { useCustomerWorkspaceStore } from "@/features/customer/store/useCustomerWorkspaceStore";
 import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
 import { useHydratedDiscoveryContext } from "../hooks/useHydratedDiscoveryContext";
@@ -115,16 +116,22 @@ export function DiscoveryWorkspaceShell({
     return () => document.removeEventListener("keydown", handleKey);
   }, []);
 
+  const { activeSession } = useLiveCustomerSessionSync({
+    serviceMode,
+    ssrSession: session,
+  });
+
   const isCustomerRoute =
     pathname.startsWith("/recommendations") || pathname.startsWith("/policy-lens");
 
   const { consentGuards, policyConsentGuards, context } = useHydratedDiscoveryContext({
-    isAuthenticatedSession: serviceMode === "mock" ? true : Boolean(session),
+    isAuthenticatedSession: serviceMode === "mock" ? true : Boolean(activeSession),
     forceAuthenticatedCustomer: isCustomerRoute,
   });
 
   const shortlistedCount = useInsuranceDiscoveryStore((s) => s.shortlistedProductIds.length);
   const accountProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
+  const accountOrigin = useCustomerWorkspaceStore((s) => s.accountProfileOrigin);
   const onboardingRecord = useOnboardingStore((s) => s.record);
 
   const isPublicBrowseMode =
@@ -132,12 +139,18 @@ export function DiscoveryWorkspaceShell({
 
   const displayName = isPublicBrowseMode
     ? "Public Visitor"
-    : session?.fullName
-      ? session.fullName
-      : onboardingRecord.personal.fullName.status === "known" &&
-          onboardingRecord.personal.fullName.value
-        ? onboardingRecord.personal.fullName.value
-        : accountProfile.fullName;
+    : activeSession?.fullName
+      ? activeSession.fullName
+      : activeSession?.email
+        ? activeSession.email.split("@")[0] || "Customer"
+        : onboardingRecord.personal.fullName.status === "known" &&
+            onboardingRecord.personal.fullName.value
+          ? onboardingRecord.personal.fullName.value
+          : accountOrigin === "local_preview_edited" || accountOrigin === "live_verified"
+            ? accountProfile.fullName
+            : serviceMode === "live"
+              ? "Customer"
+              : accountProfile.fullName;
 
   const activeNav =
     INS_F4_NAV.slice()

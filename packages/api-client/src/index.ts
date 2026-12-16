@@ -48,11 +48,11 @@ export interface NaviSureServiceAdapter {
   getAuthCapabilities(): Promise<AuthProviderCapabilities>;
   getCurrentSession(): Promise<AuthSession | null>;
   listConsents(): Promise<ConsentRecord[]>;
-  getDiscoveryProfile(): Promise<CustomerDiscoveryProfile>;
+  getDiscoveryProfile(): Promise<CustomerDiscoveryProfile | null>;
   listCalculationRuns(): Promise<FinancialCalculationRun[]>;
   runFutureShieldScenario(input: FutureShieldScenarioInput): Promise<FutureShieldScenarioResult>;
   listSyntheticProducts(): Promise<InsuranceProduct[]>;
-  getLatestRecommendationRun(): Promise<RecommendationRun>;
+  getLatestRecommendationRun(): Promise<RecommendationRun | null>;
   listPolicyLensAnalyses(): Promise<PolicyLensDocumentAnalysis[]>;
   getVoiceProviderStatus(): Promise<VoiceProviderStatus>;
   listSyntheticAdvisors(): Promise<AdvisorDirectoryEntry[]>;

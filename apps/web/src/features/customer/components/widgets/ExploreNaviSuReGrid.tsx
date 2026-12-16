@@ -30,8 +30,8 @@ export function ExploreNaviSuReGrid({
   onSelectFeature,
 }: ExploreNaviSuReGridProps) {
   const { m } = useAppMessages();
-  const topCandidate = recommendationRun?.recommendations[0];
-  const latestAnalysis = policyAnalyses[0];
+  const topCandidate = recommendationRun?.recommendations?.[0];
+  const latestAnalysis = policyAnalyses?.[0];
 
   const cards: Array<{
     id: ExploreIllustrationKind;
