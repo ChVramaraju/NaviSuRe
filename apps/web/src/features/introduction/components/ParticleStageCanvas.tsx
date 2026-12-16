@@ -2,8 +2,14 @@
 
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
-import type { IntroSceneId } from "../engine/introTimeline";
+import {
+  createInitialIntroState,
+  type IntroAnimationState,
+  type IntroSceneId,
+} from "../engine/introTimeline";
 import { selectParticleBudget, type BakedParticleTargets } from "../engine/targetSampler";
+import { BackgroundStage3D } from "./BackgroundStage3D";
+import { BrandRevealOverlay } from "./BrandRevealOverlay";
 import { ParticleSwarmMesh } from "./ParticleSwarmMesh";
 
 const SCENE_LABELS: Record<IntroSceneId, string> = {
@@ -32,11 +38,12 @@ export default function ParticleStageCanvas({
   const [particleBudget] = useState(() =>
     typeof window !== "undefined"
       ? selectParticleBudget(window.innerWidth, navigator.hardwareConcurrency || 4)
-      : 15000,
+      : 26000,
   );
 
   const skipRequestedRef = useRef(false);
   const backdropRef = useRef<HTMLDivElement | null>(null);
+  const stateRef = useRef<IntroAnimationState>(createInitialIntroState());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -65,10 +72,10 @@ export default function ParticleStageCanvas({
       role="region"
       aria-label="NaviSuRe cinematic brand introduction"
       data-scene={scene}
-      data-stage-mode="particle-only"
+      data-stage-mode="particle-to-brand"
       className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#171213] text-[#F7F1EB]"
     >
-      {/* WebGL 3D Particle Stage — Particle-only composition across all scenes */}
+      {/* WebGL 3D Particle Stage (Scenes 1-5) */}
       <div className="absolute inset-0">
         {bakedTargets ? (
           <Canvas
@@ -77,10 +84,12 @@ export default function ParticleStageCanvas({
             camera={{ position: [0, 0, 4.4], fov: 42 }}
             gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
           >
+            <BackgroundStage3D stateRef={stateRef} seekSeconds={seekSeconds} />
             <ParticleSwarmMesh
               bakedTargets={bakedTargets}
               particleBudget={particleBudget}
               seekSeconds={seekSeconds}
+              stateRef={stateRef}
               skipRequestedRef={skipRequestedRef}
               backdropRef={backdropRef}
               onSceneChange={setScene}
@@ -94,6 +103,17 @@ export default function ParticleStageCanvas({
           </div>
         )}
       </div>
+
+      {/* Crisp Original Logo & Title Reveal Overlay (crossfades in after Scene 5 particle assembly) */}
+      {bakedTargets ? (
+        <BrandRevealOverlay
+          stateRef={stateRef}
+          activeScene={scene}
+          seekSeconds={seekSeconds}
+          contentHalfW={bakedTargets.contentSpan?.halfW ?? 1.039}
+          contentHalfH={bakedTargets.contentSpan?.halfH ?? 0.853}
+        />
+      ) : null}
 
       {/* Accessible Top Controls & Storyboard Caption */}
       <div className="pointer-events-none relative z-10 flex h-full w-full max-w-7xl flex-col justify-between p-4 sm:p-6">

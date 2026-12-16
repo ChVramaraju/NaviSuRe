@@ -5,7 +5,6 @@ import { useEffect, useMemo, useRef, type RefObject } from "react";
 import * as THREE from "three";
 import {
   INTRO_TOTAL_DURATION_SECONDS,
-  createInitialIntroState,
   createIntroTimeline,
   type IntroAnimationState,
   type IntroSceneId,
@@ -20,11 +19,13 @@ import {
   buildParticleGeometryBuffers,
   type BakedParticleTargets,
 } from "../engine/targetSampler";
+import { computeRevealRect } from "./BrandRevealOverlay";
 
 export interface ParticleSwarmMeshProps {
   bakedTargets: BakedParticleTargets;
   particleBudget: number;
   seekSeconds?: number | null;
+  stateRef: RefObject<IntroAnimationState>;
   skipRequestedRef: RefObject<boolean>;
   backdropRef: RefObject<HTMLDivElement | null>;
   onSceneChange: (scene: IntroSceneId) => void;
@@ -36,14 +37,14 @@ export function ParticleSwarmMesh({
   bakedTargets,
   particleBudget,
   seekSeconds = null,
+  stateRef,
   skipRequestedRef,
   backdropRef,
   onSceneChange,
   onComplete,
   onWebGLContextLost,
 }: ParticleSwarmMeshProps) {
-  const { gl, viewport, invalidate } = useThree();
-  const stateRef = useRef<IntroAnimationState>(createInitialIntroState());
+  const { gl, size, invalidate } = useThree();
   const materialRef = useRef<THREE.ShaderMaterial | null>(null);
   const lineMaterialRef = useRef<THREE.ShaderMaterial | null>(null);
 
@@ -52,15 +53,12 @@ export function ParticleSwarmMesh({
     [bakedTargets, particleBudget],
   );
 
-  // Fit the particle composition generously inside viewport (84% height / 88% width) with zero card margins
-  const targetScale = useMemo(() => {
-    const halfW = bakedTargets.contentSpan?.halfW ?? 1.052;
-    const halfH = bakedTargets.contentSpan?.halfH ?? 0.867;
-    return Math.min(
-      (viewport.height * 0.84) / (halfH * 2),
-      (viewport.width * 0.88) / (halfW * 2),
-    );
-  }, [viewport.height, viewport.width, bakedTargets.contentSpan]);
+  // Align converged particle bounds 1:1 with the crisp Image 2 plaque artwork
+  const { targetScale, targetOffsetX, targetOffsetY } = useMemo(() => {
+    const halfW = bakedTargets.contentSpan?.halfW ?? 1.039;
+    const halfH = bakedTargets.contentSpan?.halfH ?? 0.853;
+    return computeRevealRect(size.width, size.height, halfW, halfH);
+  }, [size.width, size.height, bakedTargets.contentSpan]);
 
   const pointsGeometry = useMemo(() => {
     const geom = new THREE.BufferGeometry();
@@ -69,6 +67,7 @@ export function ParticleSwarmMesh({
     geom.setAttribute("aGuidePos", new THREE.BufferAttribute(buffers.guidePositions, 3));
     geom.setAttribute("aTargetPos", new THREE.BufferAttribute(buffers.targetPositions, 3));
     geom.setAttribute("aInitialColor", new THREE.BufferAttribute(buffers.initialColors, 3));
+    geom.setAttribute("aGuideColor", new THREE.BufferAttribute(buffers.guideColors, 3));
     geom.setAttribute("aTargetColor", new THREE.BufferAttribute(buffers.targetColors, 3));
     geom.setAttribute("aSeed", new THREE.BufferAttribute(buffers.seeds, 1));
     geom.setAttribute("aZone", new THREE.BufferAttribute(buffers.zones, 1));
@@ -87,13 +86,16 @@ export function ParticleSwarmMesh({
       uConnect: { value: 0 },
       uGuide: { value: 0 },
       uAssemble: { value: 0 },
+      uRevealFade: { value: 0 },
       uScatter: { value: 0 },
       uFadeIn: { value: 0 },
       uTargetScale: { value: targetScale },
+      uTargetOffsetX: { value: targetOffsetX },
+      uTargetOffsetY: { value: targetOffsetY },
       uPixelRatio: { value: typeof window !== "undefined" ? Math.min(window.devicePixelRatio, 2) : 1 },
-      uPointScale: { value: particleBudget <= 9000 ? 1.16 : particleBudget <= 15000 ? 1.04 : 0.96 },
+      uPointScale: { value: particleBudget <= 15000 ? 1.06 : particleBudget <= 28000 ? 0.94 : 0.84 },
     }),
-    [particleBudget, targetScale],
+    [particleBudget, targetScale, targetOffsetX, targetOffsetY],
   );
 
   const lineUniforms = useMemo(
@@ -165,7 +167,7 @@ export function ParticleSwarmMesh({
       window.clearInterval(skipCheckId);
       controller.dispose();
     };
-  }, [backdropRef, invalidate, onComplete, onSceneChange, seekSeconds, skipRequestedRef]);
+  }, [backdropRef, invalidate, onComplete, onSceneChange, seekSeconds, skipRequestedRef, stateRef]);
 
   useFrame((rootState) => {
     const anim = stateRef.current;
@@ -181,8 +183,11 @@ export function ParticleSwarmMesh({
       mat.uniforms.uConnect!.value = anim.connect;
       mat.uniforms.uGuide!.value = anim.guide;
       mat.uniforms.uAssemble!.value = anim.assemble;
+      mat.uniforms.uRevealFade!.value = anim.revealOpacity;
       mat.uniforms.uScatter!.value = anim.scatter;
       mat.uniforms.uTargetScale!.value = targetScale;
+      mat.uniforms.uTargetOffsetX!.value = targetOffsetX;
+      mat.uniforms.uTargetOffsetY!.value = targetOffsetY;
     }
 
     const lineMat = lineMaterialRef.current;
@@ -218,6 +223,7 @@ export function ParticleSwarmMesh({
           uniforms={lineUniforms}
           transparent
           depthWrite={false}
+          blending={THREE.AdditiveBlending}
         />
       </lineSegments>
     </>
