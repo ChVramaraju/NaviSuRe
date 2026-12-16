@@ -504,14 +504,26 @@
         }
       }
     },
-    "/api/v1/auth/google/start": {
-      "get": {
+    "/api/v1/auth/register/challenge": {
+      "post": {
         "tags": [
           "identity-and-consent"
         ],
-        "summary": "Start Google Oauth",
-        "description": "Locked gate until owner completes Google Cloud 2SV/MFA & configures Supabase OAuth.",
-        "operationId": "start_google_oauth_api_v1_auth_google_start_get",
+        "summary": "Request Registration Challenge",
+        "description": "Dispatch ephemeral 6-digit pre-consent email OTP challenge via Resend (no user created).",
+        "operationId": "request_registration_challenge_api_v1_auth_register_challenge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -520,7 +532,155 @@
                 "schema": {
                   "additionalProperties": true,
                   "type": "object",
+                  "title": "Response Request Registration Challenge Api V1 Auth Register Challenge Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register/verify": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Verify Registration Challenge Code",
+        "description": "Verify pre-consent 6-digit OTP and issue signed short-lived email verification proof.",
+        "operationId": "verify_registration_challenge_code_api_v1_auth_register_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Verify Registration Challenge Code Api V1 Auth Register Verify Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register/complete": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Complete Consented Registration Route",
+        "description": "Create confirmed Supabase + PostgreSQL customer account strictly after proof + consent.",
+        "operationId": "complete_consented_registration_route_api_v1_auth_register_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Complete Consented Registration Route Api V1 Auth Register Complete Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/google/start": {
+      "get": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Start Google Oauth",
+        "description": "Return Supabase Google OAuth start URL when client ID is provisioned; 423 if locked.",
+        "operationId": "start_google_oauth_api_v1_auth_google_start_get",
+        "parameters": [
+          {
+            "name": "redirect_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Redirect To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
                   "title": "Response Start Google Oauth Api V1 Auth Google Start Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2295,6 +2455,70 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/admin/advisors": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List Admin Advisors Queue",
+        "description": "Admin/Ops queue of all advisor onboarding & verification records.",
+        "operationId": "list_admin_advisors_queue_api_v1_admin_advisors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Admin Advisors Queue Api V1 Admin Advisors Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/products": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List Admin Products Queue",
+        "description": "Admin/Ops catalog lifecycle view including draft, under_review, and published plans.",
+        "operationId": "list_admin_products_queue_api_v1_admin_products_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Admin Products Queue Api V1 Admin Products Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/policy-lens/documents": {

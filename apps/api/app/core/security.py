@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 
 AppRole = Literal["customer", "advisor", "admin", "ops"]
+_SUPPORTED_LOCALES = frozenset({"en", "hi", "te", "ta", "kn", "ml", "bn", "mr", "gu"})
 AccountStatus = Literal[
     "active", "suspended", "pending_verification", "deletion_requested", "deactivated"
 ]
@@ -31,6 +33,7 @@ class AuthenticatedPrincipal:
     account_status: AccountStatus
     email: str | None
     jwt_subject: str
+    available_roles: tuple[AppRole, ...] = ("customer",)
 
 
 def _get_jwks_client(jwks_url: str) -> PyJWKClient:
@@ -113,7 +116,139 @@ def decode_bearer_token(token: str, settings: Settings) -> dict[str, Any]:
     )
 
 
-async def lookup_db_principal(db: AsyncSession, claims: dict[str, Any]) -> AuthenticatedPrincipal:
+async def _jit_provision_supabase_user(
+    db: AsyncSession,
+    *,
+    user_uuid: UUID,
+    claims: dict[str, Any],
+    settings: Settings | None,
+) -> bool:
+    """Safely auto-provision a verified Supabase Cloud user into local PostgreSQL.
+
+    Executes strictly when `claims['iss']` matches the configured remote Supabase
+    issuer (`https://<project>.supabase.co/auth/v1`) and a verified email exists.
+    Never trusts client-supplied roles — database trigger enforces `customer` role.
+    """
+    if settings is None:
+        return False
+    supa_url = settings.supabase_url.strip().rstrip("/")
+    expected_iss = f"{supa_url}/auth/v1"
+    claim_iss = str(claims.get("iss") or "").rstrip("/")
+    email = str(claims.get("email") or "").strip().lower()
+    if (
+        not supa_url
+        or "localhost" in supa_url
+        or "127.0.0.1" in supa_url
+        or claim_iss != expected_iss
+        or not email
+    ):
+        return False
+
+    user_meta = claims.get("user_metadata")
+    meta_dict = user_meta if isinstance(user_meta, dict) else {}
+    app_meta = claims.get("app_metadata")
+    app_dict = app_meta if isinstance(app_meta, dict) else {}
+
+    # Reject explicitly unverified email identities before any user provisioning
+    if claims.get("email_verified") is False or meta_dict.get("email_verified") is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A verified email address is required before provisioning a NaviSuRe account.",
+        )
+
+    raw_name = str(meta_dict.get("full_name") or meta_dict.get("name") or email.split("@", 1)[0]).strip()
+    full_name = raw_name[:120] if len(raw_name) >= 2 else "NaviSuRe Customer"
+    raw_locale = str(meta_dict.get("preferred_locale") or "en").strip().lower()
+    preferred_locale = raw_locale if raw_locale in _SUPPORTED_LOCALES else "en"
+    provider = str(app_dict.get("provider") or "email").strip().lower()
+    verified_method = "google_oauth" if provider == "google" else "email_password"
+
+    existing_email = (
+        await db.execute(
+            text("SELECT id FROM public.users WHERE lower(email) = lower(:email) LIMIT 1"),
+            {"email": email},
+        )
+    ).first()
+    if existing_email is not None and str(existing_email[0]) != str(user_uuid):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email address is already linked to another identity and cannot be automatically merged.",
+        )
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO auth.users (id, email, raw_user_meta_data, raw_app_meta_data)
+            VALUES (
+              :uid,
+              :email,
+              CAST(:umeta AS jsonb),
+              CAST(:ameta AS jsonb)
+            )
+            ON CONFLICT (id) DO NOTHING
+            """
+        ),
+        {
+            "uid": str(user_uuid),
+            "email": email,
+            "umeta": json.dumps({"full_name": full_name, "preferred_locale": preferred_locale}),
+            "ameta": json.dumps({"provider": provider}),
+        },
+    )
+    # Idempotently guarantee public.users & least-privilege 'customer' role even if auth.users pre-existed
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.users (id, email, full_name, preferred_locale, data_origin)
+            VALUES (
+              :uid,
+              :email,
+              :fname,
+              CAST(:loc AS public.supported_locale),
+              'live_verified'
+            )
+            ON CONFLICT (id) DO NOTHING
+            """
+        ),
+        {
+            "uid": str(user_uuid),
+            "email": email,
+            "fname": full_name,
+            "loc": preferred_locale,
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.user_roles (user_id, role, is_active, assigned_reason)
+            VALUES (:uid, 'customer'::public.app_role, true, 'Verified identity JIT customer provisioning')
+            ON CONFLICT (user_id, role) DO NOTHING
+            """
+        ),
+        {"uid": str(user_uuid)},
+    )
+    await db.execute(
+        text(
+            """
+            UPDATE public.users
+            SET verified_methods = CASE
+                  WHEN :vmethod = ANY(verified_methods) THEN verified_methods
+                  ELSE array_append(verified_methods, :vmethod)
+                END
+            WHERE id = :uid
+            """
+        ),
+        {"uid": str(user_uuid), "vmethod": verified_method},
+    )
+    return True
+
+
+async def lookup_db_principal(
+    db: AsyncSession,
+    claims: dict[str, Any],
+    *,
+    settings: Settings | None = None,
+) -> AuthenticatedPrincipal:
     """Resolve user account_status and authoritative highest role directly from PostgreSQL.
 
     Never trusts `claims['role']`, `user_metadata`, or `X-Role`/`X-User-Id` headers.
@@ -131,40 +266,56 @@ async def lookup_db_principal(db: AsyncSession, claims: dict[str, Any]) -> Authe
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid subject UUID"
         ) from exc
 
-    row = (
-        (
-            await db.execute(
-                text(
-                    """
-                SELECT
-                  u.id,
-                  u.email,
-                  u.account_status::text AS account_status,
-                  COALESCE(
-                    (
-                      SELECT ur.role::text
-                      FROM public.user_roles ur
-                      WHERE ur.user_id = u.id AND ur.is_active = true
-                      ORDER BY CASE ur.role
-                        WHEN 'admin' THEN 1
-                        WHEN 'ops' THEN 2
-                        WHEN 'advisor' THEN 3
-                        WHEN 'customer' THEN 4
-                      END
-                      LIMIT 1
-                    ),
-                    'customer'
-                  ) AS authoritative_role
-                FROM public.users u
-                WHERE u.id = :uid
-                """
-                ),
-                {"uid": str(user_uuid)},
-            )
-        )
-        .mappings()
-        .first()
+    query = text(
+        """
+        SELECT
+          u.id,
+          u.email,
+          u.account_status::text AS account_status,
+          COALESCE(
+            (
+              SELECT ur.role::text
+              FROM public.user_roles ur
+              WHERE ur.user_id = u.id AND ur.is_active = true
+              ORDER BY CASE ur.role
+                WHEN 'admin' THEN 1
+                WHEN 'ops' THEN 2
+                WHEN 'advisor' THEN 3
+                WHEN 'customer' THEN 4
+              END
+              LIMIT 1
+            ),
+            'customer'
+          ) AS authoritative_role,
+          COALESCE(
+            (
+              SELECT ARRAY(
+                SELECT ur2.role::text
+                FROM public.user_roles ur2
+                WHERE ur2.user_id = u.id AND ur2.is_active = true
+                ORDER BY CASE ur2.role
+                  WHEN 'admin' THEN 1
+                  WHEN 'ops' THEN 2
+                  WHEN 'advisor' THEN 3
+                  WHEN 'customer' THEN 4
+                END
+              )
+            ),
+            ARRAY['customer']::text[]
+          ) AS available_roles
+        FROM public.users u
+        WHERE u.id = :uid
+        """
     )
+
+    row = (await db.execute(query, {"uid": str(user_uuid)})).mappings().first()
+
+    if row is None:
+        provisioned = await _jit_provision_supabase_user(
+            db, user_uuid=user_uuid, claims=claims, settings=settings
+        )
+        if provisioned:
+            row = (await db.execute(query, {"uid": str(user_uuid)})).mappings().first()
 
     if row is None:
         raise HTTPException(
@@ -179,10 +330,64 @@ async def lookup_db_principal(db: AsyncSession, claims: dict[str, Any]) -> Authe
             detail=f"Account is {acct_status}",
         )
 
+    claim_email = str(claims.get("email") or "").strip().lower()
+    claim_meta = claims.get("user_metadata")
+    email_verified_ok = (
+        claims.get("email_verified") is not False
+        and not (isinstance(claim_meta, dict) and claim_meta.get("email_verified") is False)
+    )
+    resolved_email = row["email"]
+    if (
+        claim_email
+        and email_verified_ok
+        and str(row["email"] or "").strip().lower() != claim_email
+    ):
+        updated_email = (
+            await db.execute(
+                text(
+                    """
+                    UPDATE public.users
+                    SET email = :email
+                    WHERE id = :uid
+                      AND NOT EXISTS (
+                        SELECT 1 FROM public.users
+                        WHERE lower(email) = lower(:email) AND id <> :uid
+                      )
+                    RETURNING email
+                    """
+                ),
+                {"uid": str(user_uuid), "email": claim_email},
+            )
+        ).first()
+        if updated_email is not None:
+            resolved_email = updated_email[0]
+
+    app_meta = claims.get("app_metadata")
+    if isinstance(app_meta, dict) and str(app_meta.get("provider") or "").lower() == "google":
+        await db.execute(
+            text(
+                """
+                UPDATE public.users
+                SET verified_methods = CASE
+                      WHEN 'google_oauth' = ANY(verified_methods) THEN verified_methods
+                      ELSE array_append(verified_methods, 'google_oauth')
+                    END
+                WHERE id = :uid
+                """
+            ),
+            {"uid": str(user_uuid)},
+        )
+
+    raw_roles = row.get("available_roles") or [row["authoritative_role"]]
+    available_roles = tuple(str(r) for r in raw_roles if r)
+    if not available_roles:
+        available_roles = (row["authoritative_role"],)
+
     return AuthenticatedPrincipal(
         user_id=user_uuid,
         role=row["authoritative_role"],
         account_status=acct_status,  # type: ignore[arg-type]
-        email=row["email"],
+        email=resolved_email,
         jwt_subject=str(user_uuid),
+        available_roles=available_roles,  # type: ignore[arg-type]
     )

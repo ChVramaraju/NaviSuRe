@@ -103,7 +103,12 @@ async def create_financial_calculation_run(
         )
 
     run_code = f"calc-{secrets.token_hex(6)}"
-    db_affordability = result.affordability_band
+    # Preserve constrained PostgreSQL column values while retaining full band inside assumptions_json
+    db_affordability = (
+        "within_budget"
+        if result.affordability_band == "budget_not_provided"
+        else result.affordability_band
+    )
     est_premium = result.indicative_annual_premium_mid_inr
 
     row = (
@@ -207,15 +212,24 @@ async def list_financial_runs(
             await db.execute(
                 text(
                     """
-                SELECT id, run_code, engine_version, computed_by, assumption_profile,
-                       hlv_recommended_cover_inr, needs_approach_cover_inr, net_required_cover_inr,
-                       protection_gap_inr, recommended_tenure_years, affordability_status,
-                       missing_inputs, limitations, data_origin::text AS data_origin, created_at
-                FROM public.financial_calculation_runs
-                ORDER BY created_at DESC
+                SELECT f.id, f.run_code, f.engine_version, f.computed_by, f.assumption_profile,
+                       f.assumptions_json,
+                       f.hlv_recommended_cover_inr, f.needs_approach_cover_inr, f.net_required_cover_inr,
+                       f.protection_gap_inr, f.recommended_tenure_years,
+                       f.estimated_affordable_premium_inr,
+                       COALESCE(f.assumptions_json->>'affordability_band', f.affordability_status) AS affordability_status,
+                       f.missing_inputs, f.limitations, f.data_origin::text AS data_origin, f.created_at,
+                       b.income_replacement_inr, b.liabilities_to_clear_inr,
+                       b.education_and_long_term_goals_inr, b.eligible_liquid_assets_offset_inr,
+                       b.existing_life_cover_offset_inr
+                FROM public.financial_calculation_runs f
+                LEFT JOIN public.financial_calculation_breakdowns b ON b.run_id = f.id
+                WHERE f.user_id = :uid
+                ORDER BY f.created_at DESC
                 LIMIT 25
                 """
-                )
+                ),
+                {"uid": str(principal.user_id)},
             )
         )
         .mappings()
@@ -236,15 +250,18 @@ async def get_financial_run(
             await db.execute(
                 text(
                     """
-                SELECT f.*, b.income_replacement_inr, b.liabilities_to_clear_inr,
+                SELECT f.*,
+                       COALESCE(f.assumptions_json->>'affordability_band', f.affordability_status) AS affordability_band,
+                       b.income_replacement_inr, b.liabilities_to_clear_inr,
                        b.education_and_long_term_goals_inr, b.eligible_liquid_assets_offset_inr,
                        b.existing_life_cover_offset_inr
                 FROM public.financial_calculation_runs f
                 LEFT JOIN public.financial_calculation_breakdowns b ON b.run_id = f.id
-                WHERE f.id::text = :rid OR f.run_code = :rid
+                WHERE (f.id::text = :rid OR f.run_code = :rid)
+                  AND f.user_id = :uid
                 """
                 ),
-                {"rid": run_id},
+                {"rid": run_id, "uid": str(principal.user_id)},
             )
         )
         .mappings()
@@ -255,6 +272,69 @@ async def get_financial_run(
             status_code=status.HTTP_404_NOT_FOUND, detail="Calculation run not found"
         )
     return dict(row)
+
+
+@router.get("/financial-engine/scenarios")
+async def list_financial_scenarios(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    await _require_financial_consent(db, str(principal.user_id))
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, base_calculation_run_id, coverage_focus, annual_budget_inr,
+                       annual_budget_status::text AS annual_budget_status,
+                       selected_tenures_years, results_json, engine_version,
+                       data_origin::text AS data_origin, created_at
+                FROM public.financial_scenario_runs
+                WHERE user_id = :uid
+                ORDER BY created_at DESC
+                LIMIT 15
+                """
+                ),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+@router.get("/future-shield/runs")
+async def list_futureshield_runs(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    await _require_financial_consent(db, str(principal.user_id))
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, scenario_code, base_calculation_run_id,
+                       income_shock_percent, expense_increase_percent, tenure_years,
+                       proposed_cover_inr, baseline_shortfall_inr, stressed_shortfall_inr,
+                       monthly_surplus_before_inr, monthly_surplus_after_inr,
+                       premium_affordability_flag, is_hypothetical_sensitivity_only,
+                       assumptions_and_limitations, engine_version,
+                       data_origin::text AS data_origin, created_at
+                FROM public.futureshield_scenario_runs
+                WHERE user_id = :uid
+                ORDER BY created_at DESC
+                LIMIT 15
+                """
+                ),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
 
 
 @router.post("/financial-engine/scenarios/compare")

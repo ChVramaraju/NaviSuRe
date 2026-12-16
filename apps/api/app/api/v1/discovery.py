@@ -60,15 +60,24 @@ async def get_discovery_profile(
                 text(
                     """
                 SELECT
-                  user_id, profile_code, age_years, occupation, employment_status,
-                  marital_status, financially_supports_dependents, financial_support_level,
-                  tobacco_use, annual_income_inr, annual_income_status::text AS annual_income_status,
-                  monthly_expenses_inr, monthly_expenses_status::text AS monthly_expenses_status,
-                  annual_premium_budget_inr, annual_premium_budget_status::text AS annual_premium_budget_status,
-                  completion_percent, missing_fields, customer_confirmed, confirmed_at,
-                  data_origin::text AS data_origin
-                FROM public.customer_profiles
-                WHERE user_id = :uid
+                  p.user_id, p.profile_code, p.age_years, p.occupation, p.employment_status,
+                  p.marital_status, p.financially_supports_dependents, p.financial_support_level,
+                  p.tobacco_use, p.annual_income_inr, p.annual_income_status::text AS annual_income_status,
+                  p.monthly_expenses_inr, p.monthly_expenses_status::text AS monthly_expenses_status,
+                  p.annual_premium_budget_inr, p.annual_premium_budget_status::text AS annual_premium_budget_status,
+                  p.completion_percent, p.missing_fields, p.customer_confirmed, p.confirmed_at,
+                  p.data_origin::text AS data_origin,
+                  snap.snapshot_payload,
+                  snap.created_at AS snapshot_created_at
+                FROM public.customer_profiles p
+                LEFT JOIN LATERAL (
+                  SELECT snapshot_payload, created_at
+                  FROM public.customer_discovery_snapshots s
+                  WHERE s.user_id = p.user_id
+                  ORDER BY s.created_at DESC
+                  LIMIT 1
+                ) snap ON true
+                WHERE p.user_id = :uid
                 """
                 ),
                 {"uid": str(principal.user_id)},

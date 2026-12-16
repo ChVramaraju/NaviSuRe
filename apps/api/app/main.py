@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from app.api.v1 import (
     advisors_bookings,
     ai_advisor,
+    ai_voice,
     automation_webhooks,
     catalog_recommendations,
     discovery,
@@ -26,11 +27,13 @@ from app.api.v1 import (
 from app.core.config import Settings, get_settings
 from app.core.database import dispose_all_engines
 from app.core.rate_limit import RateLimitAndAuditMiddleware
+from app.services.voice_providers.sarvam_voice import close_shared_sarvam_clients
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
+    await close_shared_sarvam_clients()
     await dispose_all_engines()
 
 
@@ -78,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ingestion.router, prefix=api_prefix)
     app.include_router(automation_webhooks.router, prefix=api_prefix)
     app.include_router(ai_advisor.router, prefix=api_prefix)
+    app.include_router(ai_voice.router, prefix=api_prefix)
     app.include_router(frontend_bridge.router, prefix=api_prefix)
 
     @app.exception_handler(Exception)

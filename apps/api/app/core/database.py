@@ -41,8 +41,10 @@ def get_async_engine(settings: Settings | None = None) -> AsyncEngine:
                 url,
                 connect_args=connect_args,
                 pool_pre_ping=True,
-                pool_size=10,
-                max_overflow=10,
+                pool_size=5,
+                max_overflow=5,
+                pool_timeout=30,
+                pool_recycle=300,
             )
         _engines[cfg.database_url] = engine
     return engine

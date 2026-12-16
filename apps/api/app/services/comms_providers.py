@@ -102,7 +102,11 @@ def evaluate_external_channel_readiness(settings: Settings) -> dict[str, dict[st
         "google_oauth": {
             "enabled": bool(settings.google_oauth_client_id.strip()),
             "locked": not bool(settings.google_oauth_client_id.strip()),
-            "blocker": "Google Cloud 2SV/MFA owner action required before OAuth client setup.",
+            "blocker": (
+                ""
+                if settings.google_oauth_client_id.strip()
+                else "Google OAuth client credentials are not configured."
+            ),
         },
         "google_calendar": {
             "enabled": bool(settings.google_calendar_enabled),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import secrets
 from typing import Annotated, Literal
@@ -15,8 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.database import open_service_session
 from app.core.deps import get_current_principal, get_public_session, get_rls_session
-from app.core.rate_limit import revoke_bearer_token
+from app.core.rate_limit import _check_rate_limit, revoke_bearer_token
 from app.core.security import AuthenticatedPrincipal
+from app.services.auth_emails import (
+    send_auth_security_notification_email,
+    send_login_otp_email,
+    send_password_recovery_email,
+)
 
 router = APIRouter(tags=["identity-and-consent"])
 
@@ -90,6 +97,42 @@ class PasswordResetCompleteRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
+def _resolve_default_redirect_for_role(role: str) -> str:
+    if role in ("admin", "ops"):
+        return "/admin"
+    if role == "advisor":
+        return "/advisor/dashboard"
+    return "/dashboard"
+
+
+async def _resolve_user_roles_by_uid(settings: Settings, uid: str) -> tuple[str, list[str]]:
+    roles: list[str] = []
+    with contextlib.suppress(Exception):
+        async with open_service_session(settings) as svc_db:
+            rows = (
+                await svc_db.execute(
+                    text(
+                        """
+                        SELECT ur.role::text AS role
+                        FROM public.user_roles ur
+                        WHERE ur.user_id = CAST(:uid AS uuid) AND ur.is_active = true
+                        ORDER BY CASE ur.role
+                          WHEN 'admin' THEN 1
+                          WHEN 'ops' THEN 2
+                          WHEN 'advisor' THEN 3
+                          WHEN 'customer' THEN 4
+                        END
+                        """
+                    ),
+                    {"uid": str(uid)},
+                )
+            ).mappings().all()
+            roles = [str(r["role"]) for r in rows if r.get("role")]
+    if not roles:
+        return "customer", ["customer"]
+    return roles[0], roles
+
+
 @router.get("/auth/me")
 async def get_auth_me(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
@@ -102,6 +145,7 @@ async def get_auth_me(
                     """
                 SELECT id, email, full_name, preferred_locale::text AS preferred_locale,
                        theme_preference::text AS theme_preference, city_band,
+                       verified_methods, platform_privacy_acknowledged,
                        account_status::text AS account_status, data_origin::text AS data_origin
                 FROM public.users
                 WHERE id = :uid
@@ -113,10 +157,56 @@ async def get_auth_me(
         .mappings()
         .first()
     )
+    prof_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT completion_percent
+                FROM public.customer_profiles
+                WHERE user_id = :uid
+                """
+                ),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    adv_row = None
+    if "advisor" in principal.available_roles or principal.role == "advisor":
+        adv_row = (
+            (
+                await db.execute(
+                    text(
+                        """
+                    SELECT verification_stage::text AS verification_stage
+                    FROM public.advisors
+                    WHERE user_id = :uid
+                    """
+                    ),
+                    {"uid": str(principal.user_id)},
+                )
+            )
+            .mappings()
+            .first()
+        )
+    available_roles = list(principal.available_roles) if principal.available_roles else [principal.role]
     return {
         "user_id": str(principal.user_id),
+        "email": row["email"] if row else principal.email,
+        "full_name": row["full_name"] if row else None,
         "role": principal.role,
+        "available_roles": available_roles,
+        "default_redirect": _resolve_default_redirect_for_role(principal.role),
+        "advisor_verification_stage": adv_row["verification_stage"] if adv_row else None,
         "account_status": principal.account_status,
+        "city_band": row["city_band"] if row else None,
+        "preferred_locale": row["preferred_locale"] if row else "en",
+        "verified_methods": list(row["verified_methods"]) if row and row["verified_methods"] else [],
+        "platform_privacy_acknowledged": bool(row["platform_privacy_acknowledged"]) if row else False,
+        "has_customer_profile": prof_row is not None,
+        "onboarding_completion_percent": int(prof_row["completion_percent"]) if prof_row is not None else None,
         "profile": dict(row) if row else None,
     }
 
@@ -173,21 +263,129 @@ def _supabase_auth_headers(settings: Settings, bearer: str | None = None) -> dic
     return headers
 
 
+def _supabase_admin_headers(settings: Settings) -> dict[str, str]:
+    srk = settings.supabase_service_role_key.strip()
+    return {
+        "apikey": srk,
+        "Authorization": f"Bearer {srk}",
+        "Content-Type": "application/json",
+    }
+
+
+def _can_use_admin_resend(settings: Settings) -> bool:
+    supa = settings.supabase_url.strip().rstrip("/")
+    return bool(
+        supa
+        and "localhost" not in supa
+        and "127.0.0.1" not in supa
+        and settings.supabase_service_role_key.strip()
+        and settings.resend_api_key.strip()
+    )
+
+
+async def _enforce_email_rate_limit(settings: Settings, scope: str, email: str) -> None:
+    email_hash = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    retry_cool = await _check_rate_limit(
+        f"navisure:rl:{scope}_cool:{email_hash}", limit=1, window_seconds=30, settings=settings
+    )
+    if retry_cool is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait {retry_cool}s before requesting another code.",
+            headers={"Retry-After": str(retry_cool)},
+        )
+    retry_quota = await _check_rate_limit(
+        f"navisure:rl:{scope}_quota:{email_hash}", limit=5, window_seconds=900, settings=settings
+    )
+    if retry_quota is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many email requests for this address. Please wait before trying again.",
+            headers={"Retry-After": str(retry_quota)},
+        )
+
+
 @router.post("/auth/otp/send")
 async def send_email_otp(
     payload: OtpSendRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Dispatch Supabase 6-digit email OTP with pre-consent signup gate."""
+    """Dispatch Supabase 6-digit email OTP with pre-consent gate, cooldown & branded Resend delivery."""
     if payload.flow == "signup" and not payload.consent_accepted:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Explicit DPDP Terms and Privacy consent is required before creating an account.",
         )
     _require_supabase_configured(settings)
+    normalized_email = payload.email.strip().lower()
+    await _enforce_email_rate_limit(settings, "otp_send", normalized_email)
+
+    if payload.flow == "login":
+        acct_status: str | None = None
+        with contextlib.suppress(Exception):
+            async with open_service_session(settings) as svc_db:
+                status_row = (
+                    await svc_db.execute(
+                        text(
+                            "SELECT account_status::text AS acct_status FROM public.users WHERE lower(email) = lower(:email) LIMIT 1"
+                        ),
+                        {"email": normalized_email},
+                    )
+                ).mappings().first()
+                if status_row:
+                    acct_status = str(status_row["acct_status"])
+        if acct_status in ("suspended", "deactivated", "deletion_requested"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Account is {acct_status} and cannot sign in.",
+            )
+
+    if payload.flow == "login" and _can_use_admin_resend(settings):
+        supa = settings.supabase_url.strip().rstrip("/")
+        async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
+            link_resp = await client.post(
+                f"{supa}/auth/v1/admin/generate_link",
+                headers=_supabase_admin_headers(settings),
+                json={"type": "magiclink", "email": normalized_email},
+            )
+        if link_resp.status_code in (400, 404, 422) and "not found" in link_resp.text.lower():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No registered NaviSuRe account found for this email. Complete registration first.",
+            )
+        if link_resp.status_code == 200:
+            props = link_resp.json().get("properties") or link_resp.json()
+            otp_code = str(props.get("email_otp") or "")
+            action_link = str(props.get("action_link") or "") or None
+            if len(otp_code) == 6 and otp_code.isdigit():
+                delivery = await send_login_otp_email(
+                    settings=settings,
+                    to_email=normalized_email,
+                    otp_code=otp_code,
+                    action_link=action_link,
+                    expires_minutes=10,
+                )
+                if not delivery.delivered:
+                    is_sandbox = "403" in delivery.reason and "resend" in delivery.reason.lower()
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=(
+                            "Resend sandbox restricts email delivery to verified owner addresses until a custom sender domain is verified."
+                            if is_sandbox
+                            else f"Email OTP dispatch failed: {delivery.reason}"
+                        ),
+                    )
+                return {
+                    "status": "otp_dispatched",
+                    "channel": "email",
+                    "provider": delivery.provider,
+                    "flow": payload.flow,
+                    "cooldown_seconds": 30,
+                    "otp_expiry_seconds": 600,
+                }
 
     body: dict[str, object] = {
-        "email": payload.email.strip().lower(),
+        "email": normalized_email,
         "create_user": payload.flow == "signup",
     }
     if payload.flow == "signup":
@@ -215,7 +413,9 @@ async def send_email_otp(
     return {
         "status": "otp_dispatched",
         "channel": "email",
+        "provider": "supabase_mailer",
         "flow": payload.flow,
+        "cooldown_seconds": 30,
         "otp_expiry_seconds": 600,
     }
 
@@ -252,14 +452,20 @@ async def verify_email_otp(
             detail="Invalid or expired 6-digit verification code.",
         )
     data = resp.json()
+    user_obj = data.get("user") if isinstance(data.get("user"), dict) else {}
+    uid = user_obj.get("id")
+    role, available_roles = await _resolve_user_roles_by_uid(settings, str(uid)) if uid else ("customer", ["customer"])
     return {
         "verified": True,
         "access_token": data.get("access_token"),
         "refresh_token": data.get("refresh_token"),
         "expires_in": data.get("expires_in"),
+        "role": role,
+        "available_roles": available_roles,
+        "default_redirect": _resolve_default_redirect_for_role(role),
         "user": {
-            "id": (data.get("user") or {}).get("id"),
-            "email": (data.get("user") or {}).get("email"),
+            "id": uid,
+            "email": user_obj.get("email"),
         },
     }
 
@@ -269,13 +475,14 @@ async def login_with_password(
     payload: PasswordLoginRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Authenticate email/password against Supabase GoTrue (authoritative role stays DB-owned)."""
+    """Authenticate email/password against Supabase GoTrue and enforce server account status."""
     _require_supabase_configured(settings)
+    normalized_email = payload.email.strip().lower()
     async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
         resp = await client.post(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/token?grant_type=password",
             headers=_supabase_auth_headers(settings),
-            json={"email": payload.email.strip().lower(), "password": payload.password},
+            json={"email": normalized_email, "password": payload.password},
         )
     if resp.status_code >= 400:
         raise HTTPException(
@@ -283,11 +490,36 @@ async def login_with_password(
             detail="Invalid email or password credentials.",
         )
     data = resp.json()
+    user_obj = data.get("user") if isinstance(data.get("user"), dict) else {}
+    uid = user_obj.get("id")
+    role = "customer"
+    available_roles = ["customer"]
+    if uid:
+        acct_status: str | None = None
+        with contextlib.suppress(Exception):
+            async with open_service_session(settings) as svc_db:
+                row = (
+                    await svc_db.execute(
+                        text("SELECT account_status::text AS acct_status FROM public.users WHERE id = CAST(:uid AS uuid)"),
+                        {"uid": str(uid)},
+                    )
+                ).mappings().first()
+                if row:
+                    acct_status = str(row["acct_status"])
+        if acct_status in ("suspended", "deactivated", "deletion_requested"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Account is {acct_status} and cannot sign in.",
+            )
+        role, available_roles = await _resolve_user_roles_by_uid(settings, str(uid))
     return {
         "access_token": data.get("access_token"),
         "refresh_token": data.get("refresh_token"),
         "expires_in": data.get("expires_in"),
         "token_type": data.get("token_type", "bearer"),
+        "role": role,
+        "available_roles": available_roles,
+        "default_redirect": _resolve_default_redirect_for_role(role),
     }
 
 
@@ -352,7 +584,7 @@ async def request_password_recovery(
     payload: PasswordRecoveryRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Non-enumerating password recovery dispatch via Supabase Auth with origin check."""
+    """Non-enumerating password recovery dispatch via Resend or Supabase Auth with origin & rate checks."""
     _require_supabase_configured(settings)
     allowed = tuple(o.rstrip("/") for o in settings.cors_origin_list)
     if allowed and not any(
@@ -363,12 +595,51 @@ async def request_password_recovery(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="redirect_to must belong to an authorized frontend origin.",
         )
+
+    normalized_email = payload.email.strip().lower()
+    await _enforce_email_rate_limit(settings, "recover", normalized_email)
+
+    if _can_use_admin_resend(settings):
+        supa = settings.supabase_url.strip().rstrip("/")
+        async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
+            link_resp = await client.post(
+                f"{supa}/auth/v1/admin/generate_link",
+                headers=_supabase_admin_headers(settings),
+                json={
+                    "type": "recovery",
+                    "email": normalized_email,
+                    "options": {"redirect_to": payload.redirect_to},
+                },
+            )
+        if link_resp.status_code == 200:
+            props = link_resp.json().get("properties") or link_resp.json()
+            action_link = str(props.get("action_link") or "")
+            otp_code = str(props.get("email_otp") or "") or None
+            if action_link:
+                delivery = await send_password_recovery_email(
+                    settings=settings,
+                    to_email=normalized_email,
+                    action_link=action_link,
+                    otp_code=otp_code,
+                )
+                if delivery.delivered:
+                    return {
+                        "accepted": True,
+                        "provider": delivery.provider,
+                        "message": "If an account exists for that email address, recovery instructions have been queued.",
+                    }
+        elif link_resp.status_code in (400, 404, 422):
+            return {
+                "accepted": True,
+                "message": "If an account exists for that email address, recovery instructions have been queued.",
+            }
+
     async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
         resp = await client.post(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/recover",
             headers=_supabase_auth_headers(settings),
             json={
-                "email": payload.email.strip().lower(),
+                "email": normalized_email,
                 "redirect_to": payload.redirect_to,
             },
         )
@@ -389,7 +660,7 @@ async def complete_password_reset(
     authorization: Annotated[str | None, Header()] = None,
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> dict[str, object]:
-    """Update password using an authenticated Supabase recovery or active user token."""
+    """Update password using an authenticated recovery/session token, revoke it, and notify user."""
     _require_supabase_configured(settings)
     token = (
         authorization.removeprefix("Bearer ").strip()
@@ -412,21 +683,115 @@ async def complete_password_reset(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not update password; recovery session may have expired.",
         )
-    return {"password_updated": True}
+
+    await revoke_bearer_token(token, settings)
+    user_data = resp.json() if resp.content else {}
+    target_email = str(user_data.get("email") or "").strip() if isinstance(user_data, dict) else ""
+    raw_meta = user_data.get("user_metadata") if isinstance(user_data, dict) else None
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    full_name = str(meta.get("full_name") or "").strip() or None
+    if target_email and settings.resend_api_key.strip():
+        with contextlib.suppress(Exception):
+            await send_auth_security_notification_email(
+                settings=settings,
+                to_email=target_email,
+                event_type="password_changed",
+                full_name=full_name,
+            )
+
+    return {"password_updated": True, "session_revoked": True}
+
+
+@router.post("/auth/register/challenge")
+async def request_registration_challenge(
+    payload: dict[str, object],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Dispatch ephemeral 6-digit pre-consent email OTP challenge via Resend (no user created)."""
+    from app.services.auth_registration import (
+        RegisterChallengeRequest,
+        issue_registration_challenge,
+    )
+
+    req = RegisterChallengeRequest.model_validate(payload)
+    async with open_service_session(settings) as svc_db:
+        return await issue_registration_challenge(
+            db=svc_db,
+            settings=settings,
+            full_name=req.full_name,
+            email=req.email,
+        )
+
+
+@router.post("/auth/register/verify")
+async def verify_registration_challenge_code(
+    payload: dict[str, object],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Verify pre-consent 6-digit OTP and issue signed short-lived email verification proof."""
+    from app.services.auth_registration import (
+        RegisterVerifyRequest,
+        verify_registration_challenge,
+    )
+
+    req = RegisterVerifyRequest.model_validate(payload)
+    return await verify_registration_challenge(
+        settings=settings,
+        email=req.email,
+        code=req.code,
+    )
+
+
+@router.post("/auth/register/complete", status_code=status.HTTP_201_CREATED)
+async def complete_consented_registration_route(
+    payload: dict[str, object],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Create confirmed Supabase + PostgreSQL customer account strictly after proof + consent."""
+    from app.services.auth_registration import (
+        RegisterCompleteRequest,
+        complete_consented_registration,
+    )
+
+    req = RegisterCompleteRequest.model_validate(payload)
+    async with open_service_session(settings) as svc_db:
+        return await complete_consented_registration(
+            db=svc_db,
+            settings=settings,
+            full_name=req.full_name,
+            email=req.email,
+            password=req.password,
+            preferred_locale=req.preferred_locale,
+            verification_proof=req.verification_proof,
+            consent_accepted=req.consent_accepted,
+        )
 
 
 @router.get("/auth/google/start")
 async def start_google_oauth(
     settings: Annotated[Settings, Depends(get_settings)],
+    redirect_to: str = "",
 ) -> dict[str, object]:
-    """Locked gate until owner completes Google Cloud 2SV/MFA & configures Supabase OAuth."""
+    """Return Supabase Google OAuth start URL when client ID is provisioned; 423 if locked."""
     if not settings.google_oauth_client_id.strip():
         raise HTTPException(
             status_code=status.HTTP_423_LOCKED,
-            detail="Google OAuth is locked pending Google Cloud 2SV/MFA setup and OAuth provider credentials.",
+            detail="Google OAuth is locked until OAuth provider credentials are configured.",
         )
+    auth_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/authorize?provider=google"
+    if redirect_to.strip():
+        from urllib.parse import quote, urlparse
+
+        parsed = urlparse(redirect_to.strip())
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+        if origin not in settings.cors_origin_list:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="redirect_to origin is not in allowed CORS origins.",
+            )
+        auth_url = f"{auth_url}&redirect_to={quote(redirect_to.strip(), safe='')}"
     return {
-        "authorize_url": f"{settings.supabase_url.rstrip('/')}/auth/v1/authorize?provider=google"
+        "authorize_url": auth_url
     }
 
 

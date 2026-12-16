@@ -39,7 +39,7 @@ async def get_current_principal(
         )
     claims = decode_bearer_token(credentials.credentials, settings)
     async with open_service_session(settings) as session:
-        return await lookup_db_principal(session, claims)
+        return await lookup_db_principal(session, claims, settings=settings)
 
 
 async def get_rls_session(

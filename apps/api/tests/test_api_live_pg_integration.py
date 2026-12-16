@@ -179,6 +179,60 @@ async def test_api_end_to_end_security_financial_and_concurrency(
             headers={"Authorization": f"Bearer {cust1_token}"},
             json={"granted": True, "source_surface": "recommendations"},
         )
+        # Honest no_match when zero real published insurer plans exist in clean DB
+        rec_empty = await client.post(
+            "/api/v1/recommendations/evaluate",
+            headers={"Authorization": f"Bearer {cust1_token}"},
+            json={
+                "age_years": 34,
+                "annual_income_inr": "1800000",
+                "required_cover_inr": "15000000",
+                "annual_budget_inr": "40000",
+                "preferred_tenure_years": 25,
+            },
+        )
+        assert rec_empty.status_code == 201
+        assert rec_empty.json()["outcome_state"] == "no_match"
+
+        # Now seed one verified live non-synthetic insurer + product and verify deterministic match
+        psql_exec(
+            "DELETE FROM public.recommendation_hard_filter_results WHERE product_id IN (SELECT id FROM public.insurance_products WHERE product_code = 'live-c2p-e2e'); "
+            "DELETE FROM public.recommendation_candidates WHERE product_id IN (SELECT id FROM public.insurance_products WHERE product_code = 'live-c2p-e2e'); "
+            "DELETE FROM public.product_versions WHERE product_id IN (SELECT id FROM public.insurance_products WHERE product_code = 'live-c2p-e2e'); "
+            "DELETE FROM public.insurance_products WHERE product_code = 'live-c2p-e2e'; "
+            "DELETE FROM public.insurers WHERE insurer_code = 'live-hdfc-e2e';"
+        )
+        ins_res = psql_exec(
+            "INSERT INTO public.insurers (insurer_code, display_name, short_code, category, regulatory_ref, readiness_state, freshness_note, is_synthetic_fixture, data_origin) "
+            "VALUES ('live-hdfc-e2e', 'HDFC Life Live Test', 'HDFCE2E', 'official_indian_insurer', 'IRDAI Reg 101', 'verified_live', 'Live E2E test record', false, 'live_verified') "
+            "RETURNING id;"
+        )
+        assert ins_res.returncode == 0, ins_res.stderr
+        live_ins_id = ins_res.stdout.strip()
+        prod_res = psql_exec(
+            f"INSERT INTO public.insurance_products (product_code, insurer_id, product_name, category, publication_state, is_synthetic_fixture, data_origin) "
+            f"VALUES ('live-c2p-e2e', '{live_ins_id}'::uuid, 'Live Pure Term E2E', 'pure_term', 'draft', false, 'live_verified') "
+            f"RETURNING id;"
+        )
+        assert prod_res.returncode == 0, prod_res.stderr
+        live_prod_id = prod_res.stdout.strip()
+        pv_res = psql_exec(
+            f"INSERT INTO public.product_versions ("
+            f"  product_id, product_version, is_current, provenance_tier, review_status, "
+            f"  min_entry_age, max_entry_age, min_sum_assured_inr, max_sum_assured_inr, "
+            f"  min_tenure_years, max_tenure_years, indicative_annual_premium_inr, "
+            f"  publisher, source_url, document_title, checksum"
+            f") VALUES ("
+            f"  '{live_prod_id}'::uuid, 'v1-live', true, 'officially_verified', 'verified', "
+            f"  18, 65, 2500000, 100000000, 10, 40, 18500, "
+            f"  'HDFC Life Insurance Co. Ltd.', 'https://www.hdfclife.com/brochure.pdf', 'Click 2 Protect E2E Brochure', repeat('a', 64)"
+            f");"
+        )
+        assert pv_res.returncode == 0, pv_res.stderr
+        pub_res = psql_exec(
+            f"UPDATE public.insurance_products SET publication_state = 'published_live' WHERE id = '{live_prod_id}'::uuid;"
+        )
+        assert pub_res.returncode == 0, pub_res.stderr
         rec_res = await client.post(
             "/api/v1/recommendations/evaluate",
             headers={"Authorization": f"Bearer {cust1_token}"},
@@ -300,3 +354,12 @@ async def test_api_end_to_end_security_financial_and_concurrency(
         )
         assert ai_res.status_code == 200
         assert ai_res.json()["selected_specialist"] == "policy_auditor"
+
+        cleanup_live = psql_exec(
+            f"DELETE FROM public.recommendation_hard_filter_results WHERE product_id = '{live_prod_id}'::uuid; "
+            f"DELETE FROM public.recommendation_candidates WHERE product_id = '{live_prod_id}'::uuid; "
+            f"DELETE FROM public.product_versions WHERE product_id = '{live_prod_id}'::uuid; "
+            f"DELETE FROM public.insurance_products WHERE id = '{live_prod_id}'::uuid; "
+            f"DELETE FROM public.insurers WHERE id = '{live_ins_id}'::uuid;"
+        )
+        assert cleanup_live.returncode == 0, cleanup_live.stderr

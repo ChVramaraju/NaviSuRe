@@ -328,6 +328,17 @@ def test_olostep_ingestion_review_and_n8n_hmac_idempotency(
         assert ready.json()["indian_telephony_voice"]["locked"] is True
         assert callable(dispatch_signed_n8n_webhook)
 
+    cl = psql_exec(
+        "DELETE FROM public.recommendation_hard_filter_results WHERE product_id IN (SELECT id FROM public.insurance_products WHERE is_synthetic_fixture = false);"
+        "DELETE FROM public.recommendation_candidates WHERE product_id IN (SELECT id FROM public.insurance_products WHERE is_synthetic_fixture = false);"
+        "DELETE FROM public.product_extraction_evidence WHERE product_version_id IN (SELECT pv.id FROM public.product_versions pv JOIN public.insurance_products p ON p.id = pv.product_id WHERE p.is_synthetic_fixture = false);"
+        "DELETE FROM public.ingestion_jobs WHERE product_id IN (SELECT id FROM public.insurance_products WHERE is_synthetic_fixture = false) OR job_code = 'olo-test-001';"
+        "DELETE FROM public.product_versions WHERE product_id IN (SELECT id FROM public.insurance_products WHERE is_synthetic_fixture = false);"
+        "DELETE FROM public.insurance_products WHERE is_synthetic_fixture = false;"
+        "DELETE FROM public.insurers WHERE is_synthetic_fixture = false;"
+    )
+    assert cl.returncode == 0, cl.stderr
+
 
 async def test_ml_worker_client_integration_and_graceful_fallback() -> None:
     """Verify ML worker HTTP client parses live predictions and falls back safely when offline."""
