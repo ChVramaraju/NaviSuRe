@@ -1,5 +1,18 @@
-<h2>Sign in to NaviSuRe</h2>
-<p>Your 6-digit verification code is: <strong>{{ .Token }}</strong></p>
-<p>Enter this 6-digit code to sign in (single use, valid for 10 minutes), or click below:</p>
-<p><a href="{{ .ConfirmationURL }}">Sign in to NaviSuRe</a></p>
-<p>Never share this verification code with anyone.</p>
+<div style="margin:0;padding:24px;background:#F7F1EB;font-family:Inter,Arial,sans-serif;color:#463A39;">
+  <div style="max-width:600px;margin:0 auto;background:#FFFDFB;border:1px solid #8E7977;border-radius:16px;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#4D1D2C 0%,#713B4A 60%,#80617C 100%);padding:22px 26px;border-bottom:2px solid #D8B991;color:#FFFDFB;">
+      <strong style="font-family:Georgia,serif;font-size:22px;">NaviSuRe</strong>
+      <div style="font-size:11px;color:#D8B991;letter-spacing:1.2px;text-transform:uppercase;margin-top:4px;">Navigation + Assurance</div>
+    </div>
+    <div style="padding:26px;font-size:14px;line-height:1.6;">
+      <h2 style="font-family:Georgia,serif;color:#713B4A;margin-top:0;">Sign in to NaviSuRe</h2>
+      <p>Your single-use 6-digit verification code is:</p>
+      <div style="margin:16px 0;padding:16px;background:#F7F1EB;border:1px solid #D8B991;border-radius:12px;text-align:center;">
+        <strong style="font-family:monospace;font-size:30px;letter-spacing:6px;color:#713B4A;">{{ .Token }}</strong>
+      </div>
+      <p>Enter this 6-digit code to sign in (valid for 10 minutes), or click below:</p>
+      <p><a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:11px 22px;background:#713B4A;color:#FFFDFB;text-decoration:none;border-radius:10px;font-weight:600;">Sign in to NaviSuRe</a></p>
+      <p style="font-size:12px;color:#635453;">Never share this verification code with anyone.</p>
+    </div>
+  </div>
+</div>

@@ -175,8 +175,8 @@ class TestDatabaseFoundation(unittest.TestCase):
     def test_01_supabase_migration_parity_and_seed_counts(self) -> None:
         db_migs = sorted(MIGRATIONS_DIR.glob("0*.sql"))
         sb_migs = sorted(SUPABASE_MIGRATIONS_DIR.glob("202612130*.sql"))
-        self.assertEqual(len(db_migs), 13)
-        self.assertEqual(len(sb_migs), 13)
+        self.assertEqual(len(db_migs), 14)
+        self.assertEqual(len(sb_migs), 14)
         for dm, sm in zip(db_migs, sb_migs, strict=True):
             self.assertEqual(
                 hashlib.sha256(dm.read_bytes()).hexdigest(),
@@ -218,9 +218,9 @@ class TestDatabaseFoundation(unittest.TestCase):
         self.assertEqual(counts["models"], 6)
         self.assertEqual(counts["models_not_deployed"], 6)
         lic_res = run_psql(
-            "SELECT license_name FROM public.model_registry_entries WHERE model_id = 'microsoft/layoutlmv3-base';"
+            "SELECT license_name FROM public.model_registry_entries WHERE model_id = 'impira/layoutlm-document-qa';"
         )
-        self.assertEqual(lic_res.stdout.strip(), "cc-by-nc-sa-4.0")
+        self.assertEqual(lic_res.stdout.strip(), "MIT")
         anon_cfg = run_psql(
             "BEGIN; SET LOCAL ROLE anon; SELECT voice_calling_locked FROM public.global_platform_config WHERE config_key = 'default'; COMMIT;"
         )
@@ -667,6 +667,143 @@ class TestDatabaseFoundation(unittest.TestCase):
         for mig in sorted(MIGRATIONS_DIR.glob("0*.sql")):
             up_res = run_psql(file_path=mig, dbname="navisure_restored")
             self.assertEqual(up_res.returncode, 0, f"Re-migrate failed on {mig.name}: {up_res.stderr}")
+
+    def test_09_migration_0014_real_insurance_evidence_rls_and_rollback(self) -> None:
+        uid_ops = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+        uid_adm = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+        uid_cust = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1"
+
+        setup_users = f"""
+        INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
+          ('{uid_ops}'::uuid, 'ops.mig14@navisure.test', '{{"full_name":"Ops M14"}}'::jsonb),
+          ('{uid_adm}'::uuid, 'adm.mig14@navisure.test', '{{"full_name":"Adm M14"}}'::jsonb),
+          ('{uid_cust}'::uuid, 'cust.mig14@navisure.test', '{{"full_name":"Cust M14"}}'::jsonb)
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.user_roles (user_id, role) VALUES
+          ('{uid_ops}'::uuid, 'ops'::public.app_role),
+          ('{uid_adm}'::uuid, 'admin'::public.app_role)
+        ON CONFLICT (user_id, role) DO NOTHING;
+        """
+        r_u = run_psql(setup_users)
+        self.assertEqual(r_u.returncode, 0, r_u.stderr)
+
+        seed_0014 = """
+        INSERT INTO public.insurers (
+          insurer_code, display_name, legal_name, brand_name, short_code, category,
+          irdai_reg_number, regulatory_ref, readiness_state, freshness_note, website_url,
+          customer_service_summary, is_synthetic_fixture, data_origin
+        ) VALUES (
+          'hdfc-life-m14', 'HDFC Life Insurance Co. Ltd.', 'HDFC Life Insurance Company Limited',
+          'HDFC Life', 'HDFCL', 'official_indian_insurer', '101', 'IRDAI Reg. No. 101',
+          'verified_live', 'Verified against official public insurer source',
+          'https://www.hdfclife.com', '1800-266-9777', false, 'live_verified'
+        ) RETURNING id;
+        """
+        ins_res = run_psql(seed_0014)
+        self.assertEqual(ins_res.returncode, 0, ins_res.stderr)
+        ins_id = ins_res.stdout.strip()
+
+        prod_res = run_psql(
+            f"""
+            INSERT INTO public.insurance_products (
+              product_code, insurer_id, product_name, category, publication_state, is_synthetic_fixture, data_origin
+            ) VALUES (
+              'hdfc-c2p-m14', '{ins_id}'::uuid, 'HDFC Life Click 2 Protect Super', 'pure_term', 'draft', false, 'live_verified'
+            ) RETURNING id;
+            """
+        )
+        self.assertEqual(prod_res.returncode, 0, prod_res.stderr)
+        prod_id = prod_res.stdout.strip()
+
+        ver_res = run_psql(
+            f"""
+            INSERT INTO public.product_versions (
+              product_id, product_version, uin, product_type, plan_variant,
+              brochure_url, min_entry_age, max_entry_age, max_maturity_age,
+              min_sum_assured_inr, max_sum_assured_inr, min_tenure_years, max_tenure_years,
+              death_benefit_summary, riders_available, provenance_tier, publisher, source_url,
+              document_title, checksum, review_status, is_current
+            ) VALUES (
+              '{prod_id}'::uuid, 'v-2026-m14', '101N145V08', 'Non-Linked Non-Participating Pure Risk',
+              'Life Option', 'https://www.hdfclife.com/brochure.pdf', 18, 65, 85,
+              5000000, 200000000, 5, 40, 'Sum Assured on Death per selected option',
+              '[{{"name":"Accidental Death Benefit"}}]'::jsonb, 'officially_verified',
+              'HDFC Life', 'https://www.hdfclife.com/term-insurance-plans/click-2-protect-super',
+              'Click 2 Protect Super Brochure', 'sha256-m14-test', 'verified', true
+            ) RETURNING id;
+            """
+        )
+        self.assertEqual(ver_res.returncode, 0, ver_res.stderr)
+        ver_id = ver_res.stdout.strip()
+
+        # Ops may insert staged pending_review evidence, but MUST NOT set verification_status='verified'
+        ops_insert_ok = run_psql(
+            f"""
+            BEGIN;
+            {as_jwt_session(uid_ops)}
+            INSERT INTO public.product_extraction_evidence (
+              product_version_id, field_key, extracted_value_text, source_url,
+              document_name, page_number, supporting_text, extraction_method, confidence
+            ) VALUES (
+              '{ver_id}'::uuid, 'uin', '101N145V08',
+              'https://www.hdfclife.com/brochure.pdf', 'brochure.pdf', 1,
+              'UIN: 101N145V08', 'pymupdf_text', 0.990
+            );
+            COMMIT;
+            """
+        )
+        self.assertEqual(ops_insert_ok.returncode, 0, ops_insert_ok.stderr)
+
+        ops_verify_blocked = run_psql(
+            f"""
+            BEGIN;
+            {as_jwt_session(uid_ops)}
+            INSERT INTO public.product_extraction_evidence (
+              product_version_id, field_key, extracted_value_text, source_url,
+              document_name, page_number, supporting_text, extraction_method, verification_status
+            ) VALUES (
+              '{ver_id}'::uuid, 'min_entry_age', '18',
+              'https://www.hdfclife.com/brochure.pdf', 'brochure.pdf', 2,
+              'Min entry age 18 years', 'pymupdf_text', 'verified'
+            );
+            COMMIT;
+            """
+        )
+        self.assertNotEqual(ops_verify_blocked.returncode, 0)
+
+        # Customer must see 0 unverified / draft evidence rows
+        cust_before = run_psql(
+            f"BEGIN; {as_jwt_session(uid_cust)} SELECT count(*) FROM public.product_extraction_evidence WHERE product_version_id = '{ver_id}'::uuid; COMMIT;"
+        )
+        self.assertEqual(cust_before.stdout.strip(), "0")
+
+        # Admin verifies evidence and publishes product_live -> Customer sees verified evidence
+        adm_pub = run_psql(
+            f"""
+            BEGIN;
+            {as_jwt_session(uid_adm)}
+            UPDATE public.product_extraction_evidence SET verification_status = 'verified' WHERE product_version_id = '{ver_id}'::uuid;
+            UPDATE public.insurance_products SET publication_state = 'published_live' WHERE id = '{prod_id}'::uuid;
+            COMMIT;
+            """
+        )
+        self.assertEqual(adm_pub.returncode, 0, adm_pub.stderr)
+
+        cust_after = run_psql(
+            f"BEGIN; {as_jwt_session(uid_cust)} SELECT count(*) FROM public.product_extraction_evidence WHERE product_version_id = '{ver_id}'::uuid; COMMIT;"
+        )
+        self.assertEqual(cust_after.stdout.strip(), "1")
+
+        # Test clean isolated 0014 rollback + re-apply without dropping seed data on navisure_test
+        rb_path = ROOT / "database" / "rollbacks" / "0014_rollback_real_insurance_ecosystem.sql"
+        rb_res = run_psql(file_path=rb_path)
+        self.assertEqual(rb_res.returncode, 0, rb_res.stderr)
+        rem_tbl = run_psql(
+            "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'product_extraction_evidence';"
+        )
+        self.assertEqual(rem_tbl.stdout.strip(), "0")
+        re_up = run_psql(file_path=MIGRATIONS_DIR / "0014_real_insurance_ecosystem_and_evidence.sql")
+        self.assertEqual(re_up.returncode, 0, re_up.stderr)
 
 
 if __name__ == "__main__":

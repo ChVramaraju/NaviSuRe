@@ -30,6 +30,7 @@ DROP TABLE IF EXISTS public.recommendation_candidates CASCADE;
 DROP TABLE IF EXISTS public.recommendation_hard_filter_results CASCADE;
 DROP TABLE IF EXISTS public.recommendation_runs CASCADE;
 
+DROP TABLE IF EXISTS public.product_extraction_evidence CASCADE;
 DROP TABLE IF EXISTS public.ingestion_jobs CASCADE;
 DROP TABLE IF EXISTS public.policylens_human_reviews CASCADE;
 DROP TABLE IF EXISTS public.policy_claim_verifications CASCADE;

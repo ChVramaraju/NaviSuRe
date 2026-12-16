@@ -55,6 +55,7 @@ RLS_PROTECTED_TABLES: tuple[str, ...] = (
     "policy_claim_verifications",
     "policylens_human_reviews",
     "ingestion_jobs",
+    "product_extraction_evidence",
     "recommendation_runs",
     "recommendation_hard_filter_results",
     "recommendation_candidates",
