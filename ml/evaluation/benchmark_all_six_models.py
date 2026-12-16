@@ -9,7 +9,7 @@ from pathlib import Path
 
 import torch
 from transformers import (
-    AutoConfig,
+    AutoModelForDocumentQuestionAnswering,
     AutoModelForSeq2SeqLM,
     AutoModelForSequenceClassification,
     AutoTokenizer,
@@ -107,17 +107,60 @@ def benchmark_flan_t5() -> dict[str, object]:
     }
 
 
-def audit_layoutlmv3_governance() -> dict[str, object]:
-    model_id = "microsoft/layoutlmv3-base"
-    rev = "cfbbbff0762e6aab37086fdd4739ad14fe7d5db4"
-    cfg = AutoConfig.from_pretrained(model_id, revision=rev)
+def benchmark_layout_document_qa() -> dict[str, object]:
+    """Run real MIT-licensed LayoutLM Document QA inference on synthetic bounding-box policy tokens."""
+    model_id = "impira/layoutlm-document-qa"
+    rev = "beed3c4d02d86017ebca5bd0fdf210046b907aa6"
+    tok = AutoTokenizer.from_pretrained(model_id, revision=rev, local_files_only=True)
+    mdl = AutoModelForDocumentQuestionAnswering.from_pretrained(
+        model_id, revision=rev, local_files_only=True
+    )
+    mdl.eval()
+    words = [
+        "Grace", "Period", ":", "30", "days", "from", "premium", "due", "date.",
+        "Sum", "Assured", ":", "INR", "2,00,00,000", "under", "Pure", "Term.",
+    ]
+    boxes = [[50 + (i % 5) * 160, 100 + (i // 5) * 60, 180 + (i % 5) * 160, 140 + (i // 5) * 60] for i in range(len(words))]
+    question = "What is the grace period?"
+    q_ids = tok.encode(question, add_special_tokens=False)
+    enc = tok(words, is_split_into_words=True, add_special_tokens=False)
+    w_ids = enc.word_ids()
+    input_ids = [tok.cls_token_id] + q_ids + [tok.sep_token_id] + enc["input_ids"] + [tok.sep_token_id]
+    bbox_arr = (
+        [[0, 0, 0, 0]] * (1 + len(q_ids) + 1)
+        + [boxes[w] if w is not None else [0, 0, 0, 0] for w in w_ids]
+        + [[0, 0, 0, 0]]
+    )
+    ids_t = torch.tensor([input_ids], dtype=torch.long)
+    bbox_t = torch.tensor([bbox_arr], dtype=torch.long)
+    mask_t = torch.ones_like(ids_t)
+    t0 = time.perf_counter()
+    with torch.no_grad():
+        out = mdl(input_ids=ids_t, bbox=bbox_t, attention_mask=mask_t)
+    ms = round((time.perf_counter() - t0) * 1000, 1)
+    q_offset = 1 + len(q_ids) + 1
+    ctx_end = q_offset + len(enc["input_ids"])
+    s_probs = torch.softmax(out.start_logits[0], dim=-1)
+    e_probs = torch.softmax(out.end_logits[0], dim=-1)
+    s_idx = int(torch.argmax(s_probs[q_offset:ctx_end]).item()) + q_offset
+    e_idx = int(torch.argmax(e_probs[s_idx:ctx_end]).item()) + s_idx
+    answer = tok.decode(input_ids[s_idx : e_idx + 1], skip_special_tokens=True).strip()
+    conf = round(float(s_probs[s_idx].item() * e_probs[e_idx].item()), 4)
     return {
         "model_id": model_id,
         "revision_pin": rev,
-        "license": "cc-by-nc-sa-4.0",
-        "commercial_fine_tuning_allowed": False,
-        "architectures": cfg.architectures,
-        "governance_status": "pretrained_config_verified_commercial_blocked_nc_license",
+        "license": "mit",
+        "commercial_ok": True,
+        "architectures": mdl.config.architectures,
+        "latency_ms": ms,
+        "sample_question": question,
+        "sample_answer": answer,
+        "confidence": conf,
+        "superseded_blocked_model": {
+            "model_id": "microsoft/layoutlmv3-base",
+            "license": "cc-by-nc-sa-4.0",
+            "governance_status": "replaced_commercial_blocked_nc_license",
+        },
     }
 
 
@@ -126,7 +169,7 @@ def main() -> int:
         "bge_reranker": benchmark_bge_reranker(),
         "bart_large_mnli": benchmark_bart_mnli(),
         "flan_t5_base": benchmark_flan_t5(),
-        "layoutlmv3_base": audit_layoutlmv3_governance(),
+        "layoutlm_document_qa": benchmark_layout_document_qa(),
         "dataset_provenance": "synthetic_pipeline_only",
     }
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)

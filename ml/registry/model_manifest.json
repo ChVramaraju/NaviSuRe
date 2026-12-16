@@ -59,17 +59,19 @@
       "cloud_production_deployed": false
     },
     {
-      "model_id": "microsoft/layoutlmv3-base",
-      "short_name": "LayoutLMv3 Base",
-      "purpose": "Policy PDF table/section/layout detection",
-      "revision_pin": "cfbbbff0762e6aab37086fdd4739ad14fe7d5db4",
-      "license": "cc-by-nc-sa-4.0",
-      "commercial_ok": false,
-      "license_governance_note": "Non-Commercial ShareAlike (cc-by-nc-sa-4.0): approved for academic/hackathon benchmarking only; replace or obtain commercial license before commercial production.",
+      "model_id": "impira/layoutlm-document-qa",
+      "short_name": "LayoutLM Document QA",
+      "purpose": "Commercial MIT document layout & 2D bounding-box field extraction (PolicyLens/DocIntel)",
+      "revision_pin": "beed3c4d02d86017ebca5bd0fdf210046b907aa6",
+      "license": "mit",
+      "commercial_ok": true,
+      "license_governance_note": "MIT license verified against Hugging Face Hub API; replaces non-commercial microsoft/layoutlmv3-base (cc-by-nc-sa-4.0, which remains blocked).",
       "gated": false,
-      "fine_tuning_priority": "Fine-tune conditionally on labelled Indian policy layouts",
-      "dataset_provenance_status": "labelled_dataset_pending",
-      "status": "not_deployed"
+      "fine_tuning_priority": "Pretrained commercial baseline evaluated & served (MIT)",
+      "dataset_provenance_status": "synthetic_pipeline_only",
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/layout-parse)",
+      "cloud_production_deployed": false
     },
     {
       "model_id": "ai4bharat/IndicBERTv2-MLM-only",

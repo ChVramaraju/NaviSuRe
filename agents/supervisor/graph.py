@@ -43,7 +43,19 @@ class AdvisorGraphState(TypedDict, total=False):
 def _supervisor_node(state: AdvisorGraphState) -> AdvisorGraphState:
     msg = state.get("user_message", "")
     scope = state.get("scope", "customer_advisor")
+    loc = str(state.get("locale") or "en")
     if detect_prompt_injection(msg):
+        localized_refusals = {
+            "en": "I cannot bypass NaviSuRe consent, eligibility, or security rules. Ask about your protection needs, plans, or policy clauses and I will help transparently.",
+            "hi": "मैं NaviSuRe की सहमति, पात्रता या सुरक्षा नियमों को बायपास नहीं कर सकता। अपनी सुरक्षा ज़रूरतों, योजनाओं या पॉलिसी शर्तों के बारे में पूछें।",
+            "te": "NaviSuRe సమ్మతి, అర్హత లేదా భద్రతా నియమాలను నేను దాటవేయలేను. మీ రక్షణ అవసరాలు, ప్లాన్లు లేదా పాలసీ నిబంధనల గురించి అడగండి.",
+            "ta": "NaviSuRe ஒப்புதல், தகுதி அல்லது பாதுகாப்பு விதிகளை என்னால் மீற முடியாது. உங்கள் பாதுகாப்பு தேவைகள் அல்லது பாலிசி விதிகள் குறித்து கேளுங்கள்.",
+            "kn": "NaviSuRe ಸಮ್ಮತಿ, ಅರ್ಹತೆ ಅಥವಾ ಭದ್ರತಾ ನಿಯಮಗಳನ್ನು ನಾನು ಮೀರಲು ಸಾಧ್ಯವಿಲ್ಲ. ನಿಮ್ಮ ರಕ್ಷಣಾ ಅಗತ್ಯಗಳು ಅಥವಾ ಪಾಲಿಸಿ ನಿಯಮಗಳ ಬಗ್ಗೆ ಕೇಳಿ.",
+            "ml": "NaviSuRe സമ്മതമോ യോഗ്യതയോ സുരക്ഷാ നിയമങ്ങളോ മറികടക്കാൻ എനിക്കാവില്ല. നിങ്ങളുടെ സുരക്ഷാ ആവശ്യങ്ങളോ പോളിസി വ്യവസ്ഥകളോ ചോദിക്കാം.",
+            "bn": "আমি NaviSuRe-এর সম্মতি, যোগ্যতা বা নিরাপত্তা নিয়ম লঙ্ঘন করতে পারি না। আপনার সুরক্ষা প্রয়োজন বা পলিসি শর্ত সম্পর্কে জিজ্ঞাসা করুন।",
+            "mr": "मी NaviSuRe ची संमती, पात्रता किंवा सुरक्षा नियम बाजूला सारू शकत नाही. तुमच्या संरक्षण गरजा किंवा पॉलिसी अटींबद्दल विचारा.",
+            "gu": "હું NaviSuRe ની સંમતિ, પાત્રતા અથવા સુરક્ષા નિયમો ઓળંગી શકતો નથી. તમારી સુરક્ષા જરૂરિયાતો કે પોલિસીની શરતો વિશે પૂછો.",
+        }
         return {
             "blocked_injection": True,
             "selected_specialist": "customer_advisory",
@@ -53,7 +65,7 @@ def _supervisor_node(state: AdvisorGraphState) -> AdvisorGraphState:
             ],
             "safety_warnings": [],
             "requires_human_review": False,
-            "assistant_reply": "I cannot bypass NaviSuRe consent, eligibility, or security rules. Ask any question about your protection needs, plans, or policy clauses and I will help transparently.",
+            "assistant_reply": localized_refusals.get(loc, localized_refusals["en"]),
             "provider_used": "guardrail",
         }
     return {

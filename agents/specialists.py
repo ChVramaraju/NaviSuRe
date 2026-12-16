@@ -44,9 +44,19 @@ _MULTILINGUAL_INTENT_KEYWORDS: dict[SpecialistName, tuple[str, ...]] = {
         "policylens",
         "बहिष्करण",
         "प्रतीक्षा अवधि",
-        "मినహాయింపు",
+        "మినహాయింపు",
+        "పాలసీ",
         "காத்திருப்பு",
+        "கொள்கை",
+        "ಪಾಲಿಸಿ",
+        "ಹೊರಗಿಡುವಿಕೆ",
+        "പോളിസി",
+        "ശর্ত",
         "শর্তাবলী",
+        "পলিসি",
+        "पॉलिसी",
+        "बहिष्कार",
+        "પોલિસી",
     ),
     "appointment_followup": (
         "advisor",
@@ -58,8 +68,18 @@ _MULTILINGUAL_INTENT_KEYWORDS: dict[SpecialistName, tuple[str, ...]] = {
         "अपॉइंटमेंट",
         "सलाहकार",
         "అపాయింట్",
+        "సలహాదారు",
         "சந்திப்பு",
+        "ஆலோசகர்",
+        "ಅಪಾಯಿಂಟ್ಮೆಂಟ್",
+        "ಸಲಹೆಗಾರ",
+        "അപ്പോയിന്റ്മെന്റ്",
+        "ഉപദേശകൻ",
+        "সাক্ষাৎকার",
+        "উপদেষ্টা",
+        "सल्लागार",
         "એપોઇન્ટમેન્ટ",
+        "સલાહકાર",
     ),
     "life_cover_affordability": (
         "hlv",
@@ -73,8 +93,19 @@ _MULTILINGUAL_INTENT_KEYWORDS: dict[SpecialistName, tuple[str, ...]] = {
         "सुरक्षा अंतर",
         "प्रीमियम बजट",
         "రక్షణ అంతరం",
+        "నిర్ణయ",
         "பாதுகாப்பு இடைவெளி",
+        "பட்ஜெட்",
+        "ರಕ್ಷಣಾ ಅಂತರ",
+        "ಬಜೆಟ್",
         "പ്രൊട്ടക്ഷൻ ഗ്യാപ്പ്",
+        "ബജറ്റ്",
+        "সুরক্ষা ঘাটতি",
+        "বাজেট",
+        "संरक्षण तफावत",
+        "बजेट",
+        "સુરક્ષા તફાવત",
+        "બજેટ",
     ),
     "insurance_discovery": (
         "plan",
@@ -86,10 +117,21 @@ _MULTILINGUAL_INTENT_KEYWORDS: dict[SpecialistName, tuple[str, ...]] = {
         "suitability",
         "योजनाएं",
         "तुलना",
+        "टर्म प्लान",
         "పాత్రత",
         "ప్లాన్లు",
+        "టర్మ్ ప్లాన్",
         "திட்டங்களை",
+        "டேர்ம்",
+        "ಯೋಜನೆ",
+        "ಟರ್ಮ್ ಪ್ಲಾನ್",
+        "അർഹത",
+        "പ്ലാൻ",
+        "যোগ্যতা",
+        "প্ল্যান",
         "मुदत विमा",
+        "ટર્મ પ્લાન",
+        "પાત્રતા",
     ),
     "financial_discovery": (
         "onboarding",
@@ -103,8 +145,19 @@ _MULTILINGUAL_INTENT_KEYWORDS: dict[SpecialistName, tuple[str, ...]] = {
         "होम लोन",
         "वार्षिक आय",
         "లోన్",
+        "ఆదాయం",
         "சேமிப்பு",
+        "கடன்",
+        "ಸಾಲ",
+        "ಆದಾಯ",
+        "വരുമാനം",
+        "വായ്പ",
         "আয়",
+        "ঋণ",
+        "कर्ज",
+        "उत्पन्न",
+        "આવક",
+        "લોન",
     ),
 }
 
@@ -271,6 +324,31 @@ def _has_ungrounded_financial_numbers(
     return False
 
 
+_LOCALE_INSTRUCTIONS: dict[str, str] = {
+    "en": "English (India)",
+    "hi": "Hindi in Devanagari script (हिन्दी)",
+    "te": "Telugu in Telugu script (తెలుగు)",
+    "ta": "Tamil in Tamil script (தமிழ்)",
+    "kn": "Kannada in Kannada script (ಕನ್ನಡ)",
+    "ml": "Malayalam in Malayalam script (മലയാളം)",
+    "bn": "Bengali in Bengali script (বাংলা)",
+    "mr": "Marathi in Devanagari script (मराठी)",
+    "gu": "Gujarati in Gujarati script (ગુજરાતી)",
+}
+
+_LOCALIZED_FALLBACK_PREFACES: dict[str, str] = {
+    "en": "Grounded guidance",
+    "hi": "सत्यापित मार्गदर्शन",
+    "te": "ధృవీకరించబడిన మార్గదర్శకత్వం",
+    "ta": "உறுதிப்படுத்தப்பட்ட வழிகாட்டுதல்",
+    "kn": "ದೃಢೀಕೃತ ಮಾರ್ಗದರ್ಶನ",
+    "ml": "സ്ഥിരീകരിച്ച മാർഗ്ഗനിർദ്ദേശം",
+    "bn": "যাচাইকৃত নির্দেশনা",
+    "mr": "पडताळलेले मार्गदर्शन",
+    "gu": "ચકાસાયેલ માર્ગદર્શન",
+}
+
+
 def synthesize_grounded_response(
     *,
     user_message: str,
@@ -284,6 +362,7 @@ def synthesize_grounded_response(
 
     Returns `(reply_text, provider_used)`. Never invents numbers or overrides warnings.
     """
+    target_lang = _LOCALE_INSTRUCTIONS.get(locale, "English (India)")
     if gemini_api_key:
         try:
             client = genai.Client(api_key=gemini_api_key)
@@ -291,9 +370,13 @@ def synthesize_grounded_response(
                 f"{role.upper()}: {content[:240]}" for role, content in (conversation_history or [])[-6:]
             )
             prompt = (
-                f"You are NaviSuRe's grounded Life Protection Advisor responding in locale '{locale}'.\n"
-                "Rules: NEVER invent numbers, cover amounts, or policy rights not stated in GROUNDED_FACTS. "
-                "Always repeat SAFETY_WARNINGS clearly and plainly. Keep under 120 words.\n"
+                f"You are NaviSuRe's grounded Life Protection Advisor responding strictly in {target_lang} (locale='{locale}').\n"
+                "Rules:\n"
+                "1. Always reply naturally and warmly in the target language above — even if the user spoke in code-mixed regional+English. "
+                "NEVER switch back to pure English when target locale is not 'en'.\n"
+                "2. Preserve well-known English insurance terms cleanly where helpful (e.g., Term Insurance, Sum Assured, Rider, PolicyLens, FutureShield, NaviSuRe) and keep INR figures accurate.\n"
+                "3. NEVER invent numbers, cover amounts, or policy rights not stated in GROUNDED_FACTS.\n"
+                "4. Always repeat SAFETY_WARNINGS clearly and plainly in the target language. Keep under 120 words.\n"
                 f"SPECIALIST: {tool_output.specialist}\n"
                 f"GROUNDED_FACTS: {' | '.join(tool_output.grounded_facts)}\n"
                 f"SAFETY_WARNINGS: {' | '.join(tool_output.safety_warnings)}\n"
@@ -309,13 +392,14 @@ def synthesize_grounded_response(
                     )
                 else:
                     return txt, f"gemini:{gemini_model}"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).warning(
                 "Gemini synthesis unavailable (%s); using deterministic grounded response.",
                 type(exc).__name__,
             )
 
-    parts = [f"[{tool_output.specialist}] " + " ".join(tool_output.grounded_facts)]
+    preface = _LOCALIZED_FALLBACK_PREFACES.get(locale, "Grounded guidance")
+    parts = [f"[{preface} · {tool_output.specialist}] " + " ".join(tool_output.grounded_facts)]
     if tool_output.safety_warnings:
         parts.append("Note: " + " ".join(tool_output.safety_warnings))
     return "\n".join(parts), "deterministic_grounded_fallback"
