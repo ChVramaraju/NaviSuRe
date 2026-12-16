@@ -21,8 +21,9 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
+  buildLiveApiUrl,
+  clearBrowserLiveSessionTokens,
   getBrowserAccessToken,
-  getLiveApiBaseUrl,
   persistBrowserLiveSessionTokens,
 } from "@/services/live-adapter";
 import { getServiceMode } from "@/services/service-provider";
@@ -45,12 +46,17 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [hasSentOtp, setHasSentOtp] = useState(false);
+  const [recoveryReady, setRecoveryReady] = useState<boolean>(serviceMode !== "live");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{
     tone: "info" | "success" | "error";
     title: string;
     detail: string;
   } | null>(null);
+
+  const [verifiedNextHref, setVerifiedNextHref] = useState<string>("/dashboard");
+  const [verifiedRoleLabel, setVerifiedRoleLabel] = useState<string>("Customer Workspace");
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -59,6 +65,102 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (mode !== "reset_password" || serviceMode !== "live" || typeof window === "undefined") {
+      return;
+    }
+    let active = true;
+    const initRecoverySession = async () => {
+      const search = new URLSearchParams(window.location.search);
+      const rawHash = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : window.location.hash;
+      const hash = new URLSearchParams(rawHash);
+
+      const errCode = search.get("error_code") ?? hash.get("error_code");
+      const errParam = search.get("error") ?? hash.get("error");
+      const errDesc = search.get("error_description") ?? hash.get("error_description");
+      if (errParam || errCode) {
+        if (!active) return;
+        setRecoveryReady(false);
+        setFeedback({
+          tone: "error",
+          title:
+            errCode === "otp_expired"
+              ? "Recovery Link Expired"
+              : "Invalid Password Recovery Link",
+          detail:
+            errDesc ??
+            "Your recovery link has expired or already been used. Request a new password recovery email cleanly.",
+        });
+        return;
+      }
+
+      const supabase = createSupabaseBrowserClient();
+      const accessToken = hash.get("access_token");
+      const refreshToken = hash.get("refresh_token");
+      if (accessToken && refreshToken) {
+        await persistBrowserLiveSessionTokens({ accessToken, refreshToken });
+        window.history.replaceState({}, document.title, window.location.pathname);
+        if (!active) return;
+        setRecoveryReady(true);
+        setFeedback({
+          tone: "info",
+          title: "Recovery Session Verified",
+          detail: "Enter your new minimum 8-character password below.",
+        });
+        return;
+      }
+
+      const code = search.get("code");
+      if (code && supabase) {
+        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+        if (!active) return;
+        if (error || !data.session) {
+          setRecoveryReady(false);
+          setFeedback({
+            tone: "error",
+            title: "Recovery Link Expired or Invalid",
+            detail:
+              error?.message ??
+              "This recovery link has expired or was already consumed. Request a new one on /forgot-password.",
+          });
+          return;
+        }
+        await persistBrowserLiveSessionTokens({
+          accessToken: data.session.access_token,
+          refreshToken: data.session.refresh_token,
+        });
+        window.history.replaceState({}, document.title, window.location.pathname);
+        setRecoveryReady(true);
+        setFeedback({
+          tone: "info",
+          title: "Recovery Session Verified",
+          detail: "Enter your new minimum 8-character password below.",
+        });
+        return;
+      }
+
+      const existing = await getBrowserAccessToken();
+      if (!active) return;
+      if (existing) {
+        setRecoveryReady(true);
+      } else {
+        setRecoveryReady(false);
+        setFeedback({
+          tone: "error",
+          title: "Recovery Token Required",
+          detail:
+            "Open the recovery link sent to your email address, or request a new recovery link on /forgot-password.",
+        });
+      }
+    };
+    void initRecoverySession();
+    return () => {
+      active = false;
+    };
+  }, [mode, serviceMode]);
 
   const handleRequestOtpOrReset = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,7 +198,11 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
       setBusy(true);
       try {
         const endpoint =
-          mode === "forgot_password" ? "/api/v1/auth/recover" : "/api/v1/auth/otp/send";
+          mode === "forgot_password"
+            ? "/api/v1/auth/recover"
+            : hasSentOtp
+              ? "/api/v1/auth/otp/resend"
+              : "/api/v1/auth/otp/send";
         const bodyPayload =
           mode === "forgot_password"
             ? {
@@ -105,7 +211,7 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
                   typeof window !== "undefined" ? `${window.location.origin}/reset-password` : undefined,
               }
             : { email: trimmed, flow: "login", consent_accepted: true, preferred_locale: locale };
-        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}${endpoint}`, {
+        const res = await fetch(buildLiveApiUrl(endpoint), {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(bodyPayload),
@@ -113,14 +219,24 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
         setBusy(false);
         if (!res.ok) {
           const err = (await res.json().catch(() => ({}))) as { detail?: string };
+          if (res.status === 429) {
+            setResendCooldown(30);
+          }
           setFeedback({
             tone: "error",
-            title: "Provider request error",
+            title:
+              res.status === 429
+                ? "Please wait before retrying"
+                : res.status === 403
+                  ? "Account access restricted"
+                  : "Provider request error",
             detail: err.detail ?? `Request failed (${res.status}).`,
           });
           return;
         }
-        setResendCooldown(30);
+        const okBody = (await res.json().catch(() => ({}))) as { cooldown_seconds?: number };
+        setResendCooldown(Number(okBody.cooldown_seconds ?? 30));
+        if (mode !== "forgot_password") setHasSentOtp(true);
         setFeedback({
           tone: "success",
           title: mode === "forgot_password" ? "Recovery Email Sent" : "6-Digit Code Sent",
@@ -195,7 +311,7 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
     if (serviceMode === "live" && parsed.data.channel === "email_otp") {
       setBusy(true);
       try {
-        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/verify`, {
+        const res = await fetch(buildLiveApiUrl("/api/v1/auth/otp/verify"), {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
@@ -213,12 +329,27 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
           });
           return;
         }
-        const data = (await res.json()) as { access_token?: string; refresh_token?: string };
+        const data = (await res.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          role?: string;
+          default_redirect?: string;
+        };
         if (data.access_token) {
           await persistBrowserLiveSessionTokens({
             accessToken: data.access_token,
             refreshToken: data.refresh_token,
           });
+          if (data.role === "admin" || data.role === "ops") {
+            setVerifiedNextHref(data.default_redirect || "/admin");
+            setVerifiedRoleLabel("Admin Command Centre");
+          } else if (data.role === "advisor") {
+            setVerifiedNextHref(data.default_redirect || "/advisor/dashboard");
+            setVerifiedRoleLabel("Advisor Portal");
+          } else {
+            setVerifiedNextHref("/dashboard");
+            setVerifiedRoleLabel("Customer Workspace");
+          }
         }
         setFeedback({
           tone: "success",
@@ -296,33 +427,58 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
 
     if (serviceMode === "live") {
       const token = await getBrowserAccessToken();
-      if (token) {
-        setBusy(true);
-        try {
-          const res = await fetch(
-            `${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/reset-password`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Accept: "application/json",
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ new_password: newPassword }),
+      if (!token) {
+        setFeedback({
+          tone: "error",
+          title: "Recovery Token Missing or Expired",
+          detail:
+            "Open a valid password reset link from your email, or request a new recovery link on /forgot-password.",
+        });
+        return;
+      }
+      setBusy(true);
+      try {
+        const res = await fetch(
+          buildLiveApiUrl("/api/v1/auth/reset-password"),
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              Authorization: `Bearer ${token}`,
             },
-          );
-          setBusy(false);
-          if (res.ok) {
-            setFeedback({
-              tone: "success",
-              title: "Password Updated",
-              detail: "You can now sign in with your updated credentials.",
-            });
-            return;
-          }
-        } catch {
-          setBusy(false);
+            body: JSON.stringify({ new_password: newPassword }),
+          },
+        );
+        setBusy(false);
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { detail?: string };
+          setFeedback({
+            tone: "error",
+            title: "Recovery Session Expired or Invalid",
+            detail:
+              err.detail ??
+              "Could not update password; request a fresh recovery link and try again.",
+          });
+          return;
         }
+        await clearBrowserLiveSessionTokens();
+        setRecoveryReady(false);
+        setFeedback({
+          tone: "success",
+          title: "Password Updated",
+          detail:
+            "Your password has been updated and the recovery token was revoked. Sign in cleanly on /login.",
+        });
+        return;
+      } catch {
+        setBusy(false);
+        setFeedback({
+          tone: "error",
+          title: "Authentication Service Unavailable",
+          detail: "Unable to reach password reset service right now. Please try again.",
+        });
+        return;
       }
     }
 
@@ -564,10 +720,25 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
                   className="h-10 w-full rounded-xl border border-border-interactive bg-surface px-3 text-foreground"
                 />
               </div>
-              <Button type="submit" disabled={busy} data-testid="reset-submit-btn" className="w-full">
+              <Button
+                type="submit"
+                disabled={busy || (serviceMode === "live" && !recoveryReady)}
+                data-testid="reset-submit-btn"
+                className="w-full"
+              >
                 <KeyRound className="h-4 w-4" aria-hidden="true" />
                 <span>Update Password</span>
               </Button>
+              {serviceMode === "live" && !recoveryReady ? (
+                <div className="text-center pt-1">
+                  <Link
+                    href="/forgot-password"
+                    className="font-semibold text-primary underline underline-offset-2 dark:text-accent"
+                  >
+                    Request a fresh password recovery email →
+                  </Link>
+                </div>
+              ) : null}
             </form>
           ) : null}
 
@@ -593,6 +764,18 @@ export function AuthRecoveryExperience({ mode }: AuthRecoveryExperienceProps) {
               <div>
                 <p className="font-semibold">{feedback.title}</p>
                 <p className="mt-0.5 opacity-95">{feedback.detail}</p>
+                {feedback.tone === "success" && (mode === "verify_otp" || mode === "reset_password") ? (
+                  <p className="mt-2">
+                    <Link
+                      href={mode === "verify_otp" ? verifiedNextHref : "/login"}
+                      className="inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+                    >
+                      {mode === "verify_otp"
+                        ? `Continue to ${verifiedRoleLabel} →`
+                        : "Sign in with new password →"}
+                    </Link>
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}

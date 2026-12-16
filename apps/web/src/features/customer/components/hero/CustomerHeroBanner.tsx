@@ -20,18 +20,21 @@ import {
 } from "@/features/onboarding/model/onboardingState";
 import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
 import { useAppMessages } from "@/i18n/useAppMessages";
+import type { LiveSessionResolutionStatus } from "../../hooks/useLiveCustomerSessionSync";
 import { useCustomerWorkspaceStore } from "../../store/useCustomerWorkspaceStore";
 import { HeroRoadParticlesCanvas } from "./HeroRoadParticlesCanvas";
 
 export interface CustomerHeroBannerProps {
   session: AuthSession | null;
-  syntheticProfile: CustomerDiscoveryProfile;
+  sessionStatus?: LiveSessionResolutionStatus;
+  syntheticProfile: CustomerDiscoveryProfile | null;
   serviceMode: "mock" | "live";
   onOpenPreviewModal: () => void;
 }
 
 export function CustomerHeroBanner({
   session,
+  sessionStatus,
   syntheticProfile,
   serviceMode,
   onOpenPreviewModal,
@@ -45,20 +48,30 @@ export function CustomerHeroBanner({
   const workspaceOrigin = useCustomerWorkspaceStore((s) => s.accountProfileOrigin);
 
   const hasSessionData = addressedCount > 0;
+  const isLive = serviceMode === "live";
   const rawName = session?.fullName
     ? session.fullName
     : record.personal.fullName.status === "known" && record.personal.fullName.value
       ? record.personal.fullName.value
-      : workspaceOrigin === "local_preview_edited"
+      : workspaceOrigin !== "synthetic_demo" && workspaceProfile.fullName
         ? workspaceProfile.fullName
-        : "Aarav";
-  const firstName = rawName.split(/\s+/)[0] ?? "Aarav";
+        : isLive
+          ? "Customer"
+          : "Aarav";
+  const firstName = rawName.split(/\s+/)[0] || (isLive ? "Customer" : "Aarav");
 
+  const hasLiveDbProfile = Boolean(
+    isLive && session && (session.hasCustomerProfile || syntheticProfile),
+  );
   const completionPct = hasSessionData
     ? Math.round((addressedCount / totalFields) * 100)
-    : syntheticProfile.completionPercent;
+    : isLive
+      ? hasLiveDbProfile
+        ? (syntheticProfile?.completionPercent ?? session?.onboardingCompletionPercent ?? 0)
+        : 0
+      : (syntheticProfile?.completionPercent ?? 0);
 
-  // Honest 4-category status preserving Completed vs Partial/Pending vs Synthetic Baseline
+  // Honest 4-category status preserving Completed vs Partial/Pending vs First-Time Live vs Synthetic Baseline
   const categoryChecklist = hasSessionData
     ? [
         {
@@ -95,32 +108,64 @@ export function CustomerHeroBanner({
               : `${doneCount}/${fields.length}`,
         };
       })
-    : [
-        {
-          key: "personal",
-          title: "Personal Profile",
-          done: true,
-          summaryTag: "Fixture",
-        },
-        {
-          key: "family",
-          title: "Family & Dependents",
-          done: true,
-          summaryTag: "Fixture",
-        },
-        {
-          key: "responsibilities",
-          title: "Financial Responsibilities",
-          done: true,
-          summaryTag: "Fixture",
-        },
-        {
-          key: "protection",
-          title: "Existing Life Insurance",
-          done: false,
-          summaryTag: "Pending",
-        },
-      ];
+    : isLive
+      ? [
+          {
+            key: "personal",
+            title: "Personal Profile",
+            done: hasLiveDbProfile && Boolean(syntheticProfile?.occupation || syntheticProfile?.ageYears),
+            summaryTag: hasLiveDbProfile ? "Saved" : "Not Started",
+          },
+          {
+            key: "family",
+            title: "Family & Dependents",
+            done: hasLiveDbProfile && (syntheticProfile?.dependents.length ?? 0) > 0,
+            summaryTag: hasLiveDbProfile ? "Profile" : "Not Started",
+          },
+          {
+            key: "responsibilities",
+            title: "Financial Responsibilities",
+            done: hasLiveDbProfile && Boolean(syntheticProfile?.annualIncomeInr),
+            summaryTag: hasLiveDbProfile ? "Profile" : "Not Started",
+          },
+          {
+            key: "protection",
+            title: "Existing Life Insurance",
+            done: hasLiveDbProfile && completionPct >= 100,
+            summaryTag:
+              hasLiveDbProfile && completionPct >= 100
+                ? "Confirmed"
+                : hasLiveDbProfile
+                  ? "Pending"
+                  : "Not Started",
+          },
+        ]
+      : [
+          {
+            key: "personal",
+            title: "Personal Profile",
+            done: true,
+            summaryTag: "Fixture",
+          },
+          {
+            key: "family",
+            title: "Family & Dependents",
+            done: true,
+            summaryTag: "Fixture",
+          },
+          {
+            key: "responsibilities",
+            title: "Financial Responsibilities",
+            done: true,
+            summaryTag: "Fixture",
+          },
+          {
+            key: "protection",
+            title: "Existing Life Insurance",
+            done: false,
+            summaryTag: "Pending",
+          },
+        ];
 
   const handlePointerMove = (e: PointerEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -199,15 +244,23 @@ export function CustomerHeroBanner({
               id="customer-dashboard-title"
               className="font-display text-3xl font-medium tracking-tight text-foreground sm:text-[2.35rem] sm:leading-[1.12]"
             >
-              {m.dashboard.hero.welcomePrefix} {firstName}!
+              {`${m.dashboard.hero.welcomePrefix} ${firstName}!`}
             </h1>
             <p className="text-sm font-medium text-foreground/90 sm:text-base">
               {m.dashboard.hero.subtitle}
             </p>
             <p className="max-w-md text-xs leading-relaxed text-muted-foreground sm:text-[13px]">
               {hasSessionData
-                ? `You've captured ${addressedCount} of ${totalFields} shared fields in this session (${record.confirmation.customerConfirmed ? "Confirmed in Local Preview" : "Draft in Session"}).`
-                : `Synthetic demo baseline: ${completionPct}% discovery populated. Start or review guided onboarding to enter your own details.`}
+                ? `You've captured ${addressedCount} of ${totalFields} shared fields in this session (${record.confirmation.customerConfirmed ? "Confirmed" : "Draft in Session"}).`
+                : isLive
+                  ? !session
+                    ? sessionStatus === "loading"
+                      ? "Verifying your live authenticated customer session..."
+                      : "Authenticated customer profile could not be verified yet. Sign in or retry to load your workspace."
+                    : hasLiveDbProfile
+                      ? `Live customer profile: ${completionPct}% onboarding completed. Review or continue onboarding to keep your protection analysis up to date.`
+                      : "Welcome to NaviSuRe. Your personal customer profile has not been created yet — start guided onboarding to enter your personal, family, and financial details."
+                  : `Synthetic demo baseline: ${completionPct}% discovery populated. Start or review guided onboarding to enter your own details.`}
             </p>
           </div>
 
@@ -282,8 +335,24 @@ export function CustomerHeroBanner({
                 </p>
               </div>
             </div>
-            <StatusBadge tone={hasSessionData ? "info" : "warning"}>
-              {hasSessionData ? "In Session" : "Synthetic Baseline"}
+            <StatusBadge
+              tone={
+                hasSessionData
+                  ? "info"
+                  : isLive
+                    ? hasLiveDbProfile
+                      ? "success"
+                      : "neutral"
+                    : "warning"
+              }
+            >
+              {hasSessionData
+                ? "In Session"
+                : isLive
+                  ? hasLiveDbProfile
+                    ? "Live Profile"
+                    : "Not Started"
+                  : "Synthetic Baseline"}
             </StatusBadge>
           </div>
 

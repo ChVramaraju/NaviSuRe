@@ -66,7 +66,7 @@ export const LoginIllustrationStage = forwardRef<HTMLElement>(function LoginIllu
       {/* Subtle top bar on desktop; compact bar handles mobile/tablet */}
       <div className="relative z-20 hidden items-center justify-between lg:flex">
         <Link
-          href="/"
+          href={process.env.NEXT_PUBLIC_SERVICE_MODE === "live" ? "/?landing=1" : "/"}
           className="inline-flex items-center gap-3 rounded-xl border border-[#D8B991]/25 bg-[#1D0811]/75 px-3.5 py-2 text-sm font-medium text-[#F7F1EB] backdrop-blur-xs transition-colors hover:border-[#D8B991]/60 hover:bg-[#2A0C18]/90"
         >
           <span className="inline-flex items-center rounded-lg bg-[#F7F1EB] px-1.5 py-0.5">
@@ -78,7 +78,7 @@ export const LoginIllustrationStage = forwardRef<HTMLElement>(function LoginIllu
         </Link>
 
         <Link
-          href="/"
+          href={process.env.NEXT_PUBLIC_SERVICE_MODE === "live" ? "/?landing=1" : "/"}
           className="inline-flex items-center gap-1.5 rounded-full border border-[#D8B991]/30 bg-[#1D0811]/70 px-3 py-1.5 text-xs font-medium text-[#F7F1EB] transition-colors hover:border-[#D8B991]/70 hover:text-[#D8B991]"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />

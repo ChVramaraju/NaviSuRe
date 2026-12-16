@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import { CustomerSettingsShell } from "@/features/customer/components/settings/CustomerSettingsShell";
-import { getNaviSureService, getServiceMode } from "@/services/service-provider";
+import { getServiceMode } from "@/services/service-provider";
+import { getServerNaviSureService } from "@/services/server-service-provider";
 
 export default async function CustomerSettingsGroupLayout({
   children,
 }: {
   children: ReactNode;
 }) {
-  const service = getNaviSureService();
+  const service = getServerNaviSureService();
   const serviceMode = getServiceMode();
 
   const [session, voiceStatus, notificationPrefs] = await Promise.all([

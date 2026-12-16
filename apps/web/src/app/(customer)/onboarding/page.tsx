@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { OnboardingExperience } from "@/features/onboarding/OnboardingExperience";
+import { getServiceMode } from "@/services/service-provider";
 
 export const metadata: Metadata = {
   title: "Customer Onboarding · NaviSuRe",
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function CustomerOnboardingPage() {
-  return <OnboardingExperience />;
+  return <OnboardingExperience serviceMode={getServiceMode()} />;
 }

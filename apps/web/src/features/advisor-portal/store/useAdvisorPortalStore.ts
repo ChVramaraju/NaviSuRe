@@ -139,6 +139,12 @@ interface AdvisorPortalState {
     ok: boolean;
     error?: string;
   };
+  appendLiveAdvisorAiTurn: (params: {
+    prompt: string;
+    assistantReply: string;
+    inputMode: "text" | "voice";
+    scopedAppointmentId: string | null;
+  }) => void;
   recordVoiceSession: (params: {
     transcript: string;
     assistantSummary: string;
@@ -373,6 +379,21 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
         lastActionNotice:
           "Public directory preview updated (Verification status remains server/Admin controlled).",
       }));
+      if (getServiceMode() === "live") {
+        void apiFetchJson({ baseUrl: getLiveApiBaseUrl() }, "/api/v1/advisor/profile", {
+          method: "PUT",
+          body: JSON.stringify({
+            city_region: input.cityRegion,
+            years_experience: input.yearsExperience,
+            guidance_approach: input.guidanceApproach,
+            languages: input.languages,
+          }),
+        })
+          .then(() => void get().hydrateLiveAdvisorData())
+          .catch((err) => {
+            set({ lastError: err instanceof Error ? err.message : "Advisor profile API update failed." });
+          });
+      }
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Profile update failed.";
@@ -680,6 +701,17 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
       lastError: null,
       lastActionNotice: "Enquiry declined with recorded reason; linked slot released.",
     }));
+    if (getServiceMode() === "live") {
+      void apiFetchJson(
+        { baseUrl: getLiveApiBaseUrl() },
+        `/api/v1/advisor/appointments/${encodeURIComponent(appointmentId)}/decision`,
+        { method: "POST", body: JSON.stringify({ decision: "decline", note: trimmed }) },
+      )
+        .then(() => void get().hydrateLiveAdvisorData())
+        .catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Failed to decline appointment." });
+        });
+    }
     return { ok: true };
   },
 
@@ -847,6 +879,17 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
       lastError: null,
       lastActionNotice: "Consultation cancelled and IST slot released.",
     }));
+    if (getServiceMode() === "live") {
+      void apiFetchJson(
+        { baseUrl: getLiveApiBaseUrl() },
+        `/api/v1/appointments/${encodeURIComponent(appointmentId)}/cancel`,
+        { method: "POST", body: JSON.stringify({ reason: trimmed }) },
+      )
+        .then(() => void get().hydrateLiveAdvisorData())
+        .catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Failed to cancel appointment." });
+        });
+    }
     return { ok: true };
   },
 
@@ -874,6 +917,17 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
       lastError: null,
       lastActionNotice: `Marked consultation with ${target.customerDisplayName} as Completed.`,
     }));
+    if (getServiceMode() === "live") {
+      void apiFetchJson(
+        { baseUrl: getLiveApiBaseUrl() },
+        `/api/v1/advisor/appointments/${encodeURIComponent(appointmentId)}/decision`,
+        { method: "POST", body: JSON.stringify({ decision: "complete", note: "Consultation marked completed" }) },
+      )
+        .then(() => void get().hydrateLiveAdvisorData())
+        .catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Failed to mark appointment completed." });
+        });
+    }
     return { ok: true };
   },
 
@@ -910,19 +964,36 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
       updatedAt: "2026-12-13T12:00:00+05:30",
     };
 
-    set((state) => ({
-      followUps: [record, ...state.followUps],
-      appointments: state.appointments.map((a) =>
-        a.appointmentId === appt.appointmentId
-          ? { ...a, followUpNote: input.summaryText }
-          : a,
-      ),
-      lastError: null,
-      lastActionNotice: input.shareFollowUpWithCustomer
-        ? "Saved follow-up note & customer-visible draft (not emailed/dispatched in Local Preview)."
-        : "Saved private advisor-only consultation note.",
-    }));
-    return { ok: true };
+      set((state) => ({
+        followUps: [record, ...state.followUps],
+        appointments: state.appointments.map((a) =>
+          a.appointmentId === appt.appointmentId
+            ? { ...a, followUpNote: input.summaryText }
+            : a,
+        ),
+        lastError: null,
+        lastActionNotice: "Follow-up summary saved.",
+      }));
+      if (getServiceMode() === "live") {
+        void apiFetchJson(
+          { baseUrl: getLiveApiBaseUrl() },
+          "/api/v1/advisor/follow-ups",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              appointment_id: appt.appointmentId,
+              summary_note: input.summaryText,
+              next_steps: input.recommendedCustomerAction ? [input.recommendedCustomerAction] : [],
+              share_follow_up_with_customer: input.shareFollowUpWithCustomer,
+            }),
+          },
+        )
+          .then(() => void get().hydrateLiveAdvisorData())
+          .catch((err) => {
+            set({ lastError: err instanceof Error ? err.message : "Failed to save follow-up." });
+          });
+      }
+      return { ok: true };
   },
 
   toggleFollowUpStatus: (followUpId) =>
@@ -1048,6 +1119,32 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
     }
   },
 
+  appendLiveAdvisorAiTurn: (params) =>
+    set((state) => {
+      const userMsg: AdvisorAiMessage = {
+        messageId: `live-adv-u-${Date.now()}`,
+        role: "user",
+        content: params.prompt.trim(),
+        scopedAppointmentId: params.scopedAppointmentId,
+        createdAt: new Date().toISOString(),
+        inputMode: params.inputMode,
+        dataOrigin: "live_verified_llm",
+      };
+      const assistantMsg: AdvisorAiMessage = {
+        messageId: `live-adv-a-${Date.now() + 1}`,
+        role: "assistant",
+        content: params.assistantReply,
+        scopedAppointmentId: params.scopedAppointmentId,
+        createdAt: new Date().toISOString(),
+        inputMode: params.inputMode,
+        dataOrigin: "live_verified_llm",
+      };
+      return {
+        aiMessages: [...state.aiMessages, userMsg, assistantMsg],
+        lastError: null,
+      };
+    }),
+
   recordVoiceSession: (params) =>
     set((state) => ({
       voiceLogs: [
@@ -1088,52 +1185,166 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
   hydrateLiveAdvisorData: async () => {
     if (getServiceMode() !== "live") return;
     try {
-      const rows = await apiFetchJson<Array<Record<string, unknown>>>(
-        { baseUrl: getLiveApiBaseUrl() },
-        "/api/v1/advisor/appointments",
-        { method: "GET" },
-      );
-      if (rows.length > 0) {
-        set((state) => ({
-          appointments: rows.map((r) => {
-            const rawStatus = String(r.status ?? "requested");
-            return {
-              appointmentId: String(r.id ?? r.appointment_id ?? ""),
-              customerId: String(r.customer_user_id ?? "live-cust"),
-              customerDisplayName: String(r.customer_alias ?? "Authenticated Customer"),
-              advisorId: state.liveAdvisorId ?? state.activeAdvisorId,
-              advisorName: "Verified NaviSuRe Advisor",
-              slotId: String(r.slot_id ?? ""),
-              startsAt: String(r.starts_at ?? r.scheduled_start_at ?? new Date().toISOString()),
-              endsAt: String(r.ends_at ?? r.scheduled_end_at ?? new Date().toISOString()),
-              topic: "Live Consultation Request",
-              meetingMode: "video_preview",
-              preferredLanguage: "en",
-              sharedContextSummary: "Live consented consultation summary.",
-              reminderEnabled: true,
-              status: (["requested", "confirmed", "rescheduled", "cancelled", "completed"].includes(
-                rawStatus,
-              )
-                ? rawStatus
-                : "requested") as AdvisorAppointmentViewItem["status"],
-              connectionStatus:
-                rawStatus === "confirmed" ? "connection_confirmed" : "request_submitted",
-              relationshipStage:
-                rawStatus === "confirmed" ? "active_relationship" : "awaiting_advisor_review",
-              customerNotes: "",
-              lastEventSummary: `Synchronized from FastAPI (${rawStatus}).`,
-              fromCustomerSession: false,
-              sharingPreferences: {
-                shareFinancialGapSummary: Boolean(r.share_gap ?? false),
-                sharePreferredHorizonAndDependents: Boolean(r.share_horizon ?? false),
-                shareShortlistedPlans: Boolean(r.share_shortlist ?? false),
-              },
-              dataOrigin: "live_verified",
-            };
-          }),
-          lastActionNotice: "Synchronized live advisor appointments queue.",
-        }));
-      }
+      const baseUrl = getLiveApiBaseUrl();
+      const [meData, rows, liveNotifs] = await Promise.all([
+        apiFetchJson<{
+          profile?: Record<string, unknown> | null;
+          slots?: Array<Record<string, unknown>>;
+          appointments?: Array<Record<string, unknown>>;
+          follow_ups?: Array<Record<string, unknown>>;
+        }>({ baseUrl }, "/api/v1/advisor/me", { method: "GET" }).catch(() => null),
+        apiFetchJson<Array<Record<string, unknown>>>(
+          { baseUrl },
+          "/api/v1/advisor/appointments",
+          { method: "GET" },
+        ).catch(() => null),
+        apiFetchJson<Array<Record<string, unknown>>>({ baseUrl }, "/api/v1/notifications", {
+          method: "GET",
+        }).catch(() => null),
+      ]);
+
+      const sourceAppts = meData?.appointments ?? rows ?? [];
+      set((state) => {
+        const liveProfile = meData?.profile;
+        const resolvedAdvId = liveProfile
+          ? String(liveProfile.id ?? liveProfile.advisor_code ?? state.liveAdvisorId ?? state.activeAdvisorId)
+          : (state.liveAdvisorId ?? state.activeAdvisorId);
+
+        const nextProfiles = { ...state.advisorProfilesById };
+        if (liveProfile) {
+          const openSlotsCount = (meData?.slots ?? []).filter((s) => !s.is_booked).length;
+          nextProfiles[resolvedAdvId] = {
+            advisorId: resolvedAdvId,
+            fullName: String(liveProfile.full_name ?? "Verified NaviSuRe Advisor"),
+            verificationStatus:
+              liveProfile.verification_stage === "verified" ? "verified" : "pending_verification",
+            specializations: Array.isArray(liveProfile.specializations)
+              ? (liveProfile.specializations as AdvisorPortalProfile["specializations"])
+              : ["pure_term"],
+            languages: Array.isArray(liveProfile.languages)
+              ? (liveProfile.languages as AdvisorPortalProfile["languages"])
+              : ["en"],
+            yearsExperience: Number(liveProfile.years_experience ?? 0),
+            isSyntheticFixture: Boolean(liveProfile.is_synthetic_fixture),
+            dataOrigin: liveProfile.is_synthetic_fixture ? "synthetic_demo" : "live_verified",
+            cityRegion: String(liveProfile.city_region ?? "India"),
+            guidanceApproach: String(liveProfile.guidance_approach ?? ""),
+            syntheticBio: "",
+            verificationStage: String(
+              liveProfile.verification_stage ?? "pending_admin_review",
+            ) as AdvisorPortalProfile["verificationStage"],
+            credentialReference: String(liveProfile.credential_reference ?? ""),
+            contactEmail: String(liveProfile.contact_email ?? ""),
+            availabilitySummaryNote: `${openSlotsCount} open IST slot(s) configured`,
+          };
+        }
+
+        const nextSlots = { ...state.slotsByAdvisor };
+        if (meData && Array.isArray(meData.slots)) {
+          nextSlots[resolvedAdvId] = meData.slots.map((s) => ({
+            slotId: String(s.id ?? s.slot_code ?? ""),
+            advisorId: resolvedAdvId,
+            startsAt: String(s.starts_at ?? ""),
+            endsAt: String(s.ends_at ?? ""),
+            isBooked: Boolean(s.is_booked ?? false),
+          }));
+        }
+
+        const mappedAppointments: AdvisorAppointmentViewItem[] = sourceAppts.map((r) => {
+          const rawStatus = String(r.status ?? "requested");
+          return {
+            appointmentId: String(r.id ?? r.appointment_id ?? ""),
+            customerId: String(r.customer_user_id ?? "live-cust"),
+            customerDisplayName: String(r.customer_alias ?? "Authenticated Customer"),
+            advisorId: resolvedAdvId,
+            advisorName: liveProfile
+              ? String(liveProfile.full_name ?? "Verified Advisor")
+              : "Verified NaviSuRe Advisor",
+            slotId: String(r.slot_id ?? ""),
+            startsAt: String(r.starts_at ?? r.scheduled_start_at ?? new Date().toISOString()),
+            endsAt: String(r.ends_at ?? r.scheduled_end_at ?? new Date().toISOString()),
+            topic: String(r.topic ?? "Live Consultation Request"),
+            meetingMode: String(r.meeting_mode ?? "video_preview") as AdvisorAppointmentViewItem["meetingMode"],
+            preferredLanguage: String(r.preferred_language ?? "en"),
+            sharedContextSummary: "Verified consent scope stored in PostgreSQL.",
+            reminderEnabled: true,
+            status: (["requested", "confirmed", "rescheduled", "cancelled", "completed"].includes(
+              rawStatus,
+            )
+              ? rawStatus
+              : "requested") as AdvisorAppointmentViewItem["status"],
+            connectionStatus:
+              rawStatus === "confirmed" ? "connection_confirmed" : "request_submitted",
+            relationshipStage:
+              rawStatus === "confirmed" ? "active_relationship" : "awaiting_advisor_review",
+            customerNotes: "",
+            lastEventSummary: `Synchronized from FastAPI (${rawStatus}).`,
+            fromCustomerSession: false,
+            sharingPreferences: {
+              shareFinancialGapSummary: Boolean(r.share_financial_gap_summary ?? r.share_gap ?? false),
+              sharePreferredHorizonAndDependents: Boolean(
+                r.share_horizon_and_dependents ?? r.share_horizon ?? false,
+              ),
+              shareShortlistedPlans: Boolean(r.share_shortlisted_plans ?? r.share_shortlist ?? false),
+            },
+            dataOrigin: "live_verified",
+          };
+        });
+
+        const mappedFollowUps: AdvisorFollowUpRecord[] =
+          meData && Array.isArray(meData.follow_ups)
+            ? meData.follow_ups.map((f) => ({
+                followUpId: String(f.id ?? f.follow_up_code ?? ""),
+                appointmentId: String(f.appointment_id ?? ""),
+                customerId: "live-cust",
+                customerDisplayName: "Authenticated Customer",
+                advisorId: resolvedAdvId,
+                dueAt: String(f.due_at ?? new Date().toISOString()),
+                priority: "medium",
+                status:
+                  String(f.delivery_status ?? "") === "completed" ? "completed" : "open",
+                consultationOutcome: String(
+                  f.consultation_outcome ?? "guidance_completed",
+                ) as AdvisorFollowUpRecord["consultationOutcome"],
+                summaryText: String(f.summary_text ?? ""),
+                recommendedCustomerAction: String(f.recommended_customer_action ?? ""),
+                privateInternalNote: "",
+                customerVisibleDraft: String(f.summary_text ?? ""),
+                shareFollowUpWithCustomer: Boolean(f.share_follow_up_with_customer),
+                deliveryStatus: (String(
+                  f.delivery_status ?? "private_note_only",
+                ) === "queued_live_outbox"
+                  ? "draft_not_sent_local_preview"
+                  : "private_note_only") as AdvisorFollowUpRecord["deliveryStatus"],
+                createdAt: String(f.created_at ?? new Date().toISOString()),
+                updatedAt: String(f.created_at ?? new Date().toISOString()),
+              }))
+            : state.followUps;
+
+        const mappedNotifs: AdvisorNotificationItem[] =
+          liveNotifs !== null
+            ? liveNotifs.map((n) => ({
+                notificationId: String(n.id ?? ""),
+                advisorId: resolvedAdvId,
+                title: String(n.title ?? "Platform Notification"),
+                detail: String(n.summary ?? n.body ?? ""),
+                createdAt: String(n.created_at ?? new Date().toISOString()),
+                read: Boolean(n.is_read ?? false),
+                category: "appointment" as const,
+                deepLinkHref: "/advisor/appointments",
+              }))
+            : state.notifications;
+
+        return {
+          activeAdvisorId: resolvedAdvId,
+          advisorProfilesById: nextProfiles,
+          slotsByAdvisor: nextSlots,
+          appointments: mappedAppointments,
+          followUps: mappedFollowUps,
+          notifications: mappedNotifs,
+          lastActionNotice: "Synchronized live advisor workspace from FastAPI.",
+        };
+      });
     } catch {
       // Leave current state cleanly
     }

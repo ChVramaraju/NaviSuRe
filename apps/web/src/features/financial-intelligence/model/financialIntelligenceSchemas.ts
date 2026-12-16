@@ -144,7 +144,7 @@ export const liveFinancialCalculationRunSchema = z.object({
   protectionGapInr: z.number().finite().min(0),
   recommendedTenureYears: z.number().int().min(1).max(60),
   estimatedAffordablePremiumInr: z.number().finite().min(0),
-  affordabilityStatus: z.enum(["within_budget", "stretched", "exceeds_budget"]),
+  affordabilityStatus: z.enum(["within_budget", "stretched", "exceeds_budget", "budget_not_provided"]),
   provenance: liveCalculationProvenanceSchema,
 });
 

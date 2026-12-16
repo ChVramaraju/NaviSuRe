@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { AmbientNavigationCanvas } from "@/features/landing/components/AmbientNavigationCanvas";
+import { getServiceMode } from "@/services/service-provider";
 import { ConversationalOnboardingShell } from "./components/ConversationalOnboardingShell";
 import { ManualOnboardingShell } from "./components/ManualOnboardingShell";
 import { OnboardingWelcomeBoard } from "./components/OnboardingWelcomeBoard";
@@ -12,7 +13,14 @@ import {
 } from "./model/onboardingState";
 import { useOnboardingStore } from "./store/useOnboardingStore";
 
-export function OnboardingExperience() {
+export interface OnboardingExperienceProps {
+  serviceMode?: "mock" | "live";
+}
+
+export function OnboardingExperience({
+  serviceMode,
+}: OnboardingExperienceProps = {}) {
+  const effectiveServiceMode = serviceMode ?? getServiceMode();
   const {
     activeView,
     activeCategory,
@@ -87,6 +95,7 @@ export function OnboardingExperience() {
           />
         ) : activeView === "conversational" ? (
           <ConversationalOnboardingShell
+            serviceMode={effectiveServiceMode}
             activeCategory={activeCategory}
             readiness={readiness}
             record={record}

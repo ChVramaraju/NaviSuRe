@@ -157,7 +157,11 @@ export function AuditLogExplorerExperience() {
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold text-foreground">
-              Redacted CSV Preview (local_preview_session_only)
+              Redacted CSV Preview (
+              {filtered.some((entry) => entry.persistenceScope === "live_postgresql_worm_audit")
+                ? "live_postgresql_worm_audit"
+                : "local_preview_session_only"}
+              )
             </h2>
             <span className="text-[11px] text-muted-foreground">{filtered.length} rows</span>
           </div>

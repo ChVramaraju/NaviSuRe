@@ -39,7 +39,13 @@ const GROUP_LABEL_MAP = {
   groupAccount: "navInsights",
 } as const;
 
-export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
+export function AdvisorWorkspaceShell({
+  children,
+  initialSession = null,
+}: {
+  children: ReactNode;
+  initialSession?: AuthSession | null;
+}) {
   const pathname = usePathname() ?? "/advisor/dashboard";
   const { m } = useAppMessages();
   const hydrated = useIsHydrated();
@@ -47,8 +53,10 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
 
   const serviceMode = getServiceMode();
   const previewSwitcherEnabled = isPersonaPreviewSwitcherEnabled(serviceMode);
-  const [liveSession, setLiveSessionState] = useState<AuthSession | null>(null);
-  const [liveSessionChecked, setLiveSessionChecked] = useState(serviceMode !== "live");
+  const [liveSession, setLiveSessionState] = useState<AuthSession | null>(initialSession);
+  const [liveSessionChecked, setLiveSessionChecked] = useState(
+    serviceMode !== "live" || Boolean(initialSession),
+  );
 
   const personaMode = useAdvisorPortalStore((s) => s.personaMode);
   const setPersonaMode = useAdvisorPortalStore((s) => s.setPersonaMode);
@@ -62,27 +70,34 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (serviceMode !== "live") return;
+    if (initialSession) {
+      useAdvisorPortalStore.getState().setLiveSession(initialSession);
+    }
     let active = true;
     getNaviSureService()
       .getCurrentSession()
       .then((session) => {
         if (!active) return;
-        setLiveSessionState(session);
+        const resolved = session ?? initialSession;
+        setLiveSessionState(resolved);
         setLiveSessionChecked(true);
-        useAdvisorPortalStore.getState().setLiveSession(session);
+        useAdvisorPortalStore.getState().setLiveSession(resolved);
       })
       .catch(() => {
         if (!active) return;
-        setLiveSessionState(null);
+        if (!initialSession) {
+          setLiveSessionState(null);
+        }
         setLiveSessionChecked(true);
       });
     return () => {
       active = false;
     };
-  }, [serviceMode]);
+  }, [serviceMode, initialSession]);
 
-  // Read-only snapshot sync from frozen Customer booking store — zero mutations back to Customer store.
+  // Read-only snapshot sync from frozen Customer booking store — Local Preview only; live mode uses server API.
   useEffect(() => {
+    if (serviceMode === "live") return;
     const syncNow = () => {
       const custAppointments = useAdvisorConnectionStore.getState().appointments;
       syncCustomerBookingSnapshot(custAppointments);
@@ -92,7 +107,7 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
       syncCustomerBookingSnapshot(state.appointments);
     });
     return () => unsubscribe();
-  }, [activeAdvisorId, syncCustomerBookingSnapshot]);
+  }, [serviceMode, activeAdvisorId, syncCustomerBookingSnapshot]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -234,13 +249,28 @@ export function AdvisorWorkspaceShell({ children }: { children: ReactNode }) {
               {serviceMode === "live" ? m.advisorPortal.liveRoleLockedNote : "Privacy Active"}
             </span>
           </span>
-          <Link
-            href="/dashboard"
-            onClick={onNavigate}
-            className="shrink-0 font-medium text-[#F7F1EB] underline-offset-4 hover:text-[#D8B991] hover:underline"
-          >
-            Customer Portal →
-          </Link>
+          <div className="flex shrink-0 items-center gap-2">
+            {serviceMode === "live" &&
+              (liveSession?.role === "admin" ||
+                liveSession?.role === "ops" ||
+                liveSession?.availableRoles?.includes("admin") ||
+                liveSession?.availableRoles?.includes("ops")) && (
+                <Link
+                  href="/admin"
+                  onClick={onNavigate}
+                  className="font-medium text-[#D8B991] underline-offset-4 hover:underline"
+                >
+                  Admin
+                </Link>
+              )}
+            <Link
+              href="/dashboard"
+              onClick={onNavigate}
+              className="font-medium text-[#F7F1EB] underline-offset-4 hover:text-[#D8B991] hover:underline"
+            >
+              Customer Portal →
+            </Link>
+          </div>
         </div>
       </div>
 

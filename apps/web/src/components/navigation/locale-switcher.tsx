@@ -5,6 +5,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { useContext } from "react";
 import { LOCALE_METADATA, SUPPORTED_LOCALES, type SupportedLocale } from "@navisure/shared-config";
 import { useAppMessages, useIsHydrated } from "@/i18n/useAppMessages";
+import { syncCustomerLocalePreference } from "@/features/ai-assistant/services/voiceApiClient";
 import { useUiStore } from "@/stores/ui-store";
 
 export function LocaleSwitcher() {
@@ -17,6 +18,9 @@ export function LocaleSwitcher() {
     setLocale(nextLocale);
     document.cookie = `nsr_locale=${nextLocale}; path=/; max-age=31536000; SameSite=Lax`;
     document.documentElement.lang = nextLocale;
+    if (process.env.NEXT_PUBLIC_SERVICE_MODE === "live") {
+      void syncCustomerLocalePreference(nextLocale).catch(() => undefined);
+    }
     appRouter?.refresh();
   };
 

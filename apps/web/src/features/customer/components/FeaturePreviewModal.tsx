@@ -52,7 +52,7 @@ export interface FeaturePreviewModalProps {
   topic: FeaturePreviewTopic;
   onClose: () => void;
   latestRun: FinancialCalculationRun | null;
-  syntheticProfile: CustomerDiscoveryProfile;
+  syntheticProfile: CustomerDiscoveryProfile | null;
   products: InsuranceProduct[];
   recommendationRun: RecommendationRun | null;
   policyAnalyses: PolicyLensDocumentAnalysis[];
@@ -200,15 +200,17 @@ export function FeaturePreviewModal({
                   Eligible liquid cash {formatInr(latestRun.itemizedBreakdown.eligibleLiquidAssetsOffsetInr)} −
                   Employer cover {formatInr(latestRun.itemizedBreakdown.existingLifeCoverOffsetInr)}.
                 </p>
-                <p className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
-                  <Target className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
-                  <span>
-                    Fixture goal: {syntheticProfile.goals[0]?.title} (
-                    {syntheticProfile.goals[0] ? formatInr(syntheticProfile.goals[0].targetAmountInr) : ""} by{" "}
-                    {syntheticProfile.goals[0]?.targetYear}). Non-liquid real estate (₹55,00,000) is
-                    excluded from liquid offsets.
-                  </span>
-                </p>
+                {syntheticProfile?.goals[0] ? (
+                  <p className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+                    <Target className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
+                    <span>
+                      Fixture goal: {syntheticProfile.goals[0].title} (
+                      {formatInr(syntheticProfile.goals[0].targetAmountInr)} by{" "}
+                      {syntheticProfile.goals[0].targetYear}). Non-liquid real estate (₹55,00,000) is
+                      excluded from liquid offsets.
+                    </span>
+                  </p>
+                ) : null}
               </div>
 
               <div className="flex items-start gap-2 rounded-lg border border-border bg-elevated p-3 text-[11px] text-muted-foreground">

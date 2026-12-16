@@ -1,6 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useAppMessages } from "@/i18n/useAppMessages";
+import {
+  useMultilingualVoiceSession,
+  type VoiceProviderTelemetry,
+} from "@/features/ai-assistant/hooks/useMultilingualVoiceSession";
+import type { VoiceDetectedLocaleNotice } from "@/features/ai-assistant/model/aiAssistantTypes";
+import { resolveVoiceBcp47 } from "@/features/ai-assistant/services/voiceServiceAdapters";
 
 export type VoiceState =
   | "idle"
@@ -67,32 +75,53 @@ function readServerBooleanSnapshot() {
   return false;
 }
 
+export interface OnboardingVoiceReplyPayload {
+  reply: string;
+  responseLocale?: SupportedLocale;
+}
+
 export interface OnboardingVoiceController {
   voiceState: VoiceState;
+  activeVoiceLocale: SupportedLocale;
   browserSttAvailable: boolean;
   browserTtsAvailable: boolean;
   ttsEnabled: boolean;
   interimTranscript: string;
   statusMessage: string;
+  micLevel: number;
+  canReplay: boolean;
+  detectedLocaleNotice: VoiceDetectedLocaleNotice | null;
+  lastProviderMeta: VoiceProviderTelemetry | null;
   setTtsEnabled: (next: boolean) => void;
   startListening: () => void;
   stopListening: () => void;
-  markProcessingThenResponding: (onReadyReply: () => string) => void;
+  interruptSpeaking: () => void;
+  replayLastReply: () => Promise<void>;
+  acceptDetectedLocaleSwitch: () => void;
+  dismissDetectedLocaleSwitch: () => void;
+  markProcessingThenResponding: (
+    onReadyReply: () =>
+      | string
+      | OnboardingVoiceReplyPayload
+      | Promise<string | OnboardingVoiceReplyPayload>,
+  ) => void;
   simulateVoiceState: (state: VoiceState) => void;
-  speakAssistantReply: (text: string) => void;
+  speakAssistantReply: (text: string, replyLocale?: SupportedLocale) => void;
 }
 
 /**
- * Explicit-consent Voice Controller (Stage F4 Section 6 + Voice-First Refinement):
+ * Explicit-consent Voice Controller (Stage F4 Section 6 + V3/V4 Multilingual Live Voice):
  * - Never auto-requests microphone permission or records on load.
- * - Communicates Idle, Listening, Processing, Responding, Permission Denied,
- *   Provider Unavailable, and Error states truthfully.
+ * - Uses genuine Sarvam/Gemini STT+TTS via MediaRecorder & WAV audio in live mode.
+ * - Preserves Local Preview browser Web Speech in mock mode without silent live fallback.
  * - Retains zero raw audio and never logs customer speech.
  */
 export function useOnboardingVoice(options: {
-  onFinalTranscript: (transcript: string) => void;
+  serviceMode?: "mock" | "live";
+  onFinalTranscript: (transcript: string, detectedLocale?: SupportedLocale) => void;
 }): OnboardingVoiceController {
-  const { onFinalTranscript } = options;
+  const { serviceMode = "mock", onFinalTranscript } = options;
+  const { locale, m } = useAppMessages();
   const browserSttAvailable = useSyncExternalStore(
     emptySubscribe,
     readBrowserSttSnapshot,
@@ -104,7 +133,7 @@ export function useOnboardingVoice(options: {
     readServerBooleanSnapshot,
   );
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
-  const [ttsEnabled, setTtsEnabledState] = useState(false);
+  const [ttsEnabled, setTtsEnabledState] = useState(serviceMode === "live");
   const [interimTranscript, setInterimTranscript] = useState("");
   const [statusMessage, setStatusMessage] = useState(
     "Microphone is off. Click Start Speaking when you wish to speak, or select Prefer typing? below.",
@@ -118,6 +147,29 @@ export function useOnboardingVoice(options: {
   useEffect(() => {
     finalCallbackRef.current = onFinalTranscript;
   }, [onFinalTranscript]);
+
+  const liveVoice = useMultilingualVoiceSession({
+    serviceMode,
+    locale,
+    consentGranted: true,
+    autoSpeak: ttsEnabled,
+    onTranscriptReady: async ({ transcript, detectedLocale }) => {
+      if (serviceMode === "live" && transcript.trim()) {
+        setStatusMessage(m.voiceUi.processingSpeech);
+        finalCallbackRef.current(transcript.trim(), detectedLocale);
+      }
+    },
+    onVoiceError: (msg, code) => {
+      setStatusMessage(msg);
+      if (code === "PERMISSION_DENIED") {
+        setVoiceState("permission_denied");
+      } else if (code === "MIC_UNAVAILABLE" || code === "PROVIDER_UNAVAILABLE") {
+        setVoiceState("provider_unavailable");
+      } else {
+        setVoiceState("error");
+      }
+    },
+  });
 
   const clearTimers = useCallback(() => {
     if (transitionTimerRef.current !== null) {
@@ -152,47 +204,80 @@ export function useOnboardingVoice(options: {
   }, [clearTimers]);
 
   const speakAssistantReply = useCallback(
-    (text: string) => {
-      if (!ttsEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
+    (text: string, replyLocale?: SupportedLocale) => {
+      if (!ttsEnabled) return;
+      if (serviceMode === "live") {
+        void liveVoice.speakReply(text, replyLocale ?? locale);
+        return;
+      }
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
         return;
       }
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = "en-IN";
+        utterance.lang = resolveVoiceBcp47(replyLocale ?? locale);
         window.speechSynthesis.speak(utterance);
       } catch {
         // never throw on optional TTS
       }
     },
-    [ttsEnabled],
+    [liveVoice, locale, serviceMode, ttsEnabled],
   );
 
   const markProcessingThenResponding = useCallback(
-    (onReadyReply: () => string) => {
+    (
+      onReadyReply: () =>
+        | string
+        | OnboardingVoiceReplyPayload
+        | Promise<string | OnboardingVoiceReplyPayload>,
+    ) => {
       clearTimers();
       setVoiceState("processing");
       setStatusMessage("Organizing what you shared into your shared onboarding session…");
 
       transitionTimerRef.current = window.setTimeout(() => {
-        const reply = onReadyReply();
-        setVoiceState("responding");
-        setStatusMessage("NaviSuRe responded in your Local Preview session.");
-        speakAssistantReply(reply);
+        void Promise.resolve(onReadyReply())
+          .then((result) => {
+            const replyText = typeof result === "string" ? result : result.reply;
+            const targetLocale =
+              (typeof result === "string" ? undefined : result.responseLocale) ??
+              liveVoice.activeVoiceLocale ??
+              locale;
+            setVoiceState("responding");
+            setStatusMessage(
+              serviceMode === "live"
+                ? m.voiceUi.speakingReply
+                : "NaviSuRe responded in your Local Preview session.",
+            );
+            speakAssistantReply(replyText, targetLocale);
 
-        settleTimerRef.current = window.setTimeout(() => {
-          setVoiceState("idle");
-          setStatusMessage(
-            "Ready whenever you wish to speak again, or use Prefer typing? anytime.",
-          );
-        }, 900);
-      }, 180);
+            settleTimerRef.current = window.setTimeout(() => {
+              setVoiceState("idle");
+              setStatusMessage(
+                "Ready whenever you wish to speak again, or use Prefer typing? anytime.",
+              );
+            }, 900);
+          })
+          .catch((err) => {
+            setVoiceState("error");
+            setStatusMessage(
+              err instanceof Error ? err.message : "Failed to organize onboarding response.",
+            );
+          });
+      }, serviceMode === "live" ? 20 : 180);
     },
-    [clearTimers, speakAssistantReply],
+    [clearTimers, liveVoice.activeVoiceLocale, locale, m.voiceUi.speakingReply, serviceMode, speakAssistantReply],
   );
 
   const stopListening = useCallback(() => {
     clearTimers();
+    if (serviceMode === "live") {
+      liveVoice.stopListening();
+      setVoiceState((prev) => (prev === "listening" ? "processing" : prev));
+      setStatusMessage(m.voiceUi.processingSpeech);
+      return;
+    }
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -204,10 +289,16 @@ export function useOnboardingVoice(options: {
     setInterimTranscript("");
     setVoiceState((prev) => (prev === "listening" ? "idle" : prev));
     setStatusMessage("Microphone stopped. You remain in full control — click to speak again anytime.");
-  }, [clearTimers]);
+  }, [clearTimers, liveVoice, m.voiceUi.processingSpeech, serviceMode]);
 
   const startListening = useCallback(() => {
     clearTimers();
+    if (serviceMode === "live") {
+      setVoiceState("listening");
+      setStatusMessage(m.voiceUi.listeningPrompt);
+      void liveVoice.startListening();
+      return;
+    }
     const RecognitionCtor = resolveBrowserSpeechRecognition();
     if (!RecognitionCtor) {
       setVoiceState("provider_unavailable");
@@ -229,7 +320,7 @@ export function useOnboardingVoice(options: {
       const recognition = new RecognitionCtor();
       recognition.continuous = false;
       recognition.interimResults = true;
-      recognition.lang = "en-IN";
+      recognition.lang = resolveVoiceBcp47(locale);
 
       recognition.onresult = (event) => {
         let interim = "";
@@ -284,18 +375,24 @@ export function useOnboardingVoice(options: {
         "Unable to initialize browser speech recognition. Select Prefer typing? below to continue.",
       );
     }
-  }, [clearTimers]);
+  }, [clearTimers, liveVoice, locale, m.voiceUi.listeningPrompt, serviceMode]);
 
-  const setTtsEnabled = useCallback((next: boolean) => {
-    setTtsEnabledState(next);
-    if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore cancel failure
+  const setTtsEnabled = useCallback(
+    (next: boolean) => {
+      setTtsEnabledState(next);
+      if (!next) {
+        liveVoice.interruptSpeaking();
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch {
+            // ignore cancel failure
+          }
+        }
       }
-    }
-  }, []);
+    },
+    [liveVoice],
+  );
 
   const simulateVoiceState = useCallback(
     (state: VoiceState) => {
@@ -340,16 +437,49 @@ export function useOnboardingVoice(options: {
     [clearTimers],
   );
 
+  const effectiveVoiceState: VoiceState =
+    serviceMode === "live"
+      ? liveVoice.orbState === "listening"
+        ? "listening"
+        : liveVoice.orbState === "transcribing" ||
+            liveVoice.orbState === "processing" ||
+            liveVoice.orbState === "generating"
+          ? "processing"
+          : liveVoice.orbState === "speaking"
+            ? "responding"
+            : liveVoice.errorCode === "PERMISSION_DENIED"
+              ? "permission_denied"
+              : liveVoice.orbState === "unavailable" ||
+                  liveVoice.errorCode === "PROVIDER_UNAVAILABLE" ||
+                  liveVoice.errorCode === "RATE_LIMITED"
+                ? "provider_unavailable"
+                : liveVoice.errorMessage
+                  ? "error"
+                  : voiceState
+      : voiceState;
+
   return {
-    voiceState,
+    voiceState: effectiveVoiceState,
+    activeVoiceLocale: liveVoice.activeVoiceLocale,
     browserSttAvailable,
     browserTtsAvailable,
     ttsEnabled,
     interimTranscript,
-    statusMessage,
+    statusMessage:
+      serviceMode === "live" && liveVoice.errorMessage
+        ? liveVoice.errorMessage
+        : statusMessage,
+    micLevel: liveVoice.micLevel,
+    canReplay: liveVoice.canReplay,
+    detectedLocaleNotice: liveVoice.detectedLocaleNotice,
+    lastProviderMeta: liveVoice.lastProviderMeta,
     setTtsEnabled,
     startListening,
     stopListening,
+    interruptSpeaking: liveVoice.interruptSpeaking,
+    replayLastReply: liveVoice.replayLastReply,
+    acceptDetectedLocaleSwitch: liveVoice.acceptDetectedLocaleSwitch,
+    dismissDetectedLocaleSwitch: liveVoice.dismissDetectedLocaleSwitch,
     markProcessingThenResponding,
     simulateVoiceState,
     speakAssistantReply,

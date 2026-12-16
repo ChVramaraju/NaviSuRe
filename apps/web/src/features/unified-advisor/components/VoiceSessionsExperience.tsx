@@ -16,17 +16,15 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useAppMessages } from "@/i18n/useAppMessages";
+import type { SupportedLocale } from "@navisure/shared-config";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { AssistantVoiceOrb } from "@/features/ai-assistant/components/AssistantVoiceOrb";
-import {
-  detectVoiceCapabilities,
-  speechRecognitionAdapter,
-  speechSynthesisAdapter,
-  type SpeechCaptureSession,
-} from "@/features/ai-assistant/services/voiceServiceAdapters";
+import { MultilingualVoiceControls } from "@/features/ai-assistant/components/MultilingualVoiceControls";
+import { useMultilingualVoiceSession } from "@/features/ai-assistant/hooks/useMultilingualVoiceSession";
+import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
 import { useCustomerWorkspaceStore } from "@/features/customer/store/useCustomerWorkspaceStore";
 import { useFinancialIntelligenceStore } from "@/features/financial-intelligence/store/useFinancialIntelligenceStore";
 import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/DiscoveryHeroBanner";
@@ -43,7 +41,7 @@ export interface VoiceSessionsExperienceProps {
 export function VoiceSessionsExperience({
   serviceMode,
 }: VoiceSessionsExperienceProps) {
-  const { m } = useAppMessages();
+  const { locale, m } = useAppMessages();
   const { consents, context, gatedDiscovery } = useHydratedDiscoveryContext({
     forceAuthenticatedCustomer: true,
   });
@@ -52,14 +50,10 @@ export function VoiceSessionsExperience({
   const toggleConsentPurpose = useCustomerWorkspaceStore((s) => s.toggleConsentPurpose);
 
   const {
-    orbState,
-    micPermission,
     handsFree,
     muted,
     sessionHistory,
     lastStatusNote,
-    setOrbState,
-    setMicPermission,
     setHandsFree,
     setMuted,
     setLastStatusNote,
@@ -68,9 +62,8 @@ export function VoiceSessionsExperience({
 
   const [transcriptPreview, setTranscriptPreview] = useState<string | null>(null);
   const [browserTestActive, setBrowserTestActive] = useState(false);
-  const captureRef = useRef<SpeechCaptureSession | null>(null);
+  const [processingReply, setProcessingReply] = useState(false);
 
-  const voiceCaps = useMemo(() => detectVoiceCapabilities(), []);
   const voiceCallingConsent = Boolean(
     consents.find((c) => c.purpose === "voice_calling")?.granted,
   );
@@ -81,124 +74,145 @@ export function VoiceSessionsExperience({
     consents.find((c) => c.purpose === "financial_analysis")?.granted,
   );
 
+  const submitVoiceRef = useRef<
+    ((rawText: string, spokenLocale?: SupportedLocale) => Promise<void>) | null
+  >(null);
+
+  const voiceSession = useMultilingualVoiceSession({
+    serviceMode,
+    locale,
+    consentGranted: aiConsentGranted,
+    handsFree,
+    autoSpeak: !muted,
+    onTranscriptReady: async ({ transcript, detectedLocale }) => {
+      if (serviceMode === "live") {
+        setTranscriptPreview(null);
+        await submitVoiceRef.current?.(transcript, detectedLocale);
+        return;
+      }
+      setTranscriptPreview(transcript);
+      if (handsFree && transcript.trim().length >= 3) {
+        await submitVoiceRef.current?.(transcript, locale);
+      }
+    },
+    onVoiceError: (msg, code) => {
+      setLastStatusNote(msg);
+      if (code === "PERMISSION_DENIED") {
+        appendSessionLog({
+          sessionId: `v-denied-${Date.now()}`,
+          startedAt: new Date().toISOString(),
+          mode: "browser_web_speech_preview",
+          transcript: "[Microphone permission denied by browser]",
+          assistantReply: "Switched gracefully to text fallback; no audio captured.",
+          status: "permission_denied",
+        });
+      }
+    },
+  });
+
+  const liveConvIdRef = useRef<string | null>(null);
+
+  const submitVoiceTranscript = useCallback(
+    async (rawText: string, spokenLocale?: SupportedLocale) => {
+      const trimmed = rawText.trim();
+      if (!trimmed || !aiConsentGranted) return;
+
+      setProcessingReply(true);
+      try {
+        if (serviceMode === "live") {
+          const activeLocale = spokenLocale ?? voiceSession.activeVoiceLocale ?? locale;
+          const res = await submitLiveAdvisorTurn({
+            message: trimmed,
+            locale,
+            inputMode: "voice",
+            autoDetectLanguage: true,
+            detectedSpeechLocale: spokenLocale ?? activeLocale,
+            scope: "customer_advisor",
+            conversationId: liveConvIdRef.current,
+          });
+          if (res.conversationId) {
+            liveConvIdRef.current = res.conversationId;
+          }
+          if (res.responseLocale) {
+            voiceSession.setActiveVoiceLocale(res.responseLocale);
+          }
+          appendSessionLog({
+            sessionId: res.checkpointId || `v-live-${Date.now()}`,
+            startedAt: new Date().toISOString(),
+            mode: "browser_web_speech_preview",
+            transcript: trimmed,
+            assistantReply: res.assistantReply,
+            status: "completed_preview",
+          });
+          setTranscriptPreview(null);
+          if (!muted) {
+            void voiceSession.speakReply(
+              res.assistantReply,
+              res.responseLocale ?? activeLocale,
+            );
+          }
+          return;
+        }
+
+        const reply = generateUnifiedSupervisorReply({
+          question: trimmed,
+          inputMode: "voice",
+          context,
+          financialConsentGranted,
+          latestFinancialRun: financialConsentGranted ? financialRun ?? MOCK_CALCULATION_RUN : null,
+          evaluationRun: gatedDiscovery.run,
+          products,
+          shortlistedIds: shortlistedProductIds,
+        });
+
+        appendSessionLog({
+          sessionId: `v-prev-${Date.now()}`,
+          startedAt: new Date().toISOString(),
+          mode: "browser_web_speech_preview",
+          transcript: trimmed,
+          assistantReply: reply.content,
+          status: "completed_preview",
+        });
+        setTranscriptPreview(null);
+        if (!muted) {
+          void voiceSession.speakReply(reply.content, locale);
+        }
+      } catch (err) {
+        setLastStatusNote(err instanceof Error ? err.message : "Live voice turn failed.");
+      } finally {
+        setProcessingReply(false);
+      }
+    },
+    [
+      aiConsentGranted,
+      appendSessionLog,
+      context,
+      financialConsentGranted,
+      financialRun,
+      gatedDiscovery.run,
+      locale,
+      muted,
+      products,
+      serviceMode,
+      setLastStatusNote,
+      shortlistedProductIds,
+      voiceSession,
+    ],
+  );
+
   useEffect(() => {
-    return () => {
-      captureRef.current?.stop();
-      speechSynthesisAdapter.stop();
-    };
-  }, []);
+    submitVoiceRef.current = submitVoiceTranscript;
+  }, [submitVoiceTranscript]);
 
   const handleToggleMic = () => {
     setLastStatusNote(null);
-
-    if (orbState === "speaking") {
-      speechSynthesisAdapter.stop();
-      setOrbState("interrupted");
-      return;
-    }
-
-    if (orbState === "listening") {
-      captureRef.current?.stop();
-      setOrbState("idle");
-      return;
-    }
-
-    if (!aiConsentGranted) {
-      setLastStatusNote("Enable AI Advisory consent before testing spoken Q&A.");
-      return;
-    }
-
-    if (serviceMode === "live" || !voiceCaps.speechRecognitionSupported) {
-      setOrbState("unavailable");
-      setMicPermission("unsupported");
-      setLastStatusNote(
-        "Browser Web Speech API and production cloud Voice AI are unavailable in this runtime.",
-      );
-      return;
-    }
-
+    voiceSession.clearError();
     setBrowserTestActive(true);
-    setOrbState("listening");
-    captureRef.current = speechRecognitionAdapter.startCapture({
-      lang: "en-IN",
-      onTranscript: (text, isFinal) => {
-        setMicPermission("granted");
-        setTranscriptPreview(text);
-        if (isFinal && handsFree && text.trim().length >= 3) {
-          void submitVoiceTranscript(text);
-        }
-      },
-      onError: (code, msg) => {
-        setLastStatusNote(msg);
-        if (code === "not-allowed") {
-          setMicPermission("denied");
-          setOrbState("unavailable");
-          appendSessionLog({
-            sessionId: `v-denied-${Date.now()}`,
-            startedAt: new Date().toISOString(),
-            mode: "browser_web_speech_preview",
-            transcript: "[Microphone permission denied by browser]",
-            assistantReply: "Switched gracefully to text fallback; no audio captured.",
-            status: "permission_denied",
-          });
-        } else {
-          setOrbState("interrupted");
-        }
-      },
-      onEnd: () => {
-        if (useVoiceSessionsStore.getState().orbState === "listening") {
-          setOrbState("idle");
-        }
-      },
-    });
+    void voiceSession.toggleListening();
   };
 
-  const submitVoiceTranscript = async (rawText: string) => {
-    const trimmed = rawText.trim();
-    if (!trimmed || !aiConsentGranted) return;
-
-    setOrbState("processing");
-    const reply = generateUnifiedSupervisorReply({
-      question: trimmed,
-      inputMode: "voice",
-      context,
-      financialConsentGranted,
-      latestFinancialRun: financialConsentGranted ? financialRun ?? MOCK_CALCULATION_RUN : null,
-      evaluationRun: gatedDiscovery.run,
-      products,
-      shortlistedIds: shortlistedProductIds,
-    });
-
-    appendSessionLog({
-      sessionId: `v-prev-${Date.now()}`,
-      startedAt: new Date().toISOString(),
-      mode: "browser_web_speech_preview",
-      transcript: trimmed,
-      assistantReply: reply.content,
-      status: "completed_preview",
-    });
-
-    setTranscriptPreview(null);
-
-    if (!muted && voiceCaps.speechSynthesisSupported) {
-      setOrbState("speaking");
-      speechSynthesisAdapter.speak(reply.content, {
-        muted,
-        onStart: () => setOrbState("speaking"),
-        onEnd: () => {
-          if (useVoiceSessionsStore.getState().orbState === "speaking") {
-            setOrbState("idle");
-          }
-        },
-        onUnavailable: (reason) => {
-          setOrbState("idle");
-          setLastStatusNote(reason);
-        },
-      });
-    } else {
-      setOrbState("idle");
-    }
-  };
+  const activeOrbState = processingReply ? "generating" : voiceSession.orbState;
+  const activeStatusMessage = voiceSession.errorMessage ?? lastStatusNote;
 
   return (
     <div className="space-y-6 pb-12" data-testid="voice-sessions-experience">
@@ -243,18 +257,25 @@ export function VoiceSessionsExperience({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-2 font-semibold text-[var(--nsr-warning-text)]">
             <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{m.voice.providerTitle}</span>
+            <span>
+              {serviceMode === "live"
+                ? "Browser Multilingual Voice AI Active (Sarvam + Gemini) · PSTN Calling Not Connected"
+                : m.voice.providerTitle}
+            </span>
           </p>
           <StatusBadge tone={voiceCallingConsent ? "success" : "neutral"}>
-            voice_calling consent: {voiceCallingConsent ? "Active" : "Locked (Unverified Provider)"}
+            voice_calling (PSTN): {voiceCallingConsent ? "Active" : "Locked (Compliance Pending)"}
           </StatusBadge>
         </div>
-        <p className="text-foreground/90">{MOCK_VOICE_STATUS.statusMessage}</p>
+        <p className="text-foreground/90">
+          {serviceMode === "live"
+            ? "In-browser real-time voice (Sarvam AI STT/TTS primary + Gemini fallback across all 9 NaviSuRe languages) is live below once ai_advisory consent is enabled."
+            : MOCK_VOICE_STATUS.statusMessage}
+        </p>
         <p className="text-muted-foreground">
-          Inbound/outbound phone calling (`voice_calling`) stays locked in Consent &amp; Privacy
-          until cloud STT/TTS, telephony webhooks, and applicable Indian telecom &amp; consent rules
-          are verified in Stage 9. Browser speech tests below run strictly inside Local Preview and
-          are never live PSTN calls.
+          {serviceMode === "live"
+            ? "PSTN inbound/outbound telephone calling (voice_calling) stays locked in Consent & Privacy until telephony webhooks and applicable Indian telecom compliance checks are verified."
+            : "Inbound/outbound phone calling (`voice_calling`) stays locked in Consent & Privacy until cloud STT/TTS, telephony webhooks, and applicable Indian telecom & consent rules are verified in Stage 9. Browser speech tests below run strictly inside Local Preview and are never live PSTN calls."}
         </p>
       </section>
 
@@ -266,12 +287,35 @@ export function VoiceSessionsExperience({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-xl font-medium text-foreground">
-              Browser Web Speech Test Console
+              {serviceMode === "live"
+                ? m.voiceUi.liveVoiceBadge
+                : "Browser Web Speech Test Console"}
             </h2>
             <StatusBadge tone="accent">
-              Mic: {micPermission} · {browserTestActive ? "Session Open" : "Standby"}
+              {serviceMode === "live"
+                ? `${locale.toUpperCase()} · ${browserTestActive ? "Session Open" : "Ready"}`
+                : browserTestActive
+                  ? "Session Open"
+                  : "Standby"}
             </StatusBadge>
           </div>
+
+          <MultilingualVoiceControls
+            serviceMode={serviceMode}
+            locale={locale}
+            activeVoiceLocale={voiceSession.activeVoiceLocale}
+            orbState={activeOrbState}
+            micLevel={voiceSession.micLevel}
+            isSpeaking={voiceSession.isSpeaking}
+            canReplay={voiceSession.canReplay}
+            detectedLocaleNotice={voiceSession.detectedLocaleNotice}
+            lastProviderMeta={voiceSession.lastProviderMeta}
+            testIdPrefix="voice"
+            onInterrupt={voiceSession.interruptSpeaking}
+            onReplay={() => void voiceSession.replayLastReply()}
+            onAcceptLocaleSwitch={voiceSession.acceptDetectedLocaleSwitch}
+            onDismissLocaleSwitch={voiceSession.dismissDetectedLocaleSwitch}
+          />
 
           {!aiConsentGranted ? (
             <div
@@ -294,7 +338,7 @@ export function VoiceSessionsExperience({
 
           <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-border-interactive/55 bg-surface/90 p-6">
             <AssistantVoiceOrb
-              orbState={orbState}
+              orbState={activeOrbState}
               personaTitle="Voice AI Sanctuary"
               onPress={handleToggleMic}
             />
@@ -310,7 +354,13 @@ export function VoiceSessionsExperience({
                 }}
               >
                 <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{orbState === "listening" ? "Stop Listening" : "Start Browser Speech"}</span>
+                <span>
+                  {activeOrbState === "listening"
+                    ? m.voiceUi.micStop
+                    : serviceMode === "live"
+                      ? m.voiceUi.micStart
+                      : "Start Browser Speech"}
+                </span>
               </Button>
 
               {browserTestActive ? (
@@ -320,29 +370,13 @@ export function VoiceSessionsExperience({
                   variant="secondary"
                   data-testid="voice-end-session-btn"
                   onClick={() => {
-                    captureRef.current?.stop();
-                    speechSynthesisAdapter.stop();
+                    voiceSession.stopListening();
+                    voiceSession.interruptSpeaking();
                     setBrowserTestActive(false);
-                    setOrbState("idle");
                   }}
                 >
                   <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>End Test</span>
-                </Button>
-              ) : null}
-
-              {orbState === "speaking" ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid="voice-interrupt-btn"
-                  onClick={() => {
-                    speechSynthesisAdapter.stop();
-                    setOrbState("interrupted");
-                  }}
-                >
-                  Interrupt Speech
                 </Button>
               ) : null}
 
@@ -367,7 +401,7 @@ export function VoiceSessionsExperience({
                 aria-label={muted ? "Unmute speech output" : "Mute speech output"}
                 data-testid="voice-mute-toggle"
                 onClick={() => {
-                  if (!muted) speechSynthesisAdapter.stop();
+                  if (!muted) voiceSession.interruptSpeaking();
                   setMuted(!muted);
                 }}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-interactive bg-card text-foreground"
@@ -383,11 +417,9 @@ export function VoiceSessionsExperience({
                 data-testid="voice-preview-sample-btn"
                 onClick={() => {
                   setBrowserTestActive(true);
-                  setOrbState("listening");
                   setTranscriptPreview(
                     "Explain my Needs Approach protection gap and pure term eligibility.",
                   );
-                  window.setTimeout(() => setOrbState("idle"), 200);
                 }}
                 className="font-semibold text-primary underline underline-offset-2 disabled:opacity-50 dark:text-accent"
               >
@@ -396,14 +428,14 @@ export function VoiceSessionsExperience({
             ) : null}
           </div>
 
-          {lastStatusNote ? (
+          {activeStatusMessage ? (
             <p
               role="status"
               data-testid="voice-status-note"
               className="flex items-start gap-2 rounded-xl border border-[var(--nsr-warning-border)]/45 bg-[var(--nsr-warning-bg)]/45 p-3 text-[var(--nsr-warning-text)]"
             >
               <MicOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{lastStatusNote}</span>
+              <span>{activeStatusMessage}</span>
             </p>
           ) : null}
 
@@ -460,9 +492,13 @@ export function VoiceSessionsExperience({
           </div>
 
           <div className="rounded-xl border border-border bg-surface/85 p-3 text-[11px] text-muted-foreground">
-            <strong className="text-foreground">Live Telephony History:</strong> No phone/PSTN
-            calls exist in Local Preview (`providerConfigured: false`). Only local browser Web
-            Speech tests run below during this browser session.
+            <strong className="text-foreground">Telephony &amp; Voice History:</strong> Outbound/inbound
+            PSTN phone calls remain strictly locked (Compliance Verification Pending). Only
+            in-session browser voice interactions (
+            {serviceMode === "live"
+              ? "Sarvam AI / Gemini fallback voice gateway"
+              : "Web Speech local preview"}
+            ) run below.
           </div>
 
           {sessionHistory.length === 0 ? (

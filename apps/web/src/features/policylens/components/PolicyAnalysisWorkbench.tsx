@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Eye,
   FileSearch,
   FileText,
@@ -20,15 +21,19 @@ import {
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConversationalAssistantPanel } from "@/features/ai-assistant/components/ConversationalAssistantPanel";
 import type { AssistantActionChip } from "@/features/ai-assistant/model/aiAssistantTypes";
 import { generatePolicyLensAiReply } from "@/features/ai-assistant/services/policyLensAiEngine";
+import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
 import { D2ConsentGateCard } from "@/features/insurance-discovery/components/D2ConsentGateCard";
 import { useHydratedDiscoveryContext } from "@/features/insurance-discovery/hooks/useHydratedDiscoveryContext";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
+import { policyLensService } from "../services/policyLensAdapter";
 import { selectConsentGatedPolicyLensResults, usePolicyLensStore } from "../store/usePolicyLensStore";
 
 export interface PolicyAnalysisWorkbenchProps {
@@ -55,15 +60,18 @@ export function PolicyAnalysisWorkbench({
   analysisId,
   serviceMode,
 }: PolicyAnalysisWorkbenchProps) {
-  const { m } = useAppMessages();
+  const { locale, m } = useAppMessages();
   const { consents, policyConsentGuards } = useHydratedDiscoveryContext({
+    isAuthenticatedSession: serviceMode === "mock" ? true : true,
     forceAuthenticatedCustomer: true,
+    serviceMode,
   });
 
   const {
     analyses,
     humanReviewReceipts,
     capabilityFeedback,
+    loadAnalyses,
     verifyPolicyClaim,
     flagDocumentForHumanReview,
   } = usePolicyLensStore();
@@ -90,14 +98,29 @@ export function PolicyAnalysisWorkbench({
   const [claimBusy, setClaimBusy] = useState(false);
   const [reviewReason, setReviewReason] = useState("");
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [docDownloadBusy, setDocDownloadBusy] = useState(false);
+  const [docDownloadError, setDocDownloadError] = useState<string | null>(null);
+  const liveConvIdRef = useRef<string | null>(null);
 
   const adapterOptions = useMemo(
     () => ({
       serviceMode,
-      liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+      liveApiBaseUrl: getLiveApiBaseUrl(),
     }),
     [serviceMode],
   );
+
+  useEffect(() => {
+    if (serviceMode === "live" && !rawDoc && policyConsentGuards.uploadAndExtractionAllowed) {
+      void loadAnalyses(adapterOptions);
+    }
+  }, [
+    serviceMode,
+    rawDoc,
+    policyConsentGuards.uploadAndExtractionAllowed,
+    loadAnalyses,
+    adapterOptions,
+  ]);
 
   const documentPages = useMemo(() => {
     if (!doc) return [1];
@@ -135,6 +158,22 @@ export function PolicyAnalysisWorkbench({
     );
   }
 
+  const handleOpenSignedDocument = async () => {
+    setDocDownloadBusy(true);
+    setDocDownloadError(null);
+    const res = await policyLensService.getSignedDocumentUrl(doc.analysisId, adapterOptions);
+    setDocDownloadBusy(false);
+    if (!res.ok) {
+      setDocDownloadError(res.message);
+      return;
+    }
+    const targetUrl =
+      res.data.signedUrl.startsWith("http")
+        ? res.data.signedUrl
+        : `${getLiveApiBaseUrl().replace(/\/api\/v1$/, "")}${res.data.signedUrl}`;
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
+  };
+
   const activeSection = doc.sections[selectedSectionIdx] ?? doc.sections[0];
   const sampleClaims =
     SAMPLE_CLAIMS_BY_ID[doc.analysisId] ?? SAMPLE_CLAIMS_BY_ID["syn-policylens-001"]!;
@@ -170,17 +209,48 @@ export function PolicyAnalysisWorkbench({
     }
   };
 
-  const handlePolicyLensAiTurn = async (question: string, inputMode: "text" | "voice") => {
+  const handlePolicyLensAiTurn = async (
+    question: string,
+    inputMode: "text" | "voice",
+    spokenLocale?: SupportedLocale,
+  ) => {
     if (serviceMode !== "mock") {
-      return {
-        messageId: `live-pl-ai-${Date.now()}`,
-        role: "assistant" as const,
-        content:
-          "Live PolicyLens AI requires the Stage 4 backend OCR and grounded RAG verifier. Mock simulation is disabled in live mode.",
-        inputMode,
-        createdAt: new Date().toISOString(),
-        dataOrigin: "live_verified_llm" as const,
-      };
+      try {
+        const res = await submitLiveAdvisorTurn({
+          message: question,
+          locale,
+          inputMode,
+          autoDetectLanguage: true,
+          detectedSpeechLocale: spokenLocale,
+          scope: "policylens",
+          policyDocumentId: doc.analysisId,
+          conversationId: liveConvIdRef.current,
+        });
+        if (res.conversationId) {
+          liveConvIdRef.current = res.conversationId;
+        }
+        return {
+          messageId: res.checkpointId || `live-pl-ai-${Date.now()}`,
+          role: "assistant" as const,
+          content: res.assistantReply || "No response received from PolicyLens AI.",
+          inputMode,
+          responseLocale: res.responseLocale,
+          createdAt: new Date().toISOString(),
+          dataOrigin: "live_verified_llm" as const,
+        };
+      } catch (err) {
+        return {
+          messageId: `live-pl-err-${Date.now()}`,
+          role: "assistant" as const,
+          content:
+            err instanceof Error
+              ? err.message
+              : "Live PolicyLens AI request failed. Ensure `policy_document_intelligence` and `ai_advisory` consents are granted.",
+          inputMode,
+          createdAt: new Date().toISOString(),
+          dataOrigin: "live_verified_llm" as const,
+        };
+      }
     }
 
     return generatePolicyLensAiReply({
@@ -250,6 +320,19 @@ export function PolicyAnalysisWorkbench({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {serviceMode === "live" && doc.dataOrigin === "live_verified" ? (
+            <button
+              type="button"
+              disabled={docDownloadBusy}
+              data-testid="policylens-open-signed-doc"
+              onClick={() => void handleOpenSignedDocument()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border-interactive bg-surface px-3 py-2 text-xs font-semibold text-foreground hover:bg-elevated disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5 text-primary dark:text-accent" aria-hidden="true" />
+              <span>{docDownloadBusy ? "Generating Signed URL..." : "View Original Document"}</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             role="switch"
@@ -277,6 +360,16 @@ export function PolicyAnalysisWorkbench({
       </div>
 
       {/* Mandatory 4-Layer Evidence & Trust Legend */}
+      {docDownloadError ? (
+        <div
+          role="alert"
+          data-testid="policylens-signed-url-error"
+          className="rounded-xl border border-border-interactive bg-[var(--nsr-error-bg)] px-4 py-2.5 text-xs text-[var(--nsr-error-text)]"
+        >
+          {docDownloadError}
+        </div>
+      ) : null}
+
       <section
         aria-label="Four-layer policy trust legend"
         data-testid="four-layer-trust-legend"

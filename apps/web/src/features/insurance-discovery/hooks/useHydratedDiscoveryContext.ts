@@ -6,6 +6,8 @@ import { useCustomerWorkspaceStore } from "@/features/customer/store/useCustomer
 import { hydrateCustomerEngineDraft } from "@/features/financial-intelligence/model/hydrateCustomerEngineDraft";
 import { useFinancialIntelligenceStore } from "@/features/financial-intelligence/store/useFinancialIntelligenceStore";
 import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
+import { getServiceMode } from "@/services/service-provider";
 import { evaluatePolicyLensConsentGuards } from "@/features/policylens/services/policyLensAdapter";
 import { usePolicyLensStore } from "@/features/policylens/store/usePolicyLensStore";
 import {
@@ -25,7 +27,9 @@ import {
 export function useHydratedDiscoveryContext(params?: {
   isAuthenticatedSession?: boolean;
   forceAuthenticatedCustomer?: boolean;
+  serviceMode?: "mock" | "live";
 }) {
+  const effectiveServiceMode = params?.serviceMode ?? getServiceMode();
   const onboardingRecord = useOnboardingStore((s) => s.record);
   const accountProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
   const accountProfileOrigin = useCustomerWorkspaceStore((s) => s.accountProfileOrigin);
@@ -33,6 +37,9 @@ export function useHydratedDiscoveryContext(params?: {
 
   const supplementalInputs = useFinancialIntelligenceStore((s) => s.supplementalInputs);
   const activeCalculationRun = useFinancialIntelligenceStore((s) => s.activeRun);
+  const historyStatus = useFinancialIntelligenceStore(
+    (s) => s.capabilityFeedback.history.status,
+  );
 
   const requestedModeRaw = useInsuranceDiscoveryStore((s) => s.requestedMode);
   const activeRecommendationRunRaw = useInsuranceDiscoveryStore(
@@ -61,6 +68,22 @@ export function useHydratedDiscoveryContext(params?: {
   );
 
   useEffect(() => {
+    const finAllowed = consents.some((c) => c.purpose === "financial_analysis" && c.granted);
+    if (
+      effectiveServiceMode === "live" &&
+      isAuthenticatedSession &&
+      finAllowed &&
+      activeCalculationRun === null &&
+      historyStatus === "idle"
+    ) {
+      void useFinancialIntelligenceStore.getState().loadCalculationHistory(consents, {
+        serviceMode: "live",
+        liveApiBaseUrl: getLiveApiBaseUrl(),
+      });
+    }
+  }, [effectiveServiceMode, isAuthenticatedSession, consents, activeCalculationRun, historyStatus]);
+
+  useEffect(() => {
     purgeUnconsentedDiscoveryState(consents);
     purgeUnconsentedPolicyLensState(consents);
     if (!consentGuards.aiExplanationsAndQaAllowed) {
@@ -86,8 +109,16 @@ export function useHydratedDiscoveryContext(params?: {
         accountProfileOrigin,
         consents,
         supplementalInputs,
+        serviceMode: effectiveServiceMode,
       }),
-    [onboardingRecord, accountProfile, accountProfileOrigin, consents, supplementalInputs],
+    [
+      onboardingRecord,
+      accountProfile,
+      accountProfileOrigin,
+      consents,
+      supplementalInputs,
+      effectiveServiceMode,
+    ],
   );
 
   const context = useMemo(
@@ -100,6 +131,7 @@ export function useHydratedDiscoveryContext(params?: {
         accountProfile,
         engineDraft: f3Draft,
         activeCalculationRun,
+        serviceMode: effectiveServiceMode,
       }),
     [
       isAuthenticatedSession,
@@ -109,6 +141,7 @@ export function useHydratedDiscoveryContext(params?: {
       accountProfile,
       f3Draft,
       activeCalculationRun,
+      effectiveServiceMode,
     ],
   );
 

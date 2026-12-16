@@ -1,9 +1,11 @@
 "use client";
 
 import { BriefcaseBusiness, CheckSquare, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { InsuranceProduct } from "@navisure/shared-types";
 import { cn } from "@/lib/cn";
 import { SYNTHETIC_PRODUCTS } from "@/services/mock-data";
+import { getNaviSureService, getServiceMode } from "@/services/service-provider";
 import type { AdvisorApplicationAssistanceItem } from "../model/advisorPortalTypes";
 import { useAdvisorPortalStore } from "../store/useAdvisorPortalStore";
 
@@ -15,20 +17,43 @@ const ASSISTANCE_STAGES: AdvisorApplicationAssistanceItem["stageLabel"][] = [
 ];
 
 export function AdvisorAdvisoryExperience() {
-  const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([
-    "syn-prod-01",
-    "syn-prod-02",
-  ]);
+  const serviceMode = getServiceMode();
+  const [catalogProducts, setCatalogProducts] = useState<InsuranceProduct[]>(
+    serviceMode === "live" ? [] : SYNTHETIC_PRODUCTS,
+  );
+  const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>(
+    serviceMode === "live" ? [] : ["syn-prod-01", "syn-prod-02"],
+  );
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
+
+  useEffect(() => {
+    if (serviceMode !== "live") return;
+    let active = true;
+    getNaviSureService()
+      .listSyntheticProducts()
+      .then((rows) => {
+        if (!active) return;
+        setCatalogProducts(rows);
+        if (rows.length > 0) {
+          setSelectedPlanIds((prev) =>
+            prev.length > 0 ? prev : rows.slice(0, 2).map((p) => p.productId),
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [serviceMode]);
 
   const activeAdvisorId = useAdvisorPortalStore((s) => s.activeAdvisorId);
   const assistanceItems = useAdvisorPortalStore((s) => s.assistanceItems);
   const updateAssistanceStage = useAdvisorPortalStore((s) => s.updateAssistanceStage);
 
-  const visibleProducts = SYNTHETIC_PRODUCTS.filter(
+  const visibleProducts = catalogProducts.filter(
     (p) => categoryFilter === "all" || p.category === categoryFilter,
   );
-  const comparedProducts = SYNTHETIC_PRODUCTS.filter((p) =>
+  const comparedProducts = catalogProducts.filter((p) =>
     selectedPlanIds.includes(p.productId),
   );
   const myAssistance = assistanceItems.filter((item) => item.advisorId === activeAdvisorId);

@@ -18,11 +18,15 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import type { SupportedLocale } from "@navisure/shared-config";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { MultilingualVoiceControls } from "@/features/ai-assistant/components/MultilingualVoiceControls";
+import { extractLiveOnboardingVoiceTurn } from "@/features/ai-assistant/services/voiceApiClient";
+import { getServiceMode } from "@/services/service-provider";
 import {
   buildContextAwareFollowUp,
   extractOnboardingCandidates,
@@ -41,6 +45,7 @@ import { useOnboardingVoice, type VoiceState } from "../voice/useOnboardingVoice
 import { NaviSuReVoiceOrb } from "./NaviSuReVoiceOrb";
 
 export interface ConversationalOnboardingShellProps {
+  serviceMode?: "mock" | "live";
   activeCategory: OnboardingCategoryKey;
   readiness: OnboardingBackendReadiness;
   record: SharedOnboardingRecord;
@@ -122,6 +127,7 @@ function getAdaptivePrompt(
 }
 
 export function ConversationalOnboardingShell({
+  serviceMode,
   activeCategory,
   readiness,
   record,
@@ -139,17 +145,63 @@ export function ConversationalOnboardingShell({
   onSwitchToManual,
   onOpenSharedReview,
 }: ConversationalOnboardingShellProps) {
+  const effectiveServiceMode = serviceMode ?? getServiceMode();
+  const { locale, m } = useAppMessages();
   const [showTypedFallback, setShowTypedFallback] = useState(false);
   const [typedReply, setTypedReply] = useState("");
 
   const currentMeta = getCategoryMeta(activeCategory);
 
   const recordCustomerTurnAndBuildReply = useCallback(
-    (text: string, channel: "text" | "voice"): () => string => {
+    (
+      text: string,
+      channel: "text" | "voice",
+      spokenLocale?: SupportedLocale,
+    ): (() =>
+      | string
+      | { reply: string; responseLocale?: SupportedLocale }
+      | Promise<string | { reply: string; responseLocale?: SupportedLocale }>) => {
       onAppendTurn("customer", text, {
         inputChannel: channel,
         targetCategory: activeCategory,
       });
+
+      if (effectiveServiceMode === "live") {
+        return async () => {
+          const liveRes = await extractLiveOnboardingVoiceTurn({
+            transcript: text,
+            locale,
+            inputMode: channel,
+            autoDetectLanguage: true,
+            detectedSpeechLocale: spokenLocale,
+            activeCategory,
+            existingRecord: record as unknown as Record<string, unknown>,
+          });
+          if (liveRes.candidates.length > 0) {
+            const mapped: PendingExtractionCandidate[] = liveRes.candidates.map((cand, idx) => ({
+              id: `ext-live-${Date.now()}-${idx}-${cand.fieldKey}`,
+              category: cand.category,
+              fieldKey: cand.fieldKey,
+              fieldLabel: cand.fieldLabel,
+              value: cand.value,
+              status: cand.status,
+              extractedDisplay: cand.extractedDisplay,
+              sourceUtterance: text,
+              confidence: cand.confidence,
+              conflictsWithManual: cand.conflictsWithManual,
+              existingManualDisplay: cand.existingManualDisplay ?? undefined,
+            }));
+            onQueuePendingExtractions(mapped);
+          }
+          onAppendTurn("assistant", liveRes.assistantReply, {
+            targetCategory: activeCategory,
+          });
+          return {
+            reply: liveRes.assistantReply,
+            responseLocale: liveRes.responseLocale ?? liveRes.locale,
+          };
+        };
+      }
 
       const candidates = extractOnboardingCandidates(text, record);
       if (candidates.length > 0) {
@@ -164,12 +216,13 @@ export function ConversationalOnboardingShell({
         return reply;
       };
     },
-    [activeCategory, onAppendTurn, onQueuePendingExtractions, record],
+    [activeCategory, effectiveServiceMode, locale, onAppendTurn, onQueuePendingExtractions, record],
   );
 
   const voice = useOnboardingVoice({
-    onFinalTranscript: (spoken) => {
-      const prepareReply = recordCustomerTurnAndBuildReply(spoken, "voice");
+    serviceMode: effectiveServiceMode,
+    onFinalTranscript: (spoken, detectedLocale) => {
+      const prepareReply = recordCustomerTurnAndBuildReply(spoken, "voice", detectedLocale);
       voice.markProcessingThenResponding(prepareReply);
     },
   });
@@ -191,7 +244,6 @@ export function ConversationalOnboardingShell({
     voice.markProcessingThenResponding(prepareReply);
   };
 
-  const { locale, m } = useAppMessages();
   const catTitleMap: Record<OnboardingCategoryKey, string> = {
     personal: m.onboarding.catA,
     family: m.onboarding.catB,
@@ -272,10 +324,12 @@ export function ConversationalOnboardingShell({
                 <span>NaviSuRe Voice Assistant</span>
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge tone="warning">
-                  {readiness.aiGatewayConfigured
-                    ? "Live AI Connected"
-                    : "Local Preview (No Live Gemini/Voice)"}
+                <StatusBadge tone={effectiveServiceMode === "live" || readiness.aiGatewayConfigured ? "accent" : "warning"}>
+                  {effectiveServiceMode === "live"
+                    ? m.voiceUi.liveVoiceBadge
+                    : readiness.aiGatewayConfigured
+                      ? "Live AI Connected"
+                      : "Local Preview (No Live Gemini/Voice)"}
                 </StatusBadge>
                 <StatusBadge
                   tone={
@@ -359,6 +413,38 @@ export function ConversationalOnboardingShell({
                 )}
                 <span>Voice Replies: {voice.ttsEnabled ? "On" : "Off"}</span>
               </button>
+            </div>
+
+            <div className="w-full">
+              <MultilingualVoiceControls
+                serviceMode={effectiveServiceMode}
+                locale={locale}
+                activeVoiceLocale={voice.activeVoiceLocale}
+                orbState={
+                  voice.voiceState === "listening"
+                    ? "listening"
+                    : voice.voiceState === "processing"
+                      ? "processing"
+                      : voice.voiceState === "responding"
+                        ? "speaking"
+                        : voice.voiceState === "provider_unavailable" ||
+                            voice.voiceState === "permission_denied"
+                          ? "unavailable"
+                          : voice.voiceState === "error"
+                            ? "error"
+                            : "idle"
+                }
+                micLevel={voice.micLevel}
+                isSpeaking={voice.voiceState === "responding"}
+                canReplay={voice.canReplay}
+                detectedLocaleNotice={voice.detectedLocaleNotice}
+                lastProviderMeta={voice.lastProviderMeta}
+                testIdPrefix="onboarding-voice"
+                onInterrupt={voice.interruptSpeaking}
+                onReplay={() => void voice.replayLastReply()}
+                onAcceptLocaleSwitch={voice.acceptDetectedLocaleSwitch}
+                onDismissLocaleSwitch={voice.dismissDetectedLocaleSwitch}
+              />
             </div>
 
             {/* Honest Status / Permission / Provider Banner */}

@@ -1,7 +1,7 @@
 import { apiFetchJson } from "@navisure/api-client";
 import { notificationPreferencesSchema } from "@navisure/shared-schemas";
 import type { NotificationPreferences } from "@navisure/shared-types";
-import { getLiveApiBaseUrl } from "@/services/live-adapter";
+import { resolveConfiguredLiveApiBaseUrl } from "@/services/live-adapter";
 import { MOCK_NOTIFICATION_PREFERENCES } from "@/services/mock-data";
 import type {
   NotificationFeedResult,
@@ -81,7 +81,7 @@ export const SYNTHETIC_NOTIFICATION_FEED: NotificationItem[] = [
 export const notificationService = {
   async loadFeed(options: NotificationAdapterOptions): Promise<NotificationFeedResult> {
     if (options.serviceMode === "live") {
-      const baseUrl = (options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
+      const baseUrl = resolveConfiguredLiveApiBaseUrl(options.liveApiBaseUrl);
       if (!baseUrl) {
         throw new Error(
           "Live notifications API endpoint is not configured. Mock notification feed is disabled in live mode.",
@@ -162,7 +162,7 @@ export const notificationService = {
     }
 
     if (options.serviceMode === "live") {
-      const baseUrl = (options.liveApiBaseUrl ?? getLiveApiBaseUrl()).trim();
+      const baseUrl = resolveConfiguredLiveApiBaseUrl(options.liveApiBaseUrl);
       if (!baseUrl) {
         return {
           status: "failed",

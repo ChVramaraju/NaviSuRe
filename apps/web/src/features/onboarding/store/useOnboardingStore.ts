@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import {
+  countSharedFieldPopulation,
   createInitialOnboardingRecord,
   type ConversationMessage,
   type ExtractionProvenanceRecord,
@@ -82,6 +83,7 @@ interface OnboardingStoreState {
   dismissPendingExtraction: (candidateId: string) => void;
   confirmAndSubmitOnboarding: (options?: OnboardingPersistenceOptions) => Promise<void>;
   resetSubmissionFeedback: () => void;
+  hydrateFromDatabaseRecord: (snapshot: unknown) => void;
   resetOnboardingSession: () => void;
 }
 
@@ -433,6 +435,46 @@ export const useOnboardingStore = create<OnboardingStoreState>((set, get) => ({
       submissionState: "idle",
       submissionMessage: null,
       submissionReferenceId: null,
+    }),
+
+  hydrateFromDatabaseRecord: (snapshot) =>
+    set((state) => {
+      if (!snapshot || typeof snapshot !== "object") return state;
+      const incoming = snapshot as Partial<SharedOnboardingRecord>;
+      if (
+        !incoming.personal ||
+        !incoming.family ||
+        !incoming.responsibilities ||
+        !incoming.protection
+      ) {
+        return state;
+      }
+      // Preserve unsaved in-progress local edits in the current browser session
+      const currentCount = countSharedFieldPopulation(state.record).addressedCount;
+      if (currentCount > 0 && !state.record.confirmation.customerConfirmed) {
+        return state;
+      }
+      return {
+        record: {
+          personal: { ...state.record.personal, ...incoming.personal },
+          family: { ...state.record.family, ...incoming.family },
+          responsibilities: { ...state.record.responsibilities, ...incoming.responsibilities },
+          protection: { ...state.record.protection, ...incoming.protection },
+          confirmation: incoming.confirmation
+            ? {
+                customerConfirmed: Boolean(incoming.confirmation.customerConfirmed),
+                confirmedAt: incoming.confirmation.confirmedAt ?? null,
+                persistenceStatus: "saved_live",
+              }
+            : {
+                customerConfirmed: true,
+                confirmedAt: new Date().toISOString(),
+                persistenceStatus: "saved_live",
+              },
+        },
+        submissionState: "succeeded",
+        submissionMessage: "Restored your saved customer onboarding profile.",
+      };
     }),
 
   resetOnboardingSession: () =>

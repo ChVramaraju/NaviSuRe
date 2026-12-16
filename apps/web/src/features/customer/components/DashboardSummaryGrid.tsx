@@ -5,6 +5,7 @@ import type {
   AdvisorDirectoryEntry,
   AuthSession,
   AvailabilitySlot,
+  ConsentRecord,
   CustomerDiscoveryProfile,
   FinancialCalculationRun,
   InsuranceProduct,
@@ -14,6 +15,7 @@ import type {
   VoiceProviderStatus,
 } from "@navisure/shared-types";
 import type { SyntheticCustomerActivityItem } from "@/services/mock-data";
+import { useLiveCustomerSessionSync } from "../hooks/useLiveCustomerSessionSync";
 import { useCustomerWorkspaceStore } from "../store/useCustomerWorkspaceStore";
 import { CustomerWorkspaceShell } from "./CustomerWorkspaceShell";
 import { FeaturePreviewModal, type FeaturePreviewTopic } from "./FeaturePreviewModal";
@@ -26,7 +28,8 @@ import { SecondaryWorkspaceRow } from "./widgets/SecondaryWorkspaceRow";
 export interface DashboardSummaryGridProps {
   serviceMode: "mock" | "live";
   session: AuthSession | null;
-  profile: CustomerDiscoveryProfile;
+  profile: CustomerDiscoveryProfile | null;
+  initialConsents?: ConsentRecord[];
   latestRun: FinancialCalculationRun | null;
   products: InsuranceProduct[];
   recommendationRun: RecommendationRun | null;
@@ -43,6 +46,7 @@ export function DashboardSummaryGrid({
   serviceMode,
   session,
   profile,
+  initialConsents,
   latestRun,
   products,
   recommendationRun,
@@ -56,12 +60,21 @@ export function DashboardSummaryGrid({
   const [modalTopic, setModalTopic] = useState<FeaturePreviewTopic>(null);
   const consents = useCustomerWorkspaceStore((s) => s.consents);
   const platformAcknowledged = useCustomerWorkspaceStore((s) => s.platformAcknowledged);
+  const { activeSession, sessionStatus, hydratedProfile } = useLiveCustomerSessionSync({
+    serviceMode,
+    ssrSession: session,
+    initialConsents,
+    initialProfile: profile,
+    initialCapabilities: { voiceStatus, notificationPreferences: notificationPrefs },
+  });
+  const effectiveProfile = hydratedProfile !== undefined ? hydratedProfile : profile;
 
   return (
     <CustomerWorkspaceShell
       serviceMode={serviceMode}
-      session={session}
-      syntheticProfile={profile}
+      session={activeSession}
+      syntheticProfile={effectiveProfile}
+      initialConsents={initialConsents}
       notificationPrefs={notificationPrefs}
       voiceStatus={voiceStatus}
       syntheticActivity={syntheticActivity}
@@ -73,8 +86,9 @@ export function DashboardSummaryGrid({
       >
         <DashboardWidgetBoundary widgetTitle="Family Protection Hero">
           <CustomerHeroBanner
-            session={session}
-            syntheticProfile={profile}
+            session={activeSession}
+            sessionStatus={sessionStatus}
+            syntheticProfile={effectiveProfile}
             serviceMode={serviceMode}
             onOpenPreviewModal={() => setModalTopic("financial-health")}
           />
@@ -82,6 +96,7 @@ export function DashboardSummaryGrid({
 
         <DashboardWidgetBoundary widgetTitle="Protection Snapshot">
           <ProtectionSnapshotBar
+            serviceMode={serviceMode}
             latestRun={latestRun}
             onViewFullAnalysis={() => setModalTopic("financial-health")}
           />
@@ -98,6 +113,7 @@ export function DashboardSummaryGrid({
 
         <DashboardWidgetBoundary widgetTitle="Workspace Operations">
           <SecondaryWorkspaceRow
+            serviceMode={serviceMode}
             advisors={advisors}
             notificationPrefs={notificationPrefs}
             voiceStatus={voiceStatus}
@@ -110,7 +126,7 @@ export function DashboardSummaryGrid({
         topic={modalTopic}
         onClose={() => setModalTopic(null)}
         latestRun={latestRun}
-        syntheticProfile={profile}
+        syntheticProfile={effectiveProfile}
         products={products}
         recommendationRun={recommendationRun}
         policyAnalyses={policyAnalyses}

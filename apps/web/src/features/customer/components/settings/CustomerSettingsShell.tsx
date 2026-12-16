@@ -29,6 +29,7 @@ import {
   useCustomerWorkspaceStore,
   type WorkspaceCapabilities,
 } from "../../store/useCustomerWorkspaceStore";
+import { useLiveCustomerSessionSync } from "../../hooks/useLiveCustomerSessionSync";
 import { CustomerGlobalSearchModal } from "../CustomerGlobalSearchModal";
 import { SidebarLighthouseVisual } from "../SidebarLighthouseVisual";
 import { WorkspaceAmbientParticlesCanvas } from "../WorkspaceAmbientParticlesCanvas";
@@ -126,6 +127,11 @@ export function CustomerSettingsShell({
     return () => document.removeEventListener("keydown", handleKey);
   }, []);
 
+  const { activeSession } = useLiveCustomerSessionSync({
+    serviceMode,
+    ssrSession: session,
+  });
+
   const onboardingName = useOnboardingStore((s) => s.record.personal.fullName);
   const accountProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
   const accountOrigin = useCustomerWorkspaceStore((s) => s.accountProfileOrigin);
@@ -140,13 +146,17 @@ export function CustomerSettingsShell({
   }, [initialCapabilities, setCapabilities]);
 
   // Sync edited Account Settings name while still prioritizing live auth or session onboarding if known
-  const displayName = session?.fullName
-    ? session.fullName
-    : accountOrigin === "local_preview_edited"
-      ? accountProfile.fullName
-      : onboardingName.status === "known" && onboardingName.value
-        ? onboardingName.value
-        : accountProfile.fullName;
+  const displayName = activeSession?.fullName
+    ? activeSession.fullName
+    : activeSession?.email
+      ? activeSession.email.split("@")[0] || "Customer"
+      : accountOrigin === "local_preview_edited" || accountOrigin === "live_verified"
+        ? accountProfile.fullName
+        : onboardingName.status === "known" && onboardingName.value
+          ? onboardingName.value
+          : serviceMode === "live"
+            ? "Customer"
+            : accountProfile.fullName;
 
   const grantedCount = consents.filter((c) => c.granted).length;
   const activeNav =
@@ -491,7 +501,11 @@ export function CustomerSettingsShell({
 
               <StatusBadge tone="neutral" data-testid="settings-mode-badge">
                 <Info className="h-3 w-3 text-primary dark:text-accent" aria-hidden="true" />
-                <span>Local Preview ({serviceMode === "mock" ? "Mock Mode" : "Live"})</span>
+                <span>
+                  {serviceMode === "mock"
+                    ? "Local Preview (Mock Mode)"
+                    : "Live Mode · PostgreSQL RLS"}
+                </span>
               </StatusBadge>
 
               <div
@@ -560,7 +574,11 @@ export function CustomerSettingsShell({
                   Identity, Consent &amp; Privacy Settings)
                 </span>
               </span>
-              <span>WCAG 2.2 AA Target · No Live Backend Database or Audit Ledger Connected</span>
+              <span>
+                {serviceMode === "live"
+                  ? "WCAG 2.2 AA Target · Live PostgreSQL RLS & Audit Ledger Active"
+                  : "WCAG 2.2 AA Target · No Live Backend Database or Audit Ledger Connected"}
+              </span>
             </div>
           </footer>
         </div>

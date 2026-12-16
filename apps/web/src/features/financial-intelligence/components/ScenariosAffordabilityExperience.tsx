@@ -28,11 +28,20 @@ export function ScenariosAffordabilityExperience({
 }: ScenariosAffordabilityExperienceProps) {
   const { locale, m } = useAppMessages();
   const { draft, consents, consentGuard, gatedResults } =
-    useHydratedFinancialContext();
+    useHydratedFinancialContext(serviceMode);
 
   const assumptions = useFinancialIntelligenceStore((s) => s.assumptions);
   const scenariosFeedback = useFinancialIntelligenceStore(
     (s) => s.capabilityFeedback.scenarios,
+  );
+  const historyFeedback = useFinancialIntelligenceStore(
+    (s) => s.capabilityFeedback.history,
+  );
+  const loadCalculationHistory = useFinancialIntelligenceStore(
+    (s) => s.loadCalculationHistory,
+  );
+  const loadScenarioHistory = useFinancialIntelligenceStore(
+    (s) => s.loadScenarioHistory,
   );
   const runScenarioComparison = useFinancialIntelligenceStore(
     (s) => s.runScenarioComparison,
@@ -59,14 +68,34 @@ export function ScenariosAffordabilityExperience({
     [serviceMode],
   );
 
+  const customerAgeYears =
+    draft.reusedFromF4AndF2C.ageYears.status === "known"
+      ? draft.reusedFromF4AndF2C.ageYears.value ?? undefined
+      : undefined;
+  const baselineRequiredCoverInr = gatedResults.activeRun?.netRequiredCoverInr;
+  const baselineGapInr = gatedResults.activeRun?.protectionGapInr;
+
   useEffect(() => {
     if (!consentGuard.allowed) {
       return;
     }
-    if (!gatedResults.latestComparison && scenariosFeedback.status === "idle") {
+    if (serviceMode === "live" && !gatedResults.activeRun && historyFeedback.status === "idle") {
+      void loadCalculationHistory(consents, adapterOptions);
+      void loadScenarioHistory(consents, adapterOptions);
+      return;
+    }
+    if (
+      !gatedResults.latestComparison &&
+      scenariosFeedback.status === "idle" &&
+      (serviceMode === "mock" ||
+        (baselineRequiredCoverInr !== undefined && customerAgeYears !== undefined))
+    ) {
       void runScenarioComparison(
         {
           runId: gatedResults.activeRun?.runId,
+          baselineRequiredCoverInr,
+          baselineGapInr,
+          customerAgeYears,
           annualPremiumBudget: {
             value:
               budgetStatus === "known"
@@ -86,15 +115,22 @@ export function ScenariosAffordabilityExperience({
     }
   }, [
     consentGuard.allowed,
+    serviceMode,
+    gatedResults.activeRun,
     gatedResults.latestComparison,
-    gatedResults.activeRun?.runId,
+    historyFeedback.status,
     scenariosFeedback.status,
+    baselineRequiredCoverInr,
+    baselineGapInr,
+    customerAgeYears,
     budgetStatus,
     budgetValueInr,
     selectedTenures,
     assumptions.assumptionProfile,
     coverageFocus,
     consents,
+    loadCalculationHistory,
+    loadScenarioHistory,
     runScenarioComparison,
     adapterOptions,
   ]);
@@ -108,7 +144,16 @@ export function ScenariosAffordabilityExperience({
   };
 
   const handleCompare = async (request: ScenarioComparisonRequest) => {
-    await runScenarioComparison(request, consents, adapterOptions);
+    await runScenarioComparison(
+      {
+        ...request,
+        baselineRequiredCoverInr: request.baselineRequiredCoverInr ?? baselineRequiredCoverInr,
+        baselineGapInr: request.baselineGapInr ?? baselineGapInr,
+        customerAgeYears: request.customerAgeYears ?? customerAgeYears,
+      },
+      consents,
+      adapterOptions,
+    );
   };
 
   return (
@@ -205,6 +250,37 @@ export function ScenariosAffordabilityExperience({
             >
               Restore in Privacy Settings
             </Link>
+          </div>
+        </section>
+      ) : serviceMode === "live" &&
+        (baselineRequiredCoverInr === undefined || customerAgeYears === undefined) ? (
+        <section
+          data-testid="scenarios-missing-baseline-banner"
+          className="rounded-2xl border border-border-interactive/60 bg-card/95 p-5 text-xs sm:text-sm"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="font-semibold text-foreground">
+                Baseline Needs Analysis &amp; Entry Age Required
+              </p>
+              <p className="text-muted-foreground">
+                Scenario comparisons calculate against your actual protection gap and entry age — never hardcoded ₹1.50 Cr / age 34 assumptions. Complete Guided Onboarding and run Needs Analysis first.
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Link
+                href="/onboarding"
+                className="inline-flex h-9 items-center rounded-full border border-border-interactive bg-surface px-3.5 text-xs font-semibold text-foreground hover:bg-elevated"
+              >
+                Onboarding
+              </Link>
+              <Link
+                href="/needs-analysis"
+                className="inline-flex h-9 items-center rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
+              >
+                Run Needs Analysis
+              </Link>
+            </div>
           </div>
         </section>
       ) : null}

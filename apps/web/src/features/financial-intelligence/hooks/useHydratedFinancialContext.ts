@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useCustomerWorkspaceStore } from "@/features/customer/store/useCustomerWorkspaceStore";
 import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
+import { getServiceMode } from "@/services/service-provider";
 import {
   evaluateFinancialAnalysisConsent,
   hydrateCustomerEngineDraft,
@@ -17,7 +18,8 @@ import {
  * frozen F2-C consent/account preferences into Stage F3 experiences without
  * mutating upstream stores. Automatically purges cached outputs if consent is revoked.
  */
-export function useHydratedFinancialContext() {
+export function useHydratedFinancialContext(serviceMode?: "mock" | "live") {
+  const effectiveServiceMode = serviceMode ?? getServiceMode();
   const onboardingRecord = useOnboardingStore((s) => s.record);
   const accountProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
   const accountProfileOrigin = useCustomerWorkspaceStore(
@@ -66,6 +68,7 @@ export function useHydratedFinancialContext() {
         accountProfileOrigin,
         consents,
         supplementalInputs,
+        serviceMode: effectiveServiceMode,
       }),
     [
       onboardingRecord,
@@ -73,6 +76,7 @@ export function useHydratedFinancialContext() {
       accountProfileOrigin,
       consents,
       supplementalInputs,
+      effectiveServiceMode,
     ],
   );
 

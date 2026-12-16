@@ -50,7 +50,9 @@ describe("Stage F2-C Option C Customer Settings, Consent & Privacy Rights", () =
       /Informational Only/i,
     );
 
-    // Voice & WhatsApp switches remain capability-locked and disabled
+    // Voice & WhatsApp switches remain capability-locked and disabled, while Browser Voice AI availability is clear
+    expect(screen.getByText(/Unified Conversational AI & Browser Voice Explanations/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/PSTN Telephone Calling/i).length).toBeGreaterThan(0);
     const voiceSwitch = screen.getByTestId("consent-switch-voice_calling");
     const whatsappSwitch = screen.getByTestId("consent-switch-whatsapp_notifications");
     expect(voiceSwitch).toBeDisabled();

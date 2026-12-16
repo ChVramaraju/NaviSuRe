@@ -1,4 +1,5 @@
 import { apiFetchJson } from "@navisure/api-client";
+import { resolveConfiguredLiveApiBaseUrl } from "@/services/live-adapter";
 import { getServiceMode } from "@/services/service-provider";
 import type { ExtractionProvenanceRecord, SharedOnboardingRecord } from "../model/onboardingState";
 
@@ -52,7 +53,7 @@ export async function submitConfirmedOnboarding(
     };
   }
 
-  const baseUrl = (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  const baseUrl = resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
   if (!baseUrl) {
     return {
       ok: false,

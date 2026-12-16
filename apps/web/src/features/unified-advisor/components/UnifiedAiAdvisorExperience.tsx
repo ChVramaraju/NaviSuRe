@@ -17,27 +17,23 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { apiFetchJson } from "@navisure/api-client";
 import { useAppMessages } from "@/i18n/useAppMessages";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useUiStore } from "@/stores/ui-store";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { AssistantVoiceOrb } from "@/features/ai-assistant/components/AssistantVoiceOrb";
+import { MultilingualVoiceControls } from "@/features/ai-assistant/components/MultilingualVoiceControls";
+import { useMultilingualVoiceSession } from "@/features/ai-assistant/hooks/useMultilingualVoiceSession";
 import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import type {
   AssistantActionChip,
   AssistantConversationMessage,
-  MicrophonePermissionState,
-  VoiceOrbState,
 } from "@/features/ai-assistant/model/aiAssistantTypes";
-import {
-  detectVoiceCapabilities,
-  speechRecognitionAdapter,
-  speechSynthesisAdapter,
-  type SpeechCaptureSession,
-} from "@/features/ai-assistant/services/voiceServiceAdapters";
+import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
 import { useCustomerWorkspaceStore } from "@/features/customer/store/useCustomerWorkspaceStore";
 import { useFinancialIntelligenceStore } from "@/features/financial-intelligence/store/useFinancialIntelligenceStore";
 import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/DiscoveryHeroBanner";
@@ -108,13 +104,14 @@ export function UnifiedAiAdvisorExperience({
   const [includeFinancialInHandoff, setIncludeFinancialInHandoff] = useState(true);
   const [includeShortlistInHandoff, setIncludeShortlistInHandoff] = useState(true);
 
-  // Optional inline voice mic in composer
-  const [orbState, setOrbState] = useState<VoiceOrbState>("idle");
-  const [micPermission, setMicPermission] = useState<MicrophonePermissionState>("prompt");
-  const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
-  const captureRef = useRef<SpeechCaptureSession | null>(null);
+  // Voice preferences & streaming state
+  const voiceAutoSpeak = useUiStore((s) => s.voiceAutoSpeak);
   const streamTimerRef = useRef<number | null>(null);
   const abortedRef = useRef(false);
+  const backendConvIdByThreadRef = useRef<Record<string, string>>({});
+  const submitQueryRef = useRef<
+    ((rawText: string, mode: "text" | "voice", spokenLocale?: SupportedLocale) => Promise<void>) | null
+  >(null);
 
   const aiConsentGranted = Boolean(
     consents.find((c) => c.purpose === "ai_advisory")?.granted,
@@ -126,8 +123,26 @@ export function UnifiedAiAdvisorExperience({
     consents.find((c) => c.purpose === "insurance_suitability_matching")?.granted,
   );
 
+  const voiceSession = useMultilingualVoiceSession({
+    serviceMode,
+    locale,
+    consentGranted: aiConsentGranted,
+    autoSpeak: voiceAutoSpeak,
+    onTranscriptReady: async ({ transcript, detectedLocale }) => {
+      if (serviceMode === "live") {
+        if (transcript.trim().length >= 2) {
+          await submitQueryRef.current?.(transcript, "voice", detectedLocale);
+        }
+        return;
+      }
+      setInput(transcript);
+    },
+  });
+
   const effectiveFinancialRun = financialConsentGranted
-    ? financialRun ?? MOCK_CALCULATION_RUN
+    ? serviceMode === "live"
+      ? financialRun
+      : financialRun ?? MOCK_CALCULATION_RUN
     : null;
 
   const activeThread = useMemo(
@@ -145,8 +160,6 @@ export function UnifiedAiAdvisorExperience({
   useEffect(() => {
     return () => {
       if (streamTimerRef.current) window.clearTimeout(streamTimerRef.current);
-      captureRef.current?.stop();
-      speechSynthesisAdapter.stop();
     };
   }, []);
 
@@ -158,88 +171,94 @@ export function UnifiedAiAdvisorExperience({
     }
     setStreaming(false);
     setStreamedWordsPreview(null);
-    setOrbState("idle");
   };
 
-  const submitQuery = async (rawText: string, mode: "text" | "voice") => {
-    const trimmed = rawText.trim();
-    if (!trimmed || !aiConsentGranted || isStreaming) return;
+  const submitQuery = useCallback(
+    async (rawText: string, mode: "text" | "voice", spokenLocale?: SupportedLocale) => {
+      const trimmed = rawText.trim();
+      if (!trimmed || !aiConsentGranted || isStreaming) return;
 
-    setError(null);
-    setLastSubmittedQuestion(trimmed);
-    abortedRef.current = false;
-    setStreaming(true);
-    setOrbState("processing");
+      setError(null);
+      setLastSubmittedQuestion(trimmed);
+      abortedRef.current = false;
+      setStreaming(true);
 
-    const userMsg: AssistantConversationMessage = {
-      messageId: createUnifiedMessageId("u"),
-      role: "user",
-      content: trimmed,
-      createdAt: new Date().toISOString(),
-      inputMode: mode,
-      dataOrigin: serviceMode === "mock" ? "simulated_local_preview" : "live_verified_llm",
-    };
+      const userMsg: AssistantConversationMessage = {
+        messageId: createUnifiedMessageId("u"),
+        role: "user",
+        content: trimmed,
+        createdAt: new Date().toISOString(),
+        inputMode: mode,
+        dataOrigin: serviceMode === "mock" ? "simulated_local_preview" : "live_verified_llm",
+      };
 
-    if (serviceMode === "live") {
-      const liveUrl = getLiveApiBaseUrl();
-      if (!liveUrl) {
-        setStreaming(false);
-        setOrbState("idle");
-        setError(
-          "Live LangGraph Supervisor endpoint is unconfigured. Local simulation is disabled in live mode.",
-        );
+      if (serviceMode === "live") {
+        const liveUrl = getLiveApiBaseUrl();
+        if (!liveUrl) {
+          setStreaming(false);
+          setError(
+            "Live LangGraph Supervisor endpoint is unconfigured. Local simulation is disabled in live mode.",
+          );
+          return;
+        }
+        try {
+          const backendConvId =
+            backendConvIdByThreadRef.current[activeThread.threadId] ??
+            (/^[0-9a-f-]{36}$/i.test(activeThread.threadId)
+              ? activeThread.threadId
+              : undefined);
+          const activeLocale =
+            spokenLocale ?? voiceSession.activeVoiceLocale ?? useUiStore.getState().locale;
+          const turnRes = await submitLiveAdvisorTurn({
+            message: trimmed,
+            locale: useUiStore.getState().locale,
+            inputMode: mode,
+            autoDetectLanguage: true,
+            detectedSpeechLocale: spokenLocale ?? activeLocale,
+            scope: "customer_advisor",
+            conversationId: backendConvId,
+          });
+          if (turnRes.conversationId) {
+            backendConvIdByThreadRef.current[activeThread.threadId] = turnRes.conversationId;
+          }
+          if (turnRes.responseLocale) {
+            voiceSession.setActiveVoiceLocale(turnRes.responseLocale);
+          }
+          const liveReply: AssistantConversationMessage = {
+            messageId: createUnifiedMessageId("a"),
+            role: "assistant",
+            content: turnRes.assistantReply,
+            createdAt: new Date().toISOString(),
+            inputMode: mode,
+            responseLocale: turnRes.responseLocale,
+            dataOrigin: "live_verified_llm",
+            evidence: {
+              verdictLabel: turnRes.requiresHumanReview
+                ? "Unknown / Requires Review"
+                : "Supported",
+              verbatimQuotes: [],
+              aiExplanationNote: `Supervisor routed via ${turnRes.selectedSpecialist} (${turnRes.toolName} · ${turnRes.providerUsed}).`,
+              observationsOrConflicts: [],
+              missingOrUnsupported: [],
+            },
+          };
+          setStreamedWordsPreview(null);
+          setStreaming(false);
+          setInput("");
+          const shortTitle = trimmed.length > 34 ? `${trimmed.slice(0, 34)}…` : trimmed;
+          appendTurn(activeThread.threadId, userMsg, liveReply, shortTitle);
+          if (mode === "voice" || voiceAutoSpeak) {
+            void voiceSession.speakReply(
+              liveReply.content,
+              turnRes.responseLocale ?? activeLocale,
+            );
+          }
+        } catch (err) {
+          setStreaming(false);
+          setError(err instanceof Error ? err.message : "Live AI advisor turn failed.");
+        }
         return;
       }
-      try {
-        const backendConvId = /^[0-9a-f-]{36}$/i.test(activeThread.threadId)
-          ? activeThread.threadId
-          : undefined;
-        const turnRes = await apiFetchJson<{
-          conversation_id: string;
-          selected_specialist: string;
-          tool_name: string;
-          provider_used: string;
-          requires_human_review: boolean;
-          assistant_reply: string;
-        }>({ baseUrl: liveUrl }, "/api/v1/ai/advisor/turn", {
-          method: "POST",
-          body: JSON.stringify({
-            message: trimmed,
-            locale,
-            scope: "customer_advisor",
-            conversation_id: backendConvId,
-          }),
-        });
-        const liveReply: AssistantConversationMessage = {
-          messageId: createUnifiedMessageId("a"),
-          role: "assistant",
-          content: turnRes.assistant_reply,
-          createdAt: new Date().toISOString(),
-          inputMode: mode,
-          dataOrigin: "live_verified_llm",
-          evidence: {
-            verdictLabel: turnRes.requires_human_review
-              ? "Unknown / Requires Review"
-              : "Supported",
-            verbatimQuotes: [],
-            aiExplanationNote: `Supervisor routed via ${turnRes.selected_specialist} (${turnRes.tool_name} · ${turnRes.provider_used}).`,
-            observationsOrConflicts: [],
-            missingOrUnsupported: [],
-          },
-        };
-        setStreamedWordsPreview(null);
-        setStreaming(false);
-        setInput("");
-        setOrbState("idle");
-        const shortTitle = trimmed.length > 34 ? `${trimmed.slice(0, 34)}…` : trimmed;
-        appendTurn(activeThread.threadId, userMsg, liveReply, shortTitle);
-      } catch (err) {
-        setStreaming(false);
-        setOrbState("idle");
-        setError(err instanceof Error ? err.message : "Live AI advisor turn failed.");
-      }
-      return;
-    }
 
     const reply = generateUnifiedSupervisorReply({
       question: trimmed,
@@ -268,10 +287,36 @@ export function UnifiedAiAdvisorExperience({
     setStreamedWordsPreview(null);
     setStreaming(false);
     setInput("");
-    setOrbState("idle");
     const shortTitle = trimmed.length > 34 ? `${trimmed.slice(0, 34)}…` : trimmed;
     appendTurn(activeThread.threadId, userMsg, reply, shortTitle);
-  };
+    if (mode === "voice") {
+      void voiceSession.speakReply(reply.content, locale);
+    }
+  },
+    [
+      activeThread.threadId,
+      aiConsentGranted,
+      appendTurn,
+      context,
+      effectiveFinancialRun,
+      financialConsentGranted,
+      gatedDiscovery.run,
+      isStreaming,
+      locale,
+      products,
+      serviceMode,
+      setError,
+      setStreaming,
+      shortlistedProductIds,
+      suitabilityConsentGranted,
+      voiceAutoSpeak,
+      voiceSession,
+    ],
+  );
+
+  useEffect(() => {
+    submitQueryRef.current = submitQuery;
+  }, [submitQuery]);
 
   const handleActionChip = (action: AssistantActionChip) => {
     if (action.actionId === "ua-act-privacy") {
@@ -308,51 +353,13 @@ export function UnifiedAiAdvisorExperience({
   };
 
   const handleVoiceMicPress = () => {
-    setVoiceStatusMsg(null);
-    if (!aiConsentGranted) {
-      setVoiceStatusMsg("Enable AI Advisory consent first to use voice questions.");
-      return;
-    }
-    if (orbState === "listening") {
-      captureRef.current?.stop();
-      setOrbState("idle");
-      return;
-    }
-    if (serviceMode === "live" || !detectVoiceCapabilities().speechRecognitionSupported) {
-      setOrbState("unavailable");
-      setMicPermission("unsupported");
-      setVoiceStatusMsg(
-        "Browser Web Speech microphone is unavailable here. Use the text composer below or open Voice AI Sessions (/voice).",
-      );
-      return;
-    }
-
-    setOrbState("listening");
-    captureRef.current = speechRecognitionAdapter.startCapture({
-      onTranscript: (text, isFinal) => {
-        setMicPermission("granted");
-        setInput(text);
-        if (isFinal) {
-          setOrbState("idle");
-        }
-      },
-      onError: (code, msg) => {
-        setVoiceStatusMsg(msg);
-        if (code === "not-allowed") {
-          setMicPermission("denied");
-          setOrbState("unavailable");
-        } else {
-          setOrbState("interrupted");
-        }
-      },
-      onEnd: () => setOrbState((c) => (c === "listening" ? "idle" : c)),
-    });
+    void voiceSession.toggleListening();
   };
 
   const handleConfirmAdvisorHandoff = () => {
     const gapText =
       includeFinancialInHandoff && effectiveFinancialRun
-        ? `Estimated Gap ${formatDiscoveryCompactInr(effectiveFinancialRun.protectionGapInr)} (Synthetic Fixture). `
+        ? `Estimated Gap ${formatDiscoveryCompactInr(effectiveFinancialRun.protectionGapInr)} (${serviceMode === "live" ? "Live Engine" : "Synthetic Fixture"}). `
         : "Customer declined sharing financial snapshot details. ";
     const shortlistText =
       includeShortlistInHandoff && shortlistedProductIds.length > 0
@@ -470,7 +477,12 @@ export function UnifiedAiAdvisorExperience({
       >
         <span className="font-semibold text-foreground">Active Context:</span>
         <StatusBadge tone="neutral">
-          Onboarding {addressedCount > 0 ? `${addressedCount}/${totalFields}` : "Synthetic Baseline"}
+          Onboarding{" "}
+          {addressedCount > 0
+            ? `${addressedCount}/${totalFields}`
+            : serviceMode === "live"
+              ? "In Progress"
+              : "Synthetic Baseline"}
         </StatusBadge>
         <StatusBadge tone={financialConsentGranted ? "success" : "warning"}>
           {financialConsentGranted && effectiveFinancialRun
@@ -479,7 +491,7 @@ export function UnifiedAiAdvisorExperience({
         </StatusBadge>
         <StatusBadge tone={suitabilityConsentGranted ? "success" : "warning"}>
           {suitabilityConsentGranted
-            ? `Suitability Active (${products.length} Demo Plans)`
+            ? `Suitability Active (${products.length} ${serviceMode === "live" ? "Catalog Plans" : "Demo Plans"})`
             : "Suitability Paused"}
         </StatusBadge>
         <StatusBadge tone="neutral">Shortlist: {shortlistedProductIds.length}/4</StatusBadge>
@@ -738,9 +750,30 @@ export function UnifiedAiAdvisorExperience({
               </div>
             ) : null}
 
-            {voiceStatusMsg ? (
-              <p className="text-[11px] text-[var(--nsr-warning-text)]">
-                {voiceStatusMsg} ({micPermission})
+            <MultilingualVoiceControls
+              serviceMode={serviceMode}
+              locale={locale}
+              activeVoiceLocale={voiceSession.activeVoiceLocale}
+              orbState={isStreaming ? "generating" : voiceSession.orbState}
+              micLevel={voiceSession.micLevel}
+              isSpeaking={voiceSession.isSpeaking}
+              canReplay={voiceSession.canReplay}
+              detectedLocaleNotice={voiceSession.detectedLocaleNotice}
+              lastProviderMeta={voiceSession.lastProviderMeta}
+              testIdPrefix="unified-ai"
+              onInterrupt={voiceSession.interruptSpeaking}
+              onReplay={() => void voiceSession.replayLastReply()}
+              onAcceptLocaleSwitch={voiceSession.acceptDetectedLocaleSwitch}
+              onDismissLocaleSwitch={voiceSession.dismissDetectedLocaleSwitch}
+            />
+
+            {voiceSession.errorMessage ? (
+              <p
+                role="status"
+                data-testid="unified-ai-voice-error"
+                className="text-[11px] text-[var(--nsr-warning-text)]"
+              >
+                {voiceSession.errorMessage}
               </p>
             ) : null}
 
@@ -753,7 +786,7 @@ export function UnifiedAiAdvisorExperience({
               className="flex flex-wrap items-center gap-2.5"
             >
               <AssistantVoiceOrb
-                orbState={orbState}
+                orbState={isStreaming ? "generating" : voiceSession.orbState}
                 personaTitle="Unified NaviSuRe AI"
                 onPress={handleVoiceMicPress}
                 compact

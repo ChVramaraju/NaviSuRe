@@ -12,13 +12,16 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConversationalAssistantPanel } from "@/features/ai-assistant/components/ConversationalAssistantPanel";
 import type { AssistantActionChip } from "@/features/ai-assistant/model/aiAssistantTypes";
 import { generateNaviSuReAiReply } from "@/features/ai-assistant/services/navisureAiEngine";
+import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
+import { getNaviSureService } from "@/services/service-provider";
 import { useHydratedDiscoveryContext } from "../hooks/useHydratedDiscoveryContext";
 import { RECOMMENDATION_CHALLENGE_CATEGORIES } from "../model/insuranceDiscoverySchemas";
 import type {
@@ -48,7 +51,23 @@ export function RecommendationsExperience({
   hasLiveAuthSession = false,
 }: RecommendationsExperienceProps) {
   const { locale, m } = useAppMessages();
-  const isAuthenticatedSession = serviceMode === "mock" ? true : hasLiveAuthSession;
+  const [clientAuthActive, setClientAuthActive] = useState(hasLiveAuthSession);
+
+  useEffect(() => {
+    if (serviceMode !== "live" || hasLiveAuthSession) return;
+    let active = true;
+    getNaviSureService()
+      .getCurrentSession()
+      .then((s) => {
+        if (active && s) setClientAuthActive(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [serviceMode, hasLiveAuthSession]);
+
+  const isAuthenticatedSession = serviceMode === "mock" ? true : hasLiveAuthSession || clientAuthActive;
 
   const {
     consents,
@@ -58,15 +77,18 @@ export function RecommendationsExperience({
   } = useHydratedDiscoveryContext({
     isAuthenticatedSession,
     forceAuthenticatedCustomer: true,
+    serviceMode,
   });
 
   const router = useRouter();
   const {
     products,
+    insurers,
     shortlistedProductIds,
     qaThreadsByProductId,
     challengeReceipts,
     capabilityFeedback,
+    loadCatalog,
     toggleShortlistProduct,
     runSuitabilityEvaluation,
     askProductQuestion,
@@ -114,13 +136,21 @@ export function RecommendationsExperience({
   }, [context, mockOutcomeMode, serviceMode]);
 
   useEffect(() => {
+    if (serviceMode === "live" && capabilityFeedback.catalog.status === "idle") {
+      void loadCatalog(adapterOptions);
+      return;
+    }
     if (!consentGuards.personalizedRecommendationsAllowed) return;
+    if (serviceMode === "live" && capabilityFeedback.catalog.status === "loading") return;
     void runSuitabilityEvaluation({
       context: effectiveContext,
       consents,
       options: adapterOptions,
     });
   }, [
+    serviceMode,
+    capabilityFeedback.catalog.status,
+    loadCatalog,
     consentGuards.personalizedRecommendationsAllowed,
     effectiveContext,
     consents,
@@ -159,17 +189,49 @@ export function RecommendationsExperience({
     }
   };
 
-  const handleNaviSuReAiTurn = async (question: string, inputMode: "text" | "voice") => {
+  const liveConvIdRef = useRef<string | null>(null);
+
+  const handleNaviSuReAiTurn = async (
+    question: string,
+    inputMode: "text" | "voice",
+    spokenLocale?: SupportedLocale,
+  ) => {
     if (serviceMode !== "mock") {
-      return {
-        messageId: `live-navisure-${Date.now()}`,
-        role: "assistant" as const,
-        content:
-          "Live NaviSuRe AI is unavailable until the Stage 4 backend advisory endpoint connects. Mock simulation is disabled in live mode.",
-        inputMode,
-        createdAt: new Date().toISOString(),
-        dataOrigin: "live_verified_llm" as const,
-      };
+      try {
+        const res = await submitLiveAdvisorTurn({
+          message: question,
+          locale,
+          inputMode,
+          autoDetectLanguage: true,
+          detectedSpeechLocale: spokenLocale,
+          scope: "customer_advisor",
+          conversationId: liveConvIdRef.current,
+        });
+        if (res.conversationId) {
+          liveConvIdRef.current = res.conversationId;
+        }
+        return {
+          messageId: res.checkpointId || `live-navisure-${Date.now()}`,
+          role: "assistant" as const,
+          content: res.assistantReply || "No response received from NaviSuRe AI.",
+          inputMode,
+          responseLocale: res.responseLocale,
+          createdAt: new Date().toISOString(),
+          dataOrigin: "live_verified_llm" as const,
+        };
+      } catch (err) {
+        return {
+          messageId: `live-navisure-err-${Date.now()}`,
+          role: "assistant" as const,
+          content:
+            err instanceof Error
+              ? err.message
+              : "Unable to reach NaviSuRe live AI advisor. Ensure `ai_advisory` consent is granted.",
+          inputMode,
+          createdAt: new Date().toISOString(),
+          dataOrigin: "live_verified_llm" as const,
+        };
+      }
     }
 
     return generateNaviSuReAiReply({
@@ -244,7 +306,19 @@ export function RecommendationsExperience({
               href="/products"
               className="inline-flex items-center gap-2 rounded-xl border border-border-interactive bg-card/90 px-4 py-2 text-xs font-semibold text-foreground hover:bg-card"
             >
-              <span>Inspect All 14 Catalogue Plans</span>
+              <span>
+                {serviceMode === "live"
+                  ? (() => {
+                      const stagedCount = insurers.reduce(
+                        (sum, ins) => sum + (ins.underReviewProductCount ?? 0),
+                        0,
+                      );
+                      return products.length === 0 && stagedCount > 0
+                        ? `Inspect Live Catalogue (0 Live · ${stagedCount} Under Review)`
+                        : `Inspect Live Catalogue (${products.length})`;
+                    })()
+                  : "Inspect All 14 Catalogue Plans"}
+              </span>
             </Link>
             <Link
               href="/compare"
@@ -569,6 +643,7 @@ export function RecommendationsExperience({
                     candidate={candidate}
                     isPrimaryRecommendation={index === 0}
                     aiAdvisoryGranted={consentGuards.aiExplanationsAndQaAllowed}
+                    serviceMode={serviceMode}
                     qaTurns={qaThreadsByProductId[candidate.product.productId] ?? []}
                     isShortlisted={shortlistedProductIds.includes(candidate.product.productId)}
                     shortlistCount={shortlistedProductIds.length}

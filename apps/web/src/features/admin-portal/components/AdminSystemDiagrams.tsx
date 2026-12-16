@@ -170,7 +170,7 @@ export function IngestionPipelineDiagram({ jobs }: { jobs: AdminIngestionJobItem
     "1. Authorized Fetch",
     "2. File Validation",
     "3. PyMuPDF / OCR",
-    "4. LayoutLMv3 Sections",
+    "4. LayoutLM-QA Sections",
     "5. Chunk + Provenance",
     "6. MiniLM Embeddings",
     "7. BGE Rerank Ready",
@@ -179,6 +179,7 @@ export function IngestionPipelineDiagram({ jobs }: { jobs: AdminIngestionJobItem
   const requiresReviewCount = jobs.filter(
     (j) => j.pipelineStage === "requires_review" || j.pipelineStage === "failed",
   ).length;
+  const hasLiveJobs = jobs.some((j) => j.dataOrigin === "live_verified");
 
   return (
     <section
@@ -190,7 +191,8 @@ export function IngestionPipelineDiagram({ jobs }: { jobs: AdminIngestionJobItem
           8-Stage Document Intelligence & OCR Provenance Pipeline
         </p>
         <span className="text-[11px] text-amber-800 dark:text-amber-200">
-          {requiresReviewCount} job(s) flagged for review / Stage 4 worker offline
+          {requiresReviewCount} job(s) awaiting review ·{" "}
+          {hasLiveJobs ? "Live Olostep + DocIntel Active" : "Local Preview Fixture Mode"}
         </span>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
@@ -202,7 +204,13 @@ export function IngestionPipelineDiagram({ jobs }: { jobs: AdminIngestionJobItem
             <span className="font-semibold text-foreground">{step}</span>
             <div className="mt-2 flex items-center justify-between">
               <span className="text-[10px] text-muted-foreground">
-                {i < 2 ? "Preview Sim" : "Stage 4 Worker"}
+                {hasLiveJobs
+                  ? i < 2
+                    ? "Olostep Live"
+                    : "DocIntel Active"
+                  : i < 2
+                    ? "Preview Sim"
+                    : "Stage 4 Worker"}
               </span>
               <span
                 className={cn(
@@ -248,7 +256,12 @@ export function SystemTopologyStatusMap({
           >
             <div className="flex items-start justify-between gap-2">
               <p className="text-xs font-semibold text-foreground">{svc.name}</p>
-              {svc.readinessState === "not_connected" ? (
+              {svc.readinessState === "verified_live" ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  Verified Live
+                </span>
+              ) : svc.readinessState === "not_connected" ? (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-800 dark:text-rose-200">
                   <ShieldAlert className="h-3 w-3" aria-hidden="true" />
                   Not Connected

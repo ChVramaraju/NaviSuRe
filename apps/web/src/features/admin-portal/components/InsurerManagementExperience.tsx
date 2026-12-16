@@ -13,10 +13,19 @@ import {
 export function InsurerManagementExperience() {
   const [modalRequest, setModalRequest] = useState<AdminHighRiskModalRequest | null>(null);
   const personaMode = useAdminPortalStore((s) => s.personaMode);
+  const liveSessionRole = useAdminPortalStore((s) => s.liveSessionRole);
+  const liveActorId = useAdminPortalStore((s) => s.liveActorId);
+  const liveActorName = useAdminPortalStore((s) => s.liveActorName);
   const insurers = useAdminPortalStore((s) => s.insurers);
   const toggleInsurerHold = useAdminPortalStore((s) => s.toggleInsurerHold);
 
-  const access = resolveAdminPortalAccess({ serviceMode: getServiceMode(), personaMode });
+  const access = resolveAdminPortalAccess({
+    serviceMode: getServiceMode(),
+    personaMode,
+    liveSessionRole,
+    liveActorId,
+    liveActorName,
+  });
   const isAdmin = access.allowed && access.role === "admin";
 
   return (
@@ -47,9 +56,11 @@ export function InsurerManagementExperience() {
                   <span>{ins.displayName}</span>
                 </p>
                 <span className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
-                  {ins.category === "india_readiness_slot"
-                    ? "India Readiness Slot (Stage 4)"
-                    : "Synthetic Demo Fixture"}
+                  {ins.category === "official_indian_insurer"
+                    ? "Official Indian Life Insurer"
+                    : ins.category === "india_readiness_slot"
+                      ? "India Readiness Slot"
+                      : "Synthetic Demo Fixture"}
                 </span>
               </div>
               <p className="text-xs text-primary dark:text-accent">{ins.regulatoryRef}</p>

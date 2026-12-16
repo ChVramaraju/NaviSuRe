@@ -1,5 +1,6 @@
 import { ApiClientError, apiFetchJson } from "@navisure/api-client";
 import type { ConsentRecord } from "@navisure/shared-types";
+import { resolveConfiguredLiveApiBaseUrl } from "@/services/live-adapter";
 import { getServiceMode } from "@/services/service-provider";
 import {
   buildMockRecommendationQaTurn,
@@ -7,8 +8,10 @@ import {
   evaluateDiscoveryConsentGuards,
   buildComparisonMatrix,
 } from "../model/evaluateDiscoveryEligibility";
+import { sanitizeDiscoveryList } from "../utils/formatDiscoveryDisplay";
 import {
   liveCatalogResponseSchema,
+  liveInsurerDirectoryResponseSchema,
   livePlanQaResponseSchema,
   liveRecommendationRunSchema,
   productDetailQuerySchema,
@@ -25,7 +28,35 @@ import type {
   RecommendationChallengeReceipt,
   RecommendationQaTurn,
 } from "../model/insuranceDiscoveryTypes";
-import { getEnrichedSyntheticCatalog } from "../model/syntheticCatalogOverlay";
+import {
+  getEnrichedSyntheticCatalog,
+  INDIA_LICENSED_INSURER_READINESS_SLOTS,
+} from "../model/syntheticCatalogOverlay";
+
+export interface LiveInsurerDirectoryItem {
+  insurerId: string;
+  displayName: string;
+  legalName?: string | null;
+  brandName?: string | null;
+  shortCode?: string | null;
+  category: string;
+  regulatoryRef: string;
+  readinessState: string;
+  maintenanceHold: boolean;
+  supportedCategories: string[];
+  freshnessNote?: string | null;
+  websiteUrl?: string | null;
+  companyDescription?: string | null;
+  customerServiceSummary?: string | null;
+  contactDetails?: Record<string, unknown> | null;
+  sourceUrls: string[];
+  verifiedAt?: string | null;
+  lastCheckedAt?: string | null;
+  isSyntheticFixture: boolean;
+  dataOrigin: "live_verified" | "synthetic_demo" | "mock_adapter";
+  publishedProductCount: number;
+  underReviewProductCount: number;
+}
 
 export interface DiscoveryAdapterOptions {
   serviceMode?: "mock" | "live";
@@ -47,7 +78,7 @@ export type DiscoveryAdapterResult<T> =
     };
 
 function resolveBaseUrl(options?: DiscoveryAdapterOptions): string {
-  return (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  return resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
 }
 
 function formatLiveError(err: unknown, contextLabel: string): DiscoveryAdapterResult<never> {
@@ -115,18 +146,33 @@ export const catalogService = {
           maxSumAssuredInr: product.maxSumAssuredInr,
           minTenureYears: product.minTenureYears,
           maxTenureYears: product.maxTenureYears,
-          indicativeAnnualPremiumInr: product.indicativeAnnualPremiumInr ?? 0,
+          indicativeAnnualPremiumInr: product.indicativeAnnualPremiumInr ?? null,
           claimSettlementRatioPercent: null,
           solvencyRatioNote: null,
-          waitingPeriodSummary: "See verified policy wording citation.",
-          riderOptionsSummary: "See verified policy brochure.",
-          surrenderOrPaidUpNote: null,
-          suitabilityTagline: product.productName,
-          recommendedCustomerFitNote: "Evaluated via verified live product catalog.",
+          waitingPeriodSummary:
+            product.conditionsSummary ??
+            product.gracePeriodSummary ??
+            "See verified policy wording citation.",
+          riderOptionsSummary:
+            product.riderEligibilitySummary ??
+            (product.ridersAvailable?.length
+              ? product.ridersAvailable.map((r) => r.name).join(", ")
+              : "See verified policy brochure."),
+          surrenderOrPaidUpNote: product.surrenderProvisions ?? null,
+          suitabilityTagline:
+            product.productType ??
+            product.deathBenefitSummary ??
+            product.productName,
+          recommendedCustomerFitNote: product.uin
+            ? `UIN ${product.uin} · Evaluated via verified live Indian insurance catalog.`
+            : "Evaluated via verified live product catalog.",
           exclusionsToNote: product.keyExclusions,
           uncertaintyNotices: product.limitations,
-          ruleAssumptions: [],
-          missingVerificationFields: [],
+          ruleAssumptions: product.premiumNotes ? [product.premiumNotes] : [],
+          missingVerificationFields:
+            product.indicativeAnnualPremiumInr == null
+              ? ["Indicative Annual Premium (Verified Insurer Quote API required)"]
+              : [],
         },
       }));
       return {
@@ -137,6 +183,59 @@ export const catalogService = {
       };
     } catch (err) {
       return formatLiveError(err, "Live product catalog fetch");
+    }
+  },
+
+  async listInsurers(
+    options?: DiscoveryAdapterOptions,
+  ): Promise<DiscoveryAdapterResult<LiveInsurerDirectoryItem[]>> {
+    const mode = options?.serviceMode ?? getServiceMode();
+    if (mode === "mock") {
+      return {
+        ok: true,
+        mode: "local_preview_only",
+        data: INDIA_LICENSED_INSURER_READINESS_SLOTS.map((slot) => ({
+          insurerId: slot.insurerId,
+          displayName: slot.officialName,
+          legalName: slot.officialName,
+          brandName: slot.shortCode,
+          shortCode: slot.shortCode,
+          category: "india_readiness_slot",
+          regulatoryRef: `IRDAI Reg #${slot.irdaiRegNumber}`,
+          readinessState: "pending_stage_4_partner_agreement",
+          maintenanceHold: false,
+          supportedCategories: ["pure_term"],
+          freshnessNote: slot.readinessNote,
+          websiteUrl: null,
+          companyDescription: slot.readinessNote,
+          sourceUrls: [],
+          isSyntheticFixture: true,
+          dataOrigin: "synthetic_demo",
+          publishedProductCount: 0,
+          underReviewProductCount: 0,
+        })),
+        message: "Synthetic Indian insurer readiness slots (Local Preview).",
+      };
+    }
+
+    const baseUrl = resolveBaseUrl(options);
+    if (!baseUrl) {
+      return { ok: false, mode: "failed", message: "Live insurers endpoint unconfigured." };
+    }
+    try {
+      const payload = await apiFetchJson<unknown>({ baseUrl }, "/api/v1/insurers", { method: "GET" });
+      const parsed = liveInsurerDirectoryResponseSchema.safeParse(payload);
+      if (!parsed.success) {
+        return { ok: false, mode: "validation_error", message: "Live insurer directory validation failed." };
+      }
+      return {
+        ok: true,
+        mode: "live_verified",
+        data: parsed.data.insurers,
+        message: `Loaded ${parsed.data.insurers.length} live insurer profiles.`,
+      };
+    } catch (err) {
+      return formatLiveError(err, "Live insurer directory fetch");
     }
   },
 
@@ -267,17 +366,17 @@ export const recommendationService = {
     }
 
     try {
+      const requiredCover = context.needsApproachCoverInr ?? context.targetCoverGapInr;
       const payload = await apiFetchJson<unknown>(
         { baseUrl },
         "/api/v1/recommendations/evaluate",
         {
           method: "POST",
           body: JSON.stringify({
-            age_years: context.customerAge ?? 34,
-            annual_income_inr: String(context.annualIncomeInr ?? 1500000),
-            required_cover_inr: String(
-              context.needsApproachCoverInr ?? context.targetCoverGapInr ?? 15000000,
-            ),
+            age_years: context.customerAge,
+            annual_income_inr:
+              context.annualIncomeInr !== null ? String(context.annualIncomeInr) : null,
+            required_cover_inr: requiredCover !== null ? String(requiredCover) : null,
             annual_budget_inr:
               context.statedAnnualBudgetInr !== null &&
               context.statedAnnualBudgetInr !== undefined
@@ -294,6 +393,9 @@ export const recommendationService = {
         const cands = Array.isArray(raw.ranked_candidates)
           ? (raw.ranked_candidates as Array<Record<string, unknown>>)
           : [];
+        const rawFilters = Array.isArray(raw.hard_filter_results)
+          ? (raw.hard_filter_results as Array<Record<string, unknown>>)
+          : [];
         return {
           runId: String(raw.run_id ?? raw.run_code ?? "live-rec"),
           evaluationMode: "authenticated_customer",
@@ -301,13 +403,25 @@ export const recommendationService = {
           missingInformationReasons: Array.isArray(raw.missing_information_reasons)
             ? raw.missing_information_reasons
             : [],
-          engineVersion: "navisure-rec-rules-2026.1",
+          engineVersion: String(raw.engine_version ?? "navisure-rec-rules-2026.1"),
           computedBy: "python_deterministic_engine",
           aiExplanationSource: guards.aiAdvisoryGranted ? "live_verified_llm" : "paused",
           dataOrigin: "live_verified",
           createdAt: new Date().toISOString(),
           underwritingCaveat: "Subject to Insurer Medical & Financial Underwriting",
-          hardFilterAudit: [],
+          hardFilterAudit: rawFilters.map((hf) => ({
+            productId: String(hf.product_code ?? ""),
+            productName: String(hf.product_name ?? hf.product_code ?? "Verified Plan"),
+            eligible: Boolean(hf.eligible),
+            suitable: Boolean(hf.suitable),
+            verdict:
+              Boolean(hf.eligible) && Boolean(hf.suitable)
+                ? ("eligible_and_suitable" as const)
+                : ("filtered_out" as const),
+            reasons: Array.isArray(hf.reasons) ? (hf.reasons as string[]) : [],
+            unverifiedAssumptions: [],
+            evaluatedRules: [],
+          })),
           recommendations: cands
             .map((c, idx) => {
               const matchedProd = products.find(
@@ -319,11 +433,17 @@ export const recommendationService = {
                 rank: Number(c.rank_position ?? idx + 1),
                 compositeFitScore: Math.max(60, 95 - idx * 5),
                 suitabilitySummary: String(c.suitability_summary ?? "Passed deterministic rules."),
-                whyRecommended: Array.isArray(c.why_recommended) ? c.why_recommended : [],
-                exclusionsToNote: Array.isArray(c.exclusions_to_note) ? c.exclusions_to_note : [],
-                uncertaintyNotices: Array.isArray(c.uncertainty_notices)
-                  ? c.uncertainty_notices
-                  : [],
+                whyRecommended: sanitizeDiscoveryList(
+                  Array.isArray(c.why_recommended) ? c.why_recommended.map(String) : [],
+                ),
+                exclusionsToNote: sanitizeDiscoveryList(
+                  Array.isArray(c.exclusions_to_note) ? c.exclusions_to_note.map(String) : [],
+                ),
+                uncertaintyNotices: sanitizeDiscoveryList(
+                  Array.isArray(c.uncertainty_notices)
+                    ? c.uncertainty_notices.map(String)
+                    : [],
+                ),
                 tradeOffSummary: String(c.suitability_summary ?? "Deterministic suitability fit."),
                 aiPlainLanguageNarrative: null,
                 aiNarrativeOrigin: guards.aiAdvisoryGranted
@@ -334,7 +454,16 @@ export const recommendationService = {
               };
             })
             .filter(Boolean),
-          nonRecommendedSummary: [],
+          nonRecommendedSummary: rawFilters
+            .filter((hf) => !(Boolean(hf.eligible) && Boolean(hf.suitable)))
+            .map((hf) => ({
+              productId: String(hf.product_code ?? ""),
+              productName: String(hf.product_name ?? hf.product_code ?? "Filtered Plan"),
+              reason:
+                Array.isArray(hf.reasons) && hf.reasons.length > 0
+                  ? String(hf.reasons[0])
+                  : "Filtered out by deterministic suitability rules.",
+            })),
         };
       })();
       const parsed = liveRecommendationRunSchema.safeParse(adapted);
@@ -350,33 +479,38 @@ export const recommendationService = {
       const hydratedRun: EvaluationDisplayRun = {
         ...parsed.data,
         isLocalPreviewSimulation: false,
-        recommendations: parsed.data.recommendations.map((rec) => ({
-          ...rec,
-          product: {
-            ...rec.product,
-            overlay: {
-              productId: rec.product.productId,
-              minEntryAge: rec.product.minEntryAge,
-              maxEntryAge: rec.product.maxEntryAge,
-              minSumAssuredInr: rec.product.minSumAssuredInr,
-              maxSumAssuredInr: rec.product.maxSumAssuredInr,
-              minTenureYears: rec.product.minTenureYears,
-              maxTenureYears: rec.product.maxTenureYears,
-              indicativeAnnualPremiumInr: rec.product.indicativeAnnualPremiumInr ?? 0,
-              claimSettlementRatioPercent: null,
-              solvencyRatioNote: null,
-              waitingPeriodSummary: "See verified brochure.",
-              riderOptionsSummary: "See verified brochure.",
-              surrenderOrPaidUpNote: null,
-              suitabilityTagline: rec.suitabilitySummary,
-              recommendedCustomerFitNote: rec.whyRecommended[0] ?? rec.suitabilitySummary,
-              exclusionsToNote: rec.exclusionsToNote,
-              uncertaintyNotices: rec.uncertaintyNotices,
-              ruleAssumptions: [],
-              missingVerificationFields: [],
+        recommendations: parsed.data.recommendations.map((rec) => {
+          const origOverlay = products.find((p) => p.productId === rec.product.productId)?.overlay;
+          return {
+            ...rec,
+            product: {
+              ...rec.product,
+              overlay: {
+                ...(origOverlay ?? {
+                  productId: rec.product.productId,
+                  minEntryAge: rec.product.minEntryAge,
+                  maxEntryAge: rec.product.maxEntryAge,
+                  minSumAssuredInr: rec.product.minSumAssuredInr,
+                  maxSumAssuredInr: rec.product.maxSumAssuredInr,
+                  minTenureYears: rec.product.minTenureYears,
+                  maxTenureYears: rec.product.maxTenureYears,
+                  claimSettlementRatioPercent: null,
+                  solvencyRatioNote: null,
+                  waitingPeriodSummary: "See verified brochure.",
+                  riderOptionsSummary: "See verified brochure.",
+                  surrenderOrPaidUpNote: null,
+                  ruleAssumptions: [],
+                  missingVerificationFields: [],
+                }),
+                indicativeAnnualPremiumInr: rec.product.indicativeAnnualPremiumInr ?? null,
+                suitabilityTagline: rec.suitabilitySummary,
+                recommendedCustomerFitNote: rec.whyRecommended[0] ?? rec.suitabilitySummary,
+                exclusionsToNote: rec.exclusionsToNote,
+                uncertaintyNotices: rec.uncertaintyNotices,
+              },
             },
-          },
-        })),
+          };
+        }),
       };
 
       return {

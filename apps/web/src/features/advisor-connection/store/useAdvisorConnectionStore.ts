@@ -1,9 +1,11 @@
 "use client";
 
-import { ApiConflictError } from "@navisure/api-client";
+import { ApiConflictError, apiFetchJson } from "@navisure/api-client";
 import { create } from "zustand";
 import type { AvailabilitySlot } from "@navisure/shared-types";
 import { useNotificationStore } from "@/features/notifications/store/useNotificationStore";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
+import { getServiceMode } from "@/services/service-provider";
 import type {
   AdvisorConnectionStatus,
   AdvisorDirectoryFilterState,
@@ -32,6 +34,7 @@ interface AdvisorConnectionState {
 
   setFilters: (patch: Partial<AdvisorDirectoryFilterState>) => void;
   resetFilters: () => void;
+  hydrateLiveAdvisorConnection: () => Promise<void>;
   refreshSlotsForAdvisor: (advisorId: string) => void;
   clearAlerts: () => void;
 
@@ -79,8 +82,9 @@ const DEFAULT_FILTERS: AdvisorDirectoryFilterState = {
   availableOnly: false,
 };
 
-const initialSlots = generateInitialSyntheticSlots();
-const initialAdvisors = buildEnrichedSyntheticAdvisors(initialSlots);
+const isInitialLive = getServiceMode() === "live";
+const initialSlots = isInitialLive ? {} : generateInitialSyntheticSlots();
+const initialAdvisors = isInitialLive ? [] : buildEnrichedSyntheticAdvisors(initialSlots);
 
 export const useAdvisorConnectionStore = create<AdvisorConnectionState>((set, get) => ({
   slotsByAdvisor: initialSlots,
@@ -97,6 +101,124 @@ export const useAdvisorConnectionStore = create<AdvisorConnectionState>((set, ge
     set((state) => ({ filters: { ...state.filters, ...patch } })),
 
   resetFilters: () => set({ filters: { ...DEFAULT_FILTERS } }),
+
+  hydrateLiveAdvisorConnection: async () => {
+    if (getServiceMode() !== "live") return;
+    const baseUrl = getLiveApiBaseUrl();
+    set({ loading: true, lastError: null });
+    try {
+      const [rawAdvisors, rawAppointments] = await Promise.all([
+        apiFetchJson<Array<Record<string, unknown>>>({ baseUrl }, "/api/v1/advisors", {
+          method: "GET",
+        }).catch(() => []),
+        apiFetchJson<Array<Record<string, unknown>>>({ baseUrl }, "/api/v1/appointments", {
+          method: "GET",
+        }).catch(() => []),
+      ]);
+
+      const slotsEntries = await Promise.all(
+        rawAdvisors
+          .filter((a) => String(a.verification_stage ?? "") === "verified")
+          .slice(0, 20)
+          .map(async (a) => {
+            const aid = String(a.id ?? a.advisor_code ?? "");
+            const rawSlots = await apiFetchJson<Array<Record<string, unknown>>>(
+              { baseUrl },
+              `/api/v1/advisors/${encodeURIComponent(aid)}/slots`,
+              { method: "GET" },
+            ).catch(() => []);
+            const mappedSlots: AvailabilitySlot[] = rawSlots.map((s) => ({
+              slotId: String(s.id ?? s.slot_code ?? ""),
+              advisorId: aid,
+              startsAt: String(s.starts_at ?? ""),
+              endsAt: String(s.ends_at ?? ""),
+              isBooked: Boolean(s.is_booked ?? false),
+            }));
+            return [aid, mappedSlots] as const;
+          }),
+      );
+      const nextSlotsMap: Record<string, AvailabilitySlot[]> = Object.fromEntries(slotsEntries);
+
+      const mappedAdvisors: EnrichedAdvisorProfile[] = rawAdvisors.map((a) => {
+        const aid = String(a.id ?? a.advisor_code ?? "");
+        const stage = String(a.verification_stage ?? "pending_verification");
+        const slots = nextSlotsMap[aid] ?? [];
+        const openCount = slots.filter((s) => !s.isBooked).length;
+        return {
+          advisorId: aid,
+          fullName: String(a.full_name ?? "Advisor"),
+          verificationStatus:
+            stage === "verified"
+              ? "verified"
+              : stage === "suspended" || stage === "rejected"
+                ? "suspended"
+                : "pending_verification",
+          specializations: Array.isArray(a.specializations)
+            ? (a.specializations as EnrichedAdvisorProfile["specializations"])
+            : ["pure_term"],
+          languages: Array.isArray(a.languages)
+            ? (a.languages as EnrichedAdvisorProfile["languages"])
+            : ["en"],
+          yearsExperience: Number(a.years_experience ?? 0),
+          isSyntheticFixture: Boolean(a.is_synthetic_fixture),
+          dataOrigin: a.is_synthetic_fixture ? "synthetic_demo" : "live_verified",
+          cityRegion: String(a.city_region ?? "India"),
+          availableSlotCount: stage === "verified" ? openCount : 0,
+          guidanceApproach: String(a.guidance_approach ?? ""),
+          syntheticBio: String(a.synthetic_bio ?? ""),
+        };
+      });
+
+      const mappedAppointments: CustomerAppointmentItem[] = rawAppointments.map((r) => {
+        const rawStatus = String(r.status ?? "requested");
+        const status: CustomerAppointmentItem["status"] =
+          rawStatus === "confirmed" ||
+          rawStatus === "rescheduled" ||
+          rawStatus === "cancelled" ||
+          rawStatus === "completed"
+            ? rawStatus
+            : "requested";
+        return {
+          appointmentId: String(r.id ?? r.appointment_code ?? ""),
+          customerId: String(r.customer_user_id ?? "live-customer"),
+          advisorId: String(r.advisor_id ?? ""),
+          advisorName: String(r.advisor_name ?? "Verified Advisor"),
+          slotId: String(r.slot_id ?? ""),
+          startsAt: String(r.starts_at ?? new Date().toISOString()),
+          endsAt: String(r.ends_at ?? new Date().toISOString()),
+          status,
+          topic: String(r.topic ?? "Life protection planning session"),
+          preferredLanguage: String(r.preferred_language ?? "en"),
+          meetingMode: (String(r.meeting_mode ?? "video_preview") as AppointmentMeetingMode),
+          customerNotes: String(r.customer_notes ?? ""),
+          sharingPreferences: {
+            shareFinancialGapSummary: Boolean(r.share_financial_gap_summary),
+            sharePreferredHorizonAndDependents: Boolean(r.share_horizon_and_dependents),
+            shareShortlistedPlans: Boolean(r.share_shortlisted_plans),
+          },
+          sharedContextSummary: "Verified consent scope stored in PostgreSQL.",
+          connectionStatus: String(
+            r.connection_status ?? "request_submitted",
+          ) as AdvisorConnectionStatus,
+          cancellationReason: r.cancellation_reason ? String(r.cancellation_reason) : undefined,
+          reminderEnabled: true,
+          dataOrigin: "live_verified",
+        };
+      });
+
+      set({
+        advisors: mappedAdvisors,
+        slotsByAdvisor: nextSlotsMap,
+        appointments: mappedAppointments,
+        loading: false,
+      });
+    } catch (err) {
+      set({
+        loading: false,
+        lastError: err instanceof Error ? err.message : "Failed to load live advisor directory.",
+      });
+    }
+  },
 
   clearAlerts: () => set({ conflictAlert: null, lastError: null, lastBookingNotice: null }),
 
@@ -243,13 +365,19 @@ export const useAdvisorConnectionStore = create<AdvisorConnectionState>((set, ge
     const targetSlot = advisorSlots.find((s) => s.slotId === params.newSlotId);
 
     try {
-      await advisorConnectionService.requestBookingSlot({
-        advisorId: existing.advisorId,
-        slotId: params.newSlotId,
-        slotRecord: targetSlot,
-        simulateConflict409: params.simulateConflict409,
+      await advisorConnectionService.rescheduleSlot({
+        appointmentId: params.appointmentId,
+        newSlotId: params.newSlotId,
         options: params.options,
       });
+      if (params.options.serviceMode === "live") {
+        await get().hydrateLiveAdvisorConnection();
+        set({
+          bookingBusy: false,
+          lastBookingNotice: "Appointment rescheduled in PostgreSQL.",
+        });
+        return true;
+      }
 
       const nextSlots = advisorSlots.map((s) => {
         if (s.slotId === existing.slotId) return { ...s, isBooked: false };
@@ -318,6 +446,24 @@ export const useAdvisorConnectionStore = create<AdvisorConnectionState>((set, ge
   cancelAppointment: ({ appointmentId, reason }) => {
     const target = get().appointments.find((a) => a.appointmentId === appointmentId);
     if (!target) return;
+
+    const serviceMode = getServiceMode();
+    if (serviceMode === "live") {
+      void advisorConnectionService
+        .cancelBooking({
+          appointmentId,
+          reason,
+          options: { serviceMode: "live", liveApiBaseUrl: getLiveApiBaseUrl() },
+        })
+        .then(async () => {
+          await get().hydrateLiveAdvisorConnection();
+          set({ lastBookingNotice: `Cancelled appointment with ${target.advisorName}; slot released.` });
+        })
+        .catch((err) => {
+          set({ lastError: err instanceof Error ? err.message : "Cancellation failed." });
+        });
+      return;
+    }
 
     const advisorSlots = get().slotsByAdvisor[target.advisorId] ?? [];
     const nextSlots = advisorSlots.map((s) =>

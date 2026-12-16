@@ -27,9 +27,19 @@ export function FutureShieldExperience({
   serviceMode,
 }: FutureShieldExperienceProps) {
   const { locale, m } = useAppMessages();
-  const { consents, consentGuard, gatedResults } = useHydratedFinancialContext();
+  const { draft, consents, consentGuard, gatedResults } =
+    useHydratedFinancialContext(serviceMode);
   const futureShieldFeedback = useFinancialIntelligenceStore(
     (s) => s.capabilityFeedback.futureShield,
+  );
+  const historyFeedback = useFinancialIntelligenceStore(
+    (s) => s.capabilityFeedback.history,
+  );
+  const loadCalculationHistory = useFinancialIntelligenceStore(
+    (s) => s.loadCalculationHistory,
+  );
+  const loadFutureShieldHistory = useFinancialIntelligenceStore(
+    (s) => s.loadFutureShieldHistory,
   );
   const runFutureShieldSimulation = useFinancialIntelligenceStore(
     (s) => s.runFutureShieldSimulation,
@@ -63,22 +73,66 @@ export function FutureShieldExperience({
     [serviceMode],
   );
 
+  const futureShieldContext = useMemo(() => {
+    const monthlyIncField = draft.reusedFromF4AndF2C.monthlyIncomeInr;
+    const ageField = draft.reusedFromF4AndF2C.ageYears;
+    if (
+      monthlyIncField.status !== "known" ||
+      !monthlyIncField.value ||
+      ageField.status !== "known" ||
+      !ageField.value ||
+      !gatedResults.activeRun
+    ) {
+      return undefined;
+    }
+    const monthlyIncomeInr =
+      draft.reusedFromF4AndF2C.incomeFrequency.value === "annual"
+        ? Math.round(monthlyIncField.value / 12)
+        : monthlyIncField.value;
+    return {
+      monthlyIncomeInr,
+      monthlyHouseholdExpensesInr:
+        draft.reusedFromF4AndF2C.monthlyHouseholdExpensesInr.value ?? 0,
+      monthlyEmiInr: draft.reusedFromF4AndF2C.monthlyEmiInr.value ?? 0,
+      liquidSavingsInr: draft.supplemental.liquidSavings.value ?? 0,
+      baselineNetRequiredCoverInr: gatedResults.activeRun.netRequiredCoverInr,
+      existingCoverInr:
+        gatedResults.activeRun.itemizedBreakdown.existingLifeCoverOffsetInr,
+      ageYears: ageField.value,
+    };
+  }, [draft, gatedResults.activeRun]);
+
   useEffect(() => {
     if (!consentGuard.allowed) {
       return;
     }
+    if (serviceMode === "live" && !gatedResults.activeRun && historyFeedback.status === "idle") {
+      void loadCalculationHistory(consents, adapterOptions);
+      void loadFutureShieldHistory(consents, adapterOptions);
+      return;
+    }
     if (
       !gatedResults.latestSensitivityRun &&
-      futureShieldFeedback.status === "idle"
+      futureShieldFeedback.status === "idle" &&
+      (serviceMode === "mock" || futureShieldContext !== undefined)
     ) {
-      void runFutureShieldSimulation(params, consents, adapterOptions);
+      void runFutureShieldSimulation(params, consents, {
+        ...adapterOptions,
+        futureShieldContext,
+      });
     }
   }, [
     consentGuard.allowed,
+    serviceMode,
+    gatedResults.activeRun,
     gatedResults.latestSensitivityRun,
+    historyFeedback.status,
     futureShieldFeedback.status,
+    futureShieldContext,
     params,
     consents,
+    loadCalculationHistory,
+    loadFutureShieldHistory,
     runFutureShieldSimulation,
     adapterOptions,
   ]);
@@ -91,7 +145,10 @@ export function FutureShieldExperience({
     presetId?: string;
     presetLabel?: string;
   }) => {
-    await runFutureShieldSimulation(payload, consents, adapterOptions);
+    await runFutureShieldSimulation(payload, consents, {
+      ...adapterOptions,
+      futureShieldContext,
+    });
   };
 
   const handleReloadSaved = (saved: SavedSensitivityRun) => {
@@ -105,7 +162,10 @@ export function FutureShieldExperience({
     };
     setParams(next);
     if (consentGuard.allowed) {
-      void runFutureShieldSimulation(next, consents, adapterOptions);
+      void runFutureShieldSimulation(next, consents, {
+        ...adapterOptions,
+        futureShieldContext,
+      });
     }
   };
 
@@ -206,6 +266,36 @@ export function FutureShieldExperience({
             >
               Manage in Privacy Settings
             </Link>
+          </div>
+        </section>
+      ) : serviceMode === "live" && futureShieldContext === undefined ? (
+        <section
+          data-testid="futureshield-missing-context-banner"
+          className="rounded-2xl border border-border-interactive/60 bg-card/95 p-5 text-xs sm:text-sm"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="font-semibold text-foreground">
+                Customer Cashflow &amp; Baseline Calculation Required
+              </p>
+              <p className="text-muted-foreground">
+                FutureShield simulates shocks against your real income, monthly expenses, liquid savings, and Needs Analysis gap — never hardcoded defaults.
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Link
+                href="/onboarding"
+                className="inline-flex h-9 items-center rounded-full border border-border-interactive bg-surface px-3.5 text-xs font-semibold text-foreground hover:bg-elevated"
+              >
+                Onboarding
+              </Link>
+              <Link
+                href="/needs-analysis"
+                className="inline-flex h-9 items-center rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover"
+              >
+                Needs Analysis
+              </Link>
+            </div>
           </div>
         </section>
       ) : null}

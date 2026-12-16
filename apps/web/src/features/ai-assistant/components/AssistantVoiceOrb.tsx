@@ -1,6 +1,6 @@
 "use client";
 
-import { AudioLines, Loader2, Mic, MicOff, Volume2, WifiOff } from "lucide-react";
+import { AlertTriangle, AudioLines, Loader2, Mic, MicOff, Sparkles, Volume2, WifiOff } from "lucide-react";
 import type { VoiceOrbState } from "../model/aiAssistantTypes";
 
 export interface AssistantVoiceOrbProps {
@@ -12,28 +12,40 @@ export interface AssistantVoiceOrbProps {
 
 const ORB_META: Record<VoiceOrbState, { label: string; badgeText: string }> = {
   idle: {
-    label: "Voice ready — click to start microphone capture",
-    badgeText: "Voice Ready",
+    label: "Ready — click to start microphone capture",
+    badgeText: "Ready",
   },
   listening: {
     label: "Listening for your insurance question — click to stop",
     badgeText: "Listening…",
   },
+  transcribing: {
+    label: "Transcribing speech across supported languages",
+    badgeText: "Transcribing…",
+  },
   processing: {
-    label: "Processing transcript cleanly",
+    label: "Processing transcript & checking context",
     badgeText: "Processing…",
+  },
+  generating: {
+    label: "Generating grounded response in active language",
+    badgeText: "Generating response…",
   },
   speaking: {
     label: "Assistant is reading response aloud — click to interrupt",
-    badgeText: "Speaking (Tap to Stop)",
+    badgeText: "Speaking…",
   },
   interrupted: {
     label: "Spoken response interrupted — ready for next question",
     badgeText: "Interrupted",
   },
+  error: {
+    label: "Voice request encountered an error — click to retry or type below",
+    badgeText: "Error",
+  },
   unavailable: {
-    label: "Microphone or browser speech capability unavailable — text input active",
-    badgeText: "Voice Unavailable",
+    label: "Voice provider or microphone unavailable — text input active",
+    badgeText: "Provider unavailable",
   },
 };
 
@@ -45,8 +57,11 @@ export function AssistantVoiceOrb({
 }: AssistantVoiceOrbProps) {
   const meta = ORB_META[orbState];
   const isListening = orbState === "listening";
-  const isProcessing = orbState === "processing";
+  const isBusy =
+    orbState === "transcribing" || orbState === "processing" || orbState === "generating";
+  const isGenerating = orbState === "generating";
   const isSpeaking = orbState === "speaking";
+  const isError = orbState === "error";
   const isUnavailable = orbState === "unavailable";
 
   const sizeClass = compact ? "h-12 w-12" : "h-16 w-16";
@@ -64,9 +79,11 @@ export function AssistantVoiceOrb({
             ? "border-[#D8B991] bg-gradient-to-br from-[#713B4A] via-[#9E566A] to-[#D8B991] text-[#FFFDFB] shadow-[0_0_24px_rgba(216,185,145,0.45)]"
             : isSpeaking
               ? "border-[#D8B991] bg-gradient-to-br from-[#80617C] via-[#713B4A] to-[#D8B991] text-[#FFFDFB] shadow-[0_0_20px_rgba(128,97,124,0.45)]"
-              : isUnavailable
-                ? "border-border-interactive bg-elevated text-muted-foreground"
-                : "border-[#D8B991]/55 bg-gradient-to-br from-[#4D1D2C] via-[#713B4A] to-[#80617C] text-[#FFFDFB] shadow-md hover:scale-[1.03] motion-reduce:hover:scale-100"
+              : isError
+                ? "border-[var(--nsr-error-text)]/50 bg-[var(--nsr-error-bg)] text-[var(--nsr-error-text)]"
+                : isUnavailable
+                  ? "border-border-interactive bg-elevated text-muted-foreground"
+                  : "border-[#D8B991]/55 bg-gradient-to-br from-[#4D1D2C] via-[#713B4A] to-[#80617C] text-[#FFFDFB] shadow-md hover:scale-[1.03] motion-reduce:hover:scale-100"
         }`}
       >
         {/* Outer acoustic ring */}
@@ -82,10 +99,14 @@ export function AssistantVoiceOrb({
         {/* Core icon per state */}
         {isListening ? (
           <AudioLines className="relative z-10 h-5 w-5 animate-pulse motion-reduce:animate-none" aria-hidden="true" />
-        ) : isProcessing ? (
+        ) : isGenerating ? (
+          <Sparkles className="relative z-10 h-5 w-5 animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+        ) : isBusy ? (
           <Loader2 className="relative z-10 h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
         ) : isSpeaking ? (
           <Volume2 className="relative z-10 h-5 w-5" aria-hidden="true" />
+        ) : isError ? (
+          <AlertTriangle className="relative z-10 h-4 w-4" aria-hidden="true" />
         ) : isUnavailable ? (
           <WifiOff className="relative z-10 h-4 w-4" aria-hidden="true" />
         ) : orbState === "interrupted" ? (

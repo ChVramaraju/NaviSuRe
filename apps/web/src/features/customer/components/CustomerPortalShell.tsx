@@ -28,6 +28,7 @@ import {
   resolveBreadcrumbTrail,
   type CustomerPortalNavEntry,
 } from "../config/customerNavigation";
+import { useLiveCustomerSessionSync } from "../hooks/useLiveCustomerSessionSync";
 import { useCustomerWorkspaceStore } from "../store/useCustomerWorkspaceStore";
 import { CustomerGlobalSearchModal } from "./CustomerGlobalSearchModal";
 import { SidebarLighthouseVisual } from "./SidebarLighthouseVisual";
@@ -59,17 +60,26 @@ export function CustomerPortalShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
+  const { activeSession } = useLiveCustomerSessionSync({
+    serviceMode,
+    ssrSession: session,
+  });
+
   const onboardingName = useOnboardingStore((s) => s.record.personal.fullName);
   const accountProfile = useCustomerWorkspaceStore((s) => s.accountProfile);
   const accountOrigin = useCustomerWorkspaceStore((s) => s.accountProfileOrigin);
 
-  const displayName = session?.fullName
-    ? session.fullName
-    : accountOrigin === "local_preview_edited"
-      ? accountProfile.fullName
-      : onboardingName.status === "known" && onboardingName.value
-        ? onboardingName.value
-        : accountProfile.fullName;
+  const displayName = activeSession?.fullName
+    ? activeSession.fullName
+    : activeSession?.email
+      ? activeSession.email.split("@")[0] || "Customer"
+      : accountOrigin === "local_preview_edited" || accountOrigin === "live_verified"
+        ? accountProfile.fullName
+        : onboardingName.status === "known" && onboardingName.value
+          ? onboardingName.value
+          : serviceMode === "live"
+            ? "Customer"
+            : accountProfile.fullName;
 
   const breadcrumbs = resolveBreadcrumbTrail(pathname);
 
@@ -336,6 +346,7 @@ export function CustomerPortalShell({
               >
                 <Link
                   href="/dashboard"
+                  aria-label={m.dashboard.hero.badge}
                   className="inline-flex items-center gap-1 font-medium text-foreground/85 hover:text-foreground"
                 >
                   <Home className="h-3.5 w-3.5" aria-hidden="true" />
@@ -374,6 +385,7 @@ export function CustomerPortalShell({
               <ThemeToggle />
               <TopBarPopovers
                 serviceMode={serviceMode}
+                session={activeSession}
                 displayName={displayName}
                 notificationPrefs={MOCK_NOTIFICATION_PREFERENCES}
                 voiceStatus={MOCK_VOICE_STATUS}
@@ -391,10 +403,16 @@ export function CustomerPortalShell({
               <span className="inline-flex items-center gap-1.5">
                 <Lock className="h-3 w-3 text-primary dark:text-accent" aria-hidden="true" />
                 <span>
-                  NaviSuRe · Team SyNtRax · {serviceMode.toUpperCase()} MODE (Local Preview &amp; Synthetic Fixtures)
+                  {serviceMode === "live"
+                    ? "NaviSuRe · Team SyNtRax · LIVE MODE (PostgreSQL RLS & FastAPI Backend)"
+                    : "NaviSuRe · Team SyNtRax · MOCK MODE (Local Preview & Synthetic Fixtures)"}
                 </span>
               </span>
-              <span>WCAG 2.2 AA Target · Live Backend, AI/ML &amp; Advisory Endpoints Pending</span>
+              <span>
+                {serviceMode === "live"
+                  ? "WCAG 2.2 AA Target · Live Financial, PolicyLens & AI Services Active"
+                  : "WCAG 2.2 AA Target · Live Backend, AI/ML & Advisory Endpoints Pending"}
+              </span>
             </div>
           </footer>
         </div>

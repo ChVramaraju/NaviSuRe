@@ -1,44 +1,77 @@
 "use client";
 
-import { BellRing, Clock3, Lock, Mail, MessageSquareOff, Smartphone } from "lucide-react";
+import { BellRing, Clock3, Lock, Mail, MessageSquareOff, Send, Smartphone } from "lucide-react";
+import { useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
+import { getServiceMode } from "@/services/service-provider";
 import { useAdminPortalStore } from "../store/useAdminPortalStore";
 
 export function CommunicationsOpsExperience() {
   const { m } = useAppMessages();
+  const serviceMode = getServiceMode();
   const outboxQueue = useAdminPortalStore((s) => s.outboxQueue);
   const platformConfig = useAdminPortalStore((s) => s.platformConfig);
+  const channelReadiness = useAdminPortalStore((s) => s.channelReadiness);
+  const sendTestCommunicationEmail = useAdminPortalStore((s) => s.sendTestCommunicationEmail);
+
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [testEmailStatus, setTestEmailStatus] = useState<string | null>(null);
+  const [sendingEmail, setSendingEmail] = useState(false);
+
+  const resendEnabled = Boolean(channelReadiness.email_resend?.enabled);
+  const smsEnabled = Boolean(channelReadiness.sms_otp?.enabled);
+  const waEnabled = Boolean(channelReadiness.whatsapp_business?.enabled);
 
   const channels = [
     {
       name: "In-App Notifications",
       icon: BellRing,
-      state: "Local Preview Active",
+      state: serviceMode === "live" ? "Live PostgreSQL Active" : "Local Preview Active",
       note: "Delivered inside Customer and Advisor Portal session trays.",
       locked: false,
     },
     {
       name: "Transactional Email",
       icon: Mail,
-      state: "Stage 9 ARQ Pending",
-      note: "Enqueued in transactional outbox; SMTP/Resend transport offline in preview.",
-      locked: true,
+      state: resendEnabled ? "Resend Configured (Sandbox)" : "Stage 9 ARQ Pending",
+      note: resendEnabled
+        ? "Resend HTTP API active with onboarding@resend.dev sandbox scope until custom domain DNS is verified."
+        : "Enqueued in transactional outbox; SMTP/Resend transport offline in preview.",
+      locked: !resendEnabled,
     },
     {
       name: "SMS Fallback",
       icon: Smartphone,
-      state: "Stage 9 DLT Pending",
+      state: smsEnabled ? "Live DLT Configured" : "Stage 9 DLT Pending",
       note: "Awaiting DLT header/template verification for Indian mobile routes.",
-      locked: true,
+      locked: !smsEnabled,
     },
     {
       name: "WhatsApp Business",
       icon: MessageSquareOff,
-      state: "Compliance Verification Locked",
-      note: "Opt-in capture & provider webhook signing not active in Local Preview.",
-      locked: true,
+      state: waEnabled ? "WABA Active" : "Compliance Verification Locked",
+      note: "Opt-in capture & provider webhook signing require Meta WABA verification.",
+      locked: !waEnabled,
     },
   ];
+
+  const handleSendTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testEmailTo.trim() || sendingEmail) return;
+    setSendingEmail(true);
+    setTestEmailStatus(null);
+    const res = await sendTestCommunicationEmail({
+      toEmail: testEmailTo.trim(),
+      subject: "NaviSuRe Platform Operational Notification",
+      bodyText: "Verified live transactional email dispatch check from NaviSuRe Admin Portal.",
+    });
+    setSendingEmail(false);
+    setTestEmailStatus(
+      res.ok
+        ? `Dispatched via Resend (ID: ${res.externalId ?? "accepted"}).`
+        : res.error ?? "Email dispatch failed.",
+    );
+  };
 
   return (
     <div data-testid="admin-communications-page" className="space-y-6">
@@ -92,6 +125,38 @@ export function CommunicationsOpsExperience() {
       </section>
 
       <section
+        aria-label="Live transactional email test"
+        className="rounded-2xl border border-border/80 bg-card/94 p-5 shadow-xs space-y-3"
+      >
+        <h2 className="font-display text-sm font-semibold text-foreground">
+          Transactional Email Dispatch Check (Resend API)
+        </h2>
+        <form onSubmit={handleSendTestEmail} className="flex flex-wrap items-center gap-2">
+          <input
+            type="email"
+            required
+            placeholder="verified-owner@example.com"
+            value={testEmailTo}
+            onChange={(e) => setTestEmailTo(e.target.value)}
+            className="h-9 min-w-[240px] flex-1 rounded-lg border border-border-interactive bg-surface px-3 text-xs text-foreground"
+          />
+          <button
+            type="submit"
+            disabled={sendingEmail || serviceMode !== "live"}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-60"
+          >
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{sendingEmail ? "Sending..." : "Send Test Email"}</span>
+          </button>
+        </form>
+        {testEmailStatus ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {testEmailStatus}
+          </p>
+        ) : null}
+      </section>
+
+      <section
         aria-label="Transactional outbox delivery ledger"
         className="rounded-2xl border border-border/80 bg-card/94 p-5 shadow-xs"
       >
@@ -101,7 +166,10 @@ export function CommunicationsOpsExperience() {
           </h2>
           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
             <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
-            Idempotent keys · External delivery disabled in Local Preview
+            Idempotent keys ·{" "}
+            {serviceMode === "live"
+              ? "Live PostgreSQL Transactional Outbox"
+              : "External delivery disabled in Local Preview"}
           </span>
         </div>
 

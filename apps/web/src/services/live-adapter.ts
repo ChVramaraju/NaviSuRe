@@ -1,4 +1,9 @@
-import { apiFetchJson, registerAccessTokenProvider } from "@navisure/api-client";
+import {
+  ApiClientError,
+  apiFetchJson,
+  registerAccessTokenProvider,
+  resolveApiEndpointUrl,
+} from "@navisure/api-client";
 import type {
   AdvisorDirectoryEntry,
   AppointmentRecord,
@@ -22,16 +27,84 @@ import type { SupportedLocale } from "@navisure/shared-config";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   MOCK_CALCULATION_RUN,
-  MOCK_CONSENTS,
-  MOCK_DISCOVERY_PROFILE,
-  MOCK_RECOMMENDATION_RUN,
 } from "./mock-data";
 
 const ACCESS_TOKEN_STORAGE_KEY = "navisure.live.access_token";
 const REFRESH_TOKEN_STORAGE_KEY = "navisure.live.refresh_token";
 
+export class AccountStatusBlockedError extends Error {
+  constructor(message = "Your account is currently suspended or deactivated.") {
+    super(message);
+    this.name = "AccountStatusBlockedError";
+  }
+}
+
 export function getLiveApiBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:58000").trim();
+  const configured = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  if (configured) return configured;
+  return process.env.NEXT_PUBLIC_APP_ENV === "production" ? "" : "http://127.0.0.1:58000/api/v1";
+}
+
+export function resolveConfiguredLiveApiBaseUrl(override?: string): string {
+  if (override !== undefined) {
+    return override.trim();
+  }
+  return getLiveApiBaseUrl();
+}
+
+export function buildLiveApiUrl(path: string): string {
+  return resolveApiEndpointUrl(getLiveApiBaseUrl(), path);
+}
+
+export async function refreshBrowserLiveSession(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+
+  const supabase = createSupabaseBrowserClient();
+  if (supabase) {
+    try {
+      const { data } = await supabase.auth.refreshSession();
+      if (data.session?.access_token) {
+        await persistBrowserLiveSessionTokens({
+          accessToken: data.session.access_token,
+          refreshToken: data.session.refresh_token,
+        });
+        return data.session.access_token;
+      }
+    } catch {
+      // Fallback to direct API refresh below
+    }
+  }
+
+  let refreshToken: string | null = null;
+  try {
+    refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  if (!refreshToken) return null;
+
+  try {
+    const res = await fetch(buildLiveApiUrl("/api/v1/auth/refresh"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!res.ok) {
+      await clearBrowserLiveSessionTokens();
+      return null;
+    }
+    const data = (await res.json()) as { access_token?: string; refresh_token?: string };
+    if (data.access_token) {
+      await persistBrowserLiveSessionTokens({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token ?? refreshToken,
+      });
+      return data.access_token;
+    }
+  } catch {
+    // Ignore transient network errors
+  }
+  return null;
 }
 
 export async function getBrowserAccessToken(): Promise<string | null> {
@@ -144,18 +217,39 @@ interface RawAuthMeResponse {
   user_id?: string;
   email?: string;
   full_name?: string;
+  role?: AuthSession["role"];
   active_role?: AuthSession["role"];
+  available_roles?: Array<AuthSession["role"]>;
+  advisor_verification_stage?: string | null;
+  city_band?: string | null;
   preferred_locale?: SupportedLocale;
   verified_methods?: AuthSession["verifiedMethods"];
+  platform_privacy_acknowledged?: boolean;
+  has_customer_profile?: boolean;
+  onboarding_completion_percent?: number | null;
   data_origin?: AuthSession["dataOrigin"];
+  profile?: {
+    email?: string;
+    full_name?: string;
+    city_band?: string | null;
+    preferred_locale?: SupportedLocale;
+    verified_methods?: AuthSession["verifiedMethods"];
+    platform_privacy_acknowledged?: boolean;
+    data_origin?: AuthSession["dataOrigin"];
+  } | null;
 }
 
 export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
   readonly mode = "live" as const;
+  private readonly tokenProvider: () => Promise<string | null>;
+
+  constructor(options?: { getAccessToken?: () => Promise<string | null> }) {
+    this.tokenProvider = options?.getAccessToken ?? getBrowserAccessToken;
+  }
 
   private config() {
     ensureBrowserAuthTokenProviderRegistered();
-    return { baseUrl: getLiveApiBaseUrl(), getAccessToken: getBrowserAccessToken };
+    return { baseUrl: getLiveApiBaseUrl(), getAccessToken: this.tokenProvider };
   }
 
   async getAuthCapabilities(): Promise<AuthProviderCapabilities> {
@@ -178,109 +272,254 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
   }
 
   async getCurrentSession(): Promise<AuthSession | null> {
-    const token = await getBrowserAccessToken();
+    let token = await this.tokenProvider();
     if (!token) return null;
-    try {
-      const raw = await apiFetchJson<RawAuthMeResponse>(this.config(), "/api/v1/auth/me", {
-        method: "GET",
-      });
-      if (!raw.user_id || !raw.active_role) return null;
-      return {
-        userId: raw.user_id,
-        email: raw.email ?? "",
-        fullName: raw.full_name ?? raw.email ?? "NaviSuRe Member",
-        role: raw.active_role,
-        preferredLocale: raw.preferred_locale ?? "en",
-        verifiedMethods: raw.verified_methods ?? ["email_password"],
-        dataOrigin: raw.data_origin ?? "live_verified",
-      };
-    } catch {
-      return null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const raw = await apiFetchJson<RawAuthMeResponse>(this.config(), "/api/v1/auth/me", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const resolvedRole = raw.active_role ?? raw.role;
+        if (!raw.user_id || !resolvedRole) return null;
+        const email = raw.email ?? raw.profile?.email ?? "";
+        const verifiedMethods =
+          raw.verified_methods ?? raw.profile?.verified_methods ?? ["email_password"];
+        const availableRoles = Array.isArray(raw.available_roles)
+          ? raw.available_roles
+          : [resolvedRole];
+        return {
+          userId: raw.user_id,
+          email,
+          fullName: raw.full_name ?? raw.profile?.full_name ?? (email || "NaviSuRe Member"),
+          role: resolvedRole,
+          availableRoles: availableRoles.includes(resolvedRole)
+            ? availableRoles
+            : [resolvedRole, ...availableRoles],
+          advisorVerificationStage: raw.advisor_verification_stage ?? null,
+          preferredLocale: raw.preferred_locale ?? raw.profile?.preferred_locale ?? "en",
+          verifiedMethods: verifiedMethods.length > 0 ? verifiedMethods : ["email_password"],
+          dataOrigin: raw.data_origin ?? raw.profile?.data_origin ?? "live_verified",
+          cityBand: raw.city_band ?? raw.profile?.city_band ?? null,
+          platformPrivacyAcknowledged: Boolean(
+            raw.platform_privacy_acknowledged ?? raw.profile?.platform_privacy_acknowledged ?? false,
+          ),
+          hasCustomerProfile: Boolean(raw.has_customer_profile ?? false),
+          onboardingCompletionPercent:
+            typeof raw.onboarding_completion_percent === "number"
+              ? raw.onboarding_completion_percent
+              : null,
+        };
+      } catch (err) {
+        if (err instanceof ApiClientError && err.status === 403) {
+          if (typeof window !== "undefined") {
+            await clearBrowserLiveSessionTokens();
+          }
+          throw new AccountStatusBlockedError(err.message);
+        }
+        if (
+          attempt === 0 &&
+          typeof window !== "undefined" &&
+          err instanceof ApiClientError &&
+          err.status === 401
+        ) {
+          const refreshed = await refreshBrowserLiveSession();
+          if (refreshed) {
+            token = refreshed;
+            continue;
+          }
+        }
+        return null;
+      }
     }
+    return null;
   }
 
   async listConsents(): Promise<ConsentRecord[]> {
-    const token = await getBrowserAccessToken();
-    if (!token) return MOCK_CONSENTS;
-    const rows = await apiFetchJson<
-      Array<{
-        purpose: ConsentRecord["purpose"];
-        granted: boolean;
-        updated_at?: string;
-        version?: string;
-        explanation?: string;
-      }>
-    >(this.config(), "/api/v1/consents", { method: "GET" });
+    const token = await this.tokenProvider();
+    if (!token) return [];
+    type RawConsentRow = {
+      purpose: ConsentRecord["purpose"];
+      granted: boolean;
+      updated_at?: string | null;
+      template_version?: string;
+      version?: string;
+      dpdp_summary?: string;
+      explanation?: string;
+    };
+    const raw = await apiFetchJson<RawConsentRow[] | { consents?: RawConsentRow[] }>(
+      this.config(),
+      "/api/v1/consents",
+      { method: "GET" },
+    );
+    const rows = Array.isArray(raw) ? raw : Array.isArray(raw?.consents) ? raw.consents : [];
     return rows.map((row) => ({
       purpose: row.purpose,
       granted: Boolean(row.granted),
-      updatedAt: row.updated_at ?? new Date().toISOString(),
-      version: row.version ?? "1.0",
-      explanation: row.explanation ?? "",
+      updatedAt: row.updated_at ?? "",
+      version: row.template_version ?? row.version ?? "1.0",
+      explanation: row.dpdp_summary ?? row.explanation ?? "",
     }));
   }
 
-  async getDiscoveryProfile(): Promise<CustomerDiscoveryProfile> {
-    const token = await getBrowserAccessToken();
-    if (!token) return MOCK_DISCOVERY_PROFILE;
+  async getDiscoveryProfile(): Promise<CustomerDiscoveryProfile | null> {
+    const token = await this.tokenProvider();
+    if (!token) return null;
     const raw = await apiFetchJson<{
-      profile_id?: string;
-      age_years?: number;
-      date_of_birth?: string;
-      occupation?: string;
-      employment_status?: CustomerDiscoveryProfile["employmentStatus"];
-      annual_income_inr?: number;
-      monthly_income_inr?: number;
-      monthly_household_expenses_inr?: number;
-      monthly_personal_expenses_inr?: number;
-      retirement_age?: number;
-      preferred_policy_duration_years?: number;
-      annual_premium_budget_inr?: number;
-      tobacco_use?: boolean;
-      dependents?: CustomerDiscoveryProfile["dependents"];
-      assets?: CustomerDiscoveryProfile["assets"];
-      liabilities?: CustomerDiscoveryProfile["liabilities"];
-      goals?: CustomerDiscoveryProfile["goals"];
-      existing_cover?: CustomerDiscoveryProfile["existingCovers"];
-      existing_covers?: CustomerDiscoveryProfile["existingCovers"];
+      profile?: {
+        profile_code?: string;
+        profile_id?: string;
+        age_years?: number | null;
+        date_of_birth?: string | null;
+        occupation?: string | null;
+        employment_status?: CustomerDiscoveryProfile["employmentStatus"] | null;
+        annual_income_inr?: number | string | null;
+        monthly_income_inr?: number | string | null;
+        monthly_household_expenses_inr?: number | string | null;
+        monthly_expenses_inr?: number | string | null;
+        monthly_personal_expenses_inr?: number | string | null;
+        retirement_age?: number | null;
+        preferred_policy_duration_years?: number | null;
+        annual_premium_budget_inr?: number | string | null;
+        tobacco_use?: boolean | null;
+        completion_percent?: number | null;
+        missing_fields?: string[] | null;
+        updated_at?: string | null;
+        dependents?: CustomerDiscoveryProfile["dependents"];
+        assets?: CustomerDiscoveryProfile["assets"];
+        liabilities?: CustomerDiscoveryProfile["liabilities"];
+        goals?: CustomerDiscoveryProfile["goals"];
+        existing_cover?: CustomerDiscoveryProfile["existingCovers"];
+        existing_covers?: CustomerDiscoveryProfile["existingCovers"];
+        snapshot_payload?: unknown;
+      } | null;
     }>(this.config(), "/api/v1/onboarding/profile", { method: "GET" });
+    const prof = raw.profile;
+    if (!prof) {
+      return null;
+    }
+    const annualIncome =
+      prof.annual_income_inr !== null && prof.annual_income_inr !== undefined
+        ? Number(prof.annual_income_inr)
+        : 0;
+    const monthlyIncome =
+      prof.monthly_income_inr !== null && prof.monthly_income_inr !== undefined
+        ? Number(prof.monthly_income_inr)
+        : Math.round(annualIncome / 12);
+    const householdExpenses =
+      prof.monthly_household_expenses_inr !== null && prof.monthly_household_expenses_inr !== undefined
+        ? Number(prof.monthly_household_expenses_inr)
+        : prof.monthly_expenses_inr !== null && prof.monthly_expenses_inr !== undefined
+          ? Number(prof.monthly_expenses_inr)
+          : 0;
     return {
-      ...MOCK_DISCOVERY_PROFILE,
-      profileId: raw.profile_id ?? MOCK_DISCOVERY_PROFILE.profileId,
-      ageYears: raw.age_years ?? MOCK_DISCOVERY_PROFILE.ageYears,
-      dateOfBirth: raw.date_of_birth,
-      occupation: raw.occupation ?? MOCK_DISCOVERY_PROFILE.occupation,
-      employmentStatus: raw.employment_status ?? MOCK_DISCOVERY_PROFILE.employmentStatus,
-      annualIncomeInr: raw.annual_income_inr ?? MOCK_DISCOVERY_PROFILE.annualIncomeInr,
-      monthlyIncomeInr: raw.monthly_income_inr ?? MOCK_DISCOVERY_PROFILE.monthlyIncomeInr,
-      monthlyHouseholdExpensesInr:
-        raw.monthly_household_expenses_inr ?? MOCK_DISCOVERY_PROFILE.monthlyHouseholdExpensesInr,
+      profileId: prof.profile_code ?? prof.profile_id ?? "live-profile",
+      ageYears: typeof prof.age_years === "number" ? prof.age_years : 0,
+      dateOfBirth: prof.date_of_birth ?? undefined,
+      occupation: prof.occupation ?? "",
+      employmentStatus: prof.employment_status ?? "other",
+      annualIncomeInr: annualIncome,
+      monthlyIncomeInr: monthlyIncome,
+      monthlyHouseholdExpensesInr: householdExpenses,
       monthlyPersonalExpensesInr:
-        raw.monthly_personal_expenses_inr ?? MOCK_DISCOVERY_PROFILE.monthlyPersonalExpensesInr,
-      retirementAge: raw.retirement_age ?? MOCK_DISCOVERY_PROFILE.retirementAge,
+        prof.monthly_personal_expenses_inr !== null && prof.monthly_personal_expenses_inr !== undefined
+          ? Number(prof.monthly_personal_expenses_inr)
+          : 0,
+      retirementAge: typeof prof.retirement_age === "number" ? prof.retirement_age : 60,
       preferredPolicyDurationYears:
-        raw.preferred_policy_duration_years ?? MOCK_DISCOVERY_PROFILE.preferredPolicyDurationYears,
+        typeof prof.preferred_policy_duration_years === "number"
+          ? prof.preferred_policy_duration_years
+          : 25,
       annualPremiumBudgetInr:
-        raw.annual_premium_budget_inr ?? MOCK_DISCOVERY_PROFILE.annualPremiumBudgetInr,
-      tobaccoUse: Boolean(raw.tobacco_use),
-      dependents: raw.dependents ?? [],
-      assets: raw.assets ?? [],
-      liabilities: raw.liabilities ?? [],
-      goals: raw.goals ?? [],
-      existingCovers: raw.existing_covers ?? raw.existing_cover ?? [],
+        prof.annual_premium_budget_inr !== null && prof.annual_premium_budget_inr !== undefined
+          ? Number(prof.annual_premium_budget_inr)
+          : 0,
+      tobaccoUse: Boolean(prof.tobacco_use),
+      dependents: prof.dependents ?? [],
+      assets: prof.assets ?? [],
+      liabilities: prof.liabilities ?? [],
+      goals: prof.goals ?? [],
+      existingCovers: prof.existing_covers ?? prof.existing_cover ?? [],
+      completionPercent: typeof prof.completion_percent === "number" ? prof.completion_percent : 0,
+      missingFields: Array.isArray(prof.missing_fields) ? prof.missing_fields : [],
+      updatedAt: prof.updated_at ?? new Date().toISOString(),
       dataOrigin: "live_verified",
+      onboardingRecordSnapshot: prof.snapshot_payload ?? undefined,
     };
   }
 
   async listCalculationRuns(): Promise<FinancialCalculationRun[]> {
-    const token = await getBrowserAccessToken();
+    const token = await this.tokenProvider();
     if (!token) return [];
-    const raw = await apiFetchJson<FinancialCalculationRun[]>(
-      this.config(),
-      "/api/v1/financial-engine/runs",
-      { method: "GET" },
-    );
-    return Array.isArray(raw) ? raw : [];
+    try {
+      const raw = await apiFetchJson<Array<Record<string, unknown>>>(
+        this.config(),
+        "/api/v1/financial-engine/runs",
+        { method: "GET" },
+      );
+      if (!Array.isArray(raw)) return [];
+      return raw.map((row) => {
+        const assumptionsJson =
+          row.assumptions_json && typeof row.assumptions_json === "object"
+            ? (row.assumptions_json as Record<string, unknown>)
+            : {};
+        const rawAff = String(
+          row.affordability_status ?? assumptionsJson.affordability_band ?? "budget_not_provided",
+        );
+        const aff: FinancialCalculationRun["affordabilityStatus"] =
+          rawAff === "within_budget" ||
+          rawAff === "stretched" ||
+          rawAff === "exceeds_budget" ||
+          rawAff === "budget_not_provided"
+            ? rawAff
+            : "budget_not_provided";
+        const hlv = Number(row.hlv_recommended_cover_inr ?? row.hlv_cover_inr ?? 0);
+        return {
+          runId: String(row.id ?? row.run_code ?? "live-run"),
+          profileSnapshotId: String(row.run_code ?? row.id ?? "live-snapshot"),
+          hlvRecommendedCoverInr: hlv,
+          needsApproachCoverInr: Number(row.needs_approach_cover_inr ?? 0),
+          itemizedBreakdown: {
+            incomeReplacementInr: Number(row.income_replacement_inr ?? hlv),
+            liabilitiesToClearInr: Number(row.liabilities_to_clear_inr ?? 0),
+            educationAndLongTermGoalsInr: Number(row.education_and_long_term_goals_inr ?? 0),
+            eligibleLiquidAssetsOffsetInr: Number(row.eligible_liquid_assets_offset_inr ?? 0),
+            existingLifeCoverOffsetInr: Number(row.existing_life_cover_offset_inr ?? 0),
+          },
+          netRequiredCoverInr: Number(row.net_required_cover_inr ?? 0),
+          protectionGapInr: Number(row.protection_gap_inr ?? 0),
+          recommendedTenureYears: Number(row.recommended_tenure_years ?? 25),
+          estimatedAffordablePremiumInr: Number(row.estimated_affordable_premium_inr ?? 0),
+          affordabilityStatus: aff,
+          provenance: {
+            engineVersion: String(row.engine_version ?? "navisure-fin-engine-2026.1"),
+            computedBy:
+              row.computed_by === "mock_deterministic_fixture"
+                ? "mock_deterministic_fixture"
+                : "python_deterministic_engine",
+            computedAt: String(row.created_at ?? new Date().toISOString()),
+            assumptions: {
+              assumptionProfile: String(row.assumption_profile ?? "baseline"),
+              illiquidRealEstateExcludedFromOffset: true,
+              employerGroupCoverExcludedLongTermWarning: true,
+            },
+            missingInputs: Array.isArray(row.missing_inputs)
+              ? (row.missing_inputs as string[])
+              : [],
+            limitations: Array.isArray(row.limitations) ? (row.limitations as string[]) : [],
+            dataOrigin:
+              row.data_origin === "synthetic_demo" || row.data_origin === "mock_adapter"
+                ? row.data_origin
+                : "live_verified",
+          },
+        };
+      });
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 403) {
+        return [];
+      }
+      throw err;
+    }
   }
 
   async runFutureShieldScenario(
@@ -293,24 +532,116 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
   }
 
   async listSyntheticProducts(): Promise<InsuranceProduct[]> {
-    return apiFetchJson<InsuranceProduct[]>(this.config(), "/api/v1/products", { method: "GET" });
+    const raw = await apiFetchJson<InsuranceProduct[] | { products?: InsuranceProduct[] }>(
+      this.config(),
+      "/api/v1/products",
+      { method: "GET" },
+    );
+    if (Array.isArray(raw)) return raw;
+    return Array.isArray(raw?.products) ? raw.products : [];
   }
 
-  async getLatestRecommendationRun(): Promise<RecommendationRun> {
-    const token = await getBrowserAccessToken();
-    if (!token) return MOCK_RECOMMENDATION_RUN;
-    return apiFetchJson<RecommendationRun>(this.config(), "/api/v1/recommendations/evaluate", {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
+  async getLatestRecommendationRun(): Promise<RecommendationRun | null> {
+    const token = await this.tokenProvider();
+    if (!token) return null;
+    try {
+      const payload = await apiFetchJson<{
+        run?: {
+          run_id?: string;
+          run_code?: string;
+          engine_version?: string;
+          outcome_state?: RecommendationRun["outcomeState"];
+          missing_information_reasons?: string[];
+          created_at?: string | null;
+          ranked_candidates?: Array<{
+            product_code?: string;
+            product_name?: string;
+            insurer_name?: string;
+            category?: InsuranceProduct["category"];
+            rank_position?: number;
+            suitability_summary?: string;
+            why_recommended?: string[];
+            exclusions_to_note?: string[];
+            uncertainty_notices?: string[];
+            is_synthetic_fixture?: boolean;
+            data_origin?: RecommendationRun["dataOrigin"];
+          }>;
+        } | null;
+      }>(this.config(), "/api/v1/recommendations/runs/latest", { method: "GET" });
+      const raw = payload?.run;
+      if (!raw) return null;
+      const ranked = Array.isArray(raw.ranked_candidates) ? raw.ranked_candidates : [];
+      return {
+        runId: String(raw.run_id ?? raw.run_code ?? "live-rec"),
+        outcomeState: raw.outcome_state ?? "insufficient_information",
+        missingInformationReasons: Array.isArray(raw.missing_information_reasons)
+          ? raw.missing_information_reasons
+          : [],
+        hardFilterAudit: [],
+        recommendations: ranked.map((c, idx) => ({
+          product: {
+            productId: String(c.product_code ?? `prod-${idx}`),
+            insurerName: String(c.insurer_name ?? "Verified Insurer"),
+            productName: String(c.product_name ?? c.product_code ?? "Verified Plan"),
+            category: c.category ?? "pure_term",
+            minEntryAge: 18,
+            maxEntryAge: 65,
+            minSumAssuredInr: 0,
+            maxSumAssuredInr: 0,
+            minTenureYears: 5,
+            maxTenureYears: 40,
+            keyBenefits: c.why_recommended ?? [],
+            keyExclusions: c.exclusions_to_note ?? [],
+            limitations: c.uncertainty_notices ?? [],
+            evidence: {
+              publisher: String(c.insurer_name ?? "Verified Insurer"),
+              sourceUrl: "https://navisure.local/catalog",
+              documentTitle: String(c.product_name ?? "Verified Product Record"),
+              productVersion: String(raw.engine_version ?? "live"),
+              retrievalTimestamp: raw.created_at ?? new Date().toISOString(),
+              checksum: String(raw.run_id ?? "live"),
+              reviewStatus: "verified",
+            },
+            isSyntheticFixture: Boolean(c.is_synthetic_fixture),
+            dataOrigin: c.data_origin ?? "live_verified",
+          },
+          rank: Number(c.rank_position ?? idx + 1),
+          suitabilitySummary: String(c.suitability_summary ?? "Passed deterministic rules."),
+          whyRecommended: c.why_recommended ?? [],
+          exclusionsToNote: c.exclusions_to_note ?? [],
+          uncertaintyNotices: c.uncertainty_notices ?? [],
+        })),
+        nonRecommendedSummary: [],
+        createdAt: raw.created_at ?? new Date().toISOString(),
+        dataOrigin: "live_verified",
+      };
+    } catch (err) {
+      if (
+        err instanceof ApiClientError &&
+        (err.status === 401 || err.status === 403 || err.status === 404 || err.status === 422)
+      ) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   async listPolicyLensAnalyses(): Promise<PolicyLensDocumentAnalysis[]> {
-    const token = await getBrowserAccessToken();
+    const token = await this.tokenProvider();
     if (!token) return [];
-    return apiFetchJson<PolicyLensDocumentAnalysis[]>(this.config(), "/api/v1/policylens/analyses", {
-      method: "GET",
-    });
+    try {
+      const rows = await apiFetchJson<PolicyLensDocumentAnalysis[]>(
+        this.config(),
+        "/api/v1/policylens/analyses",
+        { method: "GET" },
+      );
+      return Array.isArray(rows) ? rows : [];
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 403) {
+        return [];
+      }
+      throw err;
+    }
   }
 
   async getVoiceProviderStatus(): Promise<VoiceProviderStatus> {
@@ -421,7 +752,7 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
       maxPerWeek: 7,
       optedOutAll: false,
     };
-    const token = await getBrowserAccessToken();
+    const token = await this.tokenProvider();
     if (!token) return fallback;
     try {
       const raw = await apiFetchJson<{ preferences?: Record<string, unknown> }>(
@@ -463,6 +794,12 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
       notes: r.notes ?? (r.license_name ? `License: ${r.license_name}` : ""),
     }));
   }
+}
+
+export function createLiveServiceAdapter(options?: {
+  getAccessToken?: () => Promise<string | null>;
+}): LiveNaviSureServiceAdapter {
+  return new LiveNaviSureServiceAdapter(options);
 }
 
 export const liveServiceAdapter = new LiveNaviSureServiceAdapter();

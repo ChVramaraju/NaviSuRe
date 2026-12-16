@@ -19,11 +19,20 @@ export function GlobalConfigExperience() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const personaMode = useAdminPortalStore((s) => s.personaMode);
+  const liveSessionRole = useAdminPortalStore((s) => s.liveSessionRole);
+  const liveActorId = useAdminPortalStore((s) => s.liveActorId);
+  const liveActorName = useAdminPortalStore((s) => s.liveActorName);
   const platformConfig = useAdminPortalStore((s) => s.platformConfig);
   const updatePlatformConfig = useAdminPortalStore((s) => s.updatePlatformConfig);
   const resetAdminPortalState = useAdminPortalStore((s) => s.resetAdminPortalState);
 
-  const access = resolveAdminPortalAccess({ serviceMode: getServiceMode(), personaMode });
+  const access = resolveAdminPortalAccess({
+    serviceMode: getServiceMode(),
+    personaMode,
+    liveSessionRole,
+    liveActorId,
+    liveActorName,
+  });
   const isAdmin = access.allowed && access.role === "admin";
 
   const {

@@ -17,11 +17,15 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
+  buildLiveApiUrl,
   clearBrowserLiveSessionTokens,
   getBrowserAccessToken,
-  getLiveApiBaseUrl,
 } from "@/services/live-adapter";
 import { getNaviSureService } from "@/services/service-provider";
+import { useCustomerWorkspaceStore } from "../../store/useCustomerWorkspaceStore";
+import { useOnboardingStore } from "@/features/onboarding/store/useOnboardingStore";
+import { useFinancialIntelligenceStore } from "@/features/financial-intelligence/store/useFinancialIntelligenceStore";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export interface SecuritySettingsPanelProps {
   serviceMode: "mock" | "live";
@@ -98,7 +102,7 @@ export function SecuritySettingsPanel({
       return;
     }
     try {
-      const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/reset-password`, {
+      const res = await fetch(buildLiveApiUrl("/api/v1/auth/reset-password"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -143,7 +147,7 @@ export function SecuritySettingsPanel({
       return;
     }
     try {
-      await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/logout`, {
+      await fetch(buildLiveApiUrl("/api/v1/auth/logout"), {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
       });
@@ -151,6 +155,13 @@ export function SecuritySettingsPanel({
       // Proceed with local token revocation cleanly
     }
     await clearBrowserLiveSessionTokens();
+    const sb = createSupabaseBrowserClient();
+    if (sb) {
+      await sb.auth.signOut().catch(() => undefined);
+    }
+    useCustomerWorkspaceStore.getState().clearLiveSession();
+    useOnboardingStore.getState().resetOnboardingSession();
+    useFinancialIntelligenceStore.getState().resetFinancialIntelligence();
     setLiveSession(null);
     setSessionNotice("Session token revoked cleanly. Redirecting to /login…");
     if (typeof window !== "undefined") {
@@ -306,7 +317,9 @@ export function SecuritySettingsPanel({
                   <span className="text-muted-foreground">Requires live telecom provider in Stage 2</span>
                 </span>
               </span>
-              <StatusBadge tone="neutral">Stage 2 Pending</StatusBadge>
+              <StatusBadge tone="warning">
+                {serviceMode === "live" ? "SMS Gateway Locked" : "Stage 2 Pending"}
+              </StatusBadge>
             </div>
 
             <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface/85 p-3">

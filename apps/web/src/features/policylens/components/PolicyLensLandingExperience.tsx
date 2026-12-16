@@ -14,13 +14,14 @@ import {
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { D2ConsentGateCard } from "@/features/insurance-discovery/components/D2ConsentGateCard";
 import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/DiscoveryHeroBanner";
 import { useHydratedDiscoveryContext } from "@/features/insurance-discovery/hooks/useHydratedDiscoveryContext";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { MAX_POLICY_FILE_BYTES } from "../model/policyLensSchemas";
 import { usePolicyLensStore } from "../store/usePolicyLensStore";
 
@@ -41,12 +42,14 @@ export function PolicyLensLandingExperience({
   const { locale, m } = useAppMessages();
   const { consents, policyConsentGuards } = useHydratedDiscoveryContext({
     forceAuthenticatedCustomer: true,
+    serviceMode,
   });
 
   const {
     analyses,
     uploadJobs,
     capabilityFeedback,
+    loadAnalyses,
     uploadPolicyDocument,
   } = usePolicyLensStore();
 
@@ -56,10 +59,26 @@ export function PolicyLensLandingExperience({
   const adapterOptions = useMemo(
     () => ({
       serviceMode,
-      liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+      liveApiBaseUrl: getLiveApiBaseUrl(),
     }),
     [serviceMode],
   );
+
+  useEffect(() => {
+    if (
+      serviceMode === "live" &&
+      policyConsentGuards.uploadAndExtractionAllowed &&
+      capabilityFeedback.catalog.status === "idle"
+    ) {
+      void loadAnalyses(adapterOptions);
+    }
+  }, [
+    serviceMode,
+    policyConsentGuards.uploadAndExtractionAllowed,
+    capabilityFeedback.catalog.status,
+    loadAnalyses,
+    adapterOptions,
+  ]);
 
   const handleSelectedFile = async (
     fileName: string,
@@ -114,14 +133,25 @@ export function PolicyLensLandingExperience({
         }
         actions={
           <>
-            <Link
-              href={`/policy-lens/${analyses[0]?.analysisId ?? "syn-policylens-001"}`}
-              data-testid="policylens-open-first-sample"
-              className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-92"
-            >
-              <FileSearch className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{m.discovery.navPolicyLens}</span>
-            </Link>
+            {analyses[0]?.analysisId ? (
+              <Link
+                href={`/policy-lens/${analyses[0].analysisId}`}
+                data-testid="policylens-open-first-sample"
+                className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-92"
+              >
+                <FileSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{m.discovery.navPolicyLens}</span>
+              </Link>
+            ) : (
+              <a
+                href="#policylens-upload-workbench"
+                data-testid="policylens-open-first-sample"
+                className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-92"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Upload First Policy</span>
+              </a>
+            )}
             <Link
               href="/policy-lens/compare"
               data-testid="policylens-goto-compare"
@@ -145,6 +175,7 @@ export function PolicyLensLandingExperience({
 
       {/* Upload Dropzone & File Validation Constraints */}
       <section
+        id="policylens-upload-workbench"
         aria-label="Policy document upload workbench"
         data-testid="policylens-upload-section"
         className="rounded-2xl border border-border bg-card/95 p-5 shadow-xs space-y-4"
@@ -159,7 +190,7 @@ export function PolicyLensLandingExperience({
               <strong>15 MB</strong> ({formatFileSize(MAX_POLICY_FILE_BYTES)}).{" "}
               {serviceMode === "mock"
                 ? "Local Preview simulates extraction locally without transmitting files or running cloud OCR workers."
-                : "Uploads execute via signed private storage when Stage 4 backend connects."}
+                : "Uploads archive to owner-scoped private Supabase Storage, parse text/OCR via DocIntel, and index 384-dim embeddings for evidence-grounded Q&A."}
             </p>
           </div>
           <StatusBadge tone="neutral">PDF / DOCX · Max 15 MB</StatusBadge>
@@ -329,7 +360,9 @@ export function PolicyLensLandingExperience({
                     <p className="text-[11px] text-muted-foreground">
                       {formatFileSize(job.fileSizeBytes)} ·{" "}
                       {job.failureReason ??
-                        "Processed locally in session preview — review extracted clauses carefully."}
+                        (job.isLocalPreviewSimulation
+                          ? "Processed locally in session preview — review extracted clauses carefully."
+                          : "Archived in private Storage and parsed via live DocIntel OCR — inspect extracted clauses carefully.")}
                     </p>
                   </div>
 
@@ -357,12 +390,31 @@ export function PolicyLensLandingExperience({
               Available PolicyLens Reports ({analyses.length})
             </h2>
             <p className="text-xs text-muted-foreground">
-              Inspect sample synthetic policies or newly simulated session uploads inside the 4-layer
-              evidence workbench.
+              {serviceMode === "live"
+                ? "Inspect your uploaded policy PDF/DOCX analyses stored privately under your account inside the 4-layer evidence workbench."
+                : "Inspect sample synthetic policies or newly simulated session uploads inside the 4-layer evidence workbench."}
             </p>
           </div>
         </div>
 
+        {serviceMode === "live" && analyses.length === 0 ? (
+          <div
+            data-testid="policylens-live-empty"
+            className="rounded-2xl border border-dashed border-border-interactive bg-card/80 p-6 text-center text-xs text-muted-foreground space-y-1.5"
+          >
+            <p className="font-semibold text-foreground">
+              {capabilityFeedback.catalog.status === "loading"
+                ? "Loading your private PolicyLens documents..."
+                : !policyConsentGuards.uploadAndExtractionAllowed
+                  ? "Grant Policy Document Intelligence consent above to upload or view your PolicyLens analyses."
+                  : "No live PolicyLens documents uploaded yet."}
+            </p>
+            <p>
+              Synthetic sample certificates remain strictly isolated in Mock / Local Preview mode.
+              Upload any real PDF or DOCX brochure/wording above to run live extraction and AI Q&amp;A.
+            </p>
+          </div>
+        ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {analyses.map((doc) => {
             const requiresReview = doc.extractionStatus === "requires_review";
@@ -444,6 +496,7 @@ export function PolicyLensLandingExperience({
             );
           })}
         </div>
+        )}
       </section>
     </div>
   );

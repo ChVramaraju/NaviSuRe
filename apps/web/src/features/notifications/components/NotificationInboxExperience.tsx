@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/DiscoveryHeroBanner";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import type { NotificationCategory } from "../model/notificationTypes";
 import { useNotificationStore } from "../store/useNotificationStore";
 
@@ -52,7 +53,7 @@ export function NotificationInboxExperience({
   useEffect(() => {
     void loadNotifications({
       serviceMode,
-      liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+      liveApiBaseUrl: getLiveApiBaseUrl(),
     });
   }, [loadNotifications, serviceMode]);
 
@@ -181,7 +182,7 @@ export function NotificationInboxExperience({
             onClick={() =>
               void loadNotifications({
                 serviceMode,
-                liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+                liveApiBaseUrl: getLiveApiBaseUrl(),
               })
             }
           >

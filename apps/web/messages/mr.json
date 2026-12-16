@@ -465,5 +465,30 @@
     "auditScopeNotice": "स्थानिक सत्र ऑडिट नोंद (`local_preview_session_only`). Stage 2/10 मध्ये कायमस्वरूपी डेटाबेस ऑडिट सुरू होईल.",
     "syntheticBannerNotice": "लोकल प्रिव्ह्यूमध्ये 14 सिंथेटिक उत्पादने, 15 सल्लागार, 200 गोपनीयता-संरक्षित ग्राहक आणि 6 `not_deployed` मॉडेल्स आहेत.",
     "notDeployedBadge": "तैनात नाही (प्रामाणिक स्थिती)"
+  },
+  "voiceUi": {
+    "micStart": "व्हॉइस इनपुट सुरू करा",
+    "micStop": "थांबवा आणि मजकूर करा",
+    "stopSpeaking": "बोलणे थांबवा",
+    "replayAudio": "पुन्हा ऐका",
+    "handsFreeLabel": "हँड्स-फ्री ऑटो-स्टॉप",
+    "autoSpeakLabel": "उत्तरे आपोआप ऐका",
+    "listeningPrompt": "लक्षपूर्वक ऐकत आहोत... सहज बोला",
+    "processingSpeech": "आवाजाचे मजकुरात रूपांतर होत आहे...",
+    "speakingReply": "उत्तर ऐकवले जात आहे...",
+    "interruptedStatus": "ऑडिओ थांबवला",
+    "languageSwitchNotice": "वेगळी बोललेली भाषा ओळखली गेली",
+    "switchLanguageCta": "भाषा बदला",
+    "keepLanguageCta": "सध्याची भाषा ठेवा",
+    "permissionDenied": "मायक्रोफोनची परवानगी नाकारली आहे. कृपया परवानगी द्या किंवा खाली टाइप करा.",
+    "micUnavailable": "या ब्राउझरमध्ये मायक्रोफोन रेकॉर्डिंग उपलब्ध नाही.",
+    "consentRequired": "बहुभाषिक व्हॉइससाठी कृपया AI Advisory संमती द्या.",
+    "rateLimited": "व्हॉइस सेवा सध्या व्यस्त आहे. थोड्या वेळाने पुन्हा प्रयत्न करा.",
+    "providerUnavailable": "लाइव्ह व्हॉइस सेवा सध्या उपलब्ध नाही.",
+    "liveVoiceBadge": "लाइव्ह बहुभाषिक व्हॉइस",
+    "mockVoiceBadge": "लोकल प्रिव्ह्यू व्हॉइस",
+    "fallbackUsedNote": "बॅकअप व्हॉइस सेवा वापरली",
+    "transcriptPreviewLabel": "ऐकलेला मजकूर (पाठवण्यापूर्वी संपादित करा)",
+    "editTranscriptHint": "गरज असल्यास शब्द दुरुस्त करून पाठवा."
   }
 }

@@ -12,13 +12,15 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import type { SupportedLocale } from "@navisure/shared-config";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConversationalAssistantPanel } from "@/features/ai-assistant/components/ConversationalAssistantPanel";
 import type { AssistantActionChip } from "@/features/ai-assistant/model/aiAssistantTypes";
 import { generateNaviSuReAiReply } from "@/features/ai-assistant/services/navisureAiEngine";
+import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
 import { useAiAssistantStore } from "@/features/ai-assistant/store/useAiAssistantStore";
 import { useHydratedDiscoveryContext } from "../hooks/useHydratedDiscoveryContext";
 import { catalogService } from "../services/insuranceDiscoveryAdapter";
@@ -27,6 +29,7 @@ import {
   CATEGORY_EDITORIAL_MAP,
   formatDiscoveryCompactInr,
   formatDiscoveryInr,
+  resolveDiscoveryAdapterOptions,
 } from "../utils/formatDiscoveryDisplay";
 import { DiscoveryHeroBanner } from "./DiscoveryHeroBanner";
 
@@ -40,12 +43,24 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
   const {
     products,
     shortlistedProductIds,
+    capabilityFeedback,
+    loadCatalog,
     toggleShortlistProduct,
     clearShortlist,
   } = useInsuranceDiscoveryStore();
   const { consentGuards, context } = useHydratedDiscoveryContext({
     isAuthenticatedSession: serviceMode === "mock",
+    serviceMode,
   });
+  const adapterOptions = useMemo(
+    () => resolveDiscoveryAdapterOptions(serviceMode),
+    [serviceMode],
+  );
+  useEffect(() => {
+    if (serviceMode === "live" && capabilityFeedback.catalog.status === "idle") {
+      void loadCatalog(adapterOptions);
+    }
+  }, [serviceMode, capabilityFeedback.catalog.status, loadCatalog, adapterOptions]);
   const setThreadError = useAiAssistantStore((s) => s.setThreadError);
 
   const [differencesOnly, setDifferencesOnly] = useState(false);
@@ -89,7 +104,7 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
     () =>
       Math.max(
         1,
-        ...shortlistedProducts.map((p) => p.overlay.indicativeAnnualPremiumInr),
+        ...shortlistedProducts.map((p) => p.overlay.indicativeAnnualPremiumInr ?? 0),
       ),
     [shortlistedProducts],
   );
@@ -105,19 +120,26 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
 
   const handleRestoreSamplePair = () => {
     clearShortlist();
-    toggleShortlistProduct("syn-prod-01");
-    toggleShortlistProduct("syn-prod-04");
+    if (serviceMode === "mock") {
+      toggleShortlistProduct("syn-prod-01");
+      toggleShortlistProduct("syn-prod-04");
+      return;
+    }
+    products.slice(0, 2).forEach((p) => toggleShortlistProduct(p.productId));
   };
 
   const diffCount = comparisonResult
     ? comparisonResult.rows.filter((r) => r.hasMaterialDifference).length
     : 0;
-  const minComparePrem = shortlistedProducts.length
-    ? Math.min(...shortlistedProducts.map((p) => p.overlay.indicativeAnnualPremiumInr))
-    : 0;
-  const maxComparePrem = shortlistedProducts.length
-    ? Math.max(...shortlistedProducts.map((p) => p.overlay.indicativeAnnualPremiumInr))
-    : 0;
+  const quotedComparePrems = shortlistedProducts
+    .map((p) => p.overlay.indicativeAnnualPremiumInr)
+    .filter((v): v is number => typeof v === "number");
+  const minComparePrem = quotedComparePrems.length
+    ? Math.min(...quotedComparePrems)
+    : null;
+  const maxComparePrem = quotedComparePrems.length
+    ? Math.max(...quotedComparePrems)
+    : null;
   const maxCompareCover = shortlistedProducts.length
     ? Math.max(...shortlistedProducts.map((p) => p.maxSumAssuredInr))
     : 0;
@@ -125,13 +147,48 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
     (p) => p.overlay.missingVerificationFields.length > 0,
   );
 
-  const handleComparisonAiTurn = async (question: string, inputMode: "text" | "voice") => {
+  const liveConvIdRef = useRef<string | null>(null);
+
+  const handleComparisonAiTurn = async (
+    question: string,
+    inputMode: "text" | "voice",
+    spokenLocale?: SupportedLocale,
+  ) => {
     if (serviceMode === "live") {
-      setThreadError(
-        "navisure_ai",
-        "Live AI comparison explanations await Stage 5/7 backend integration. Live mode refuses silent mock fallback.",
-      );
-      return null;
+      try {
+        const planContext = shortlistedProducts
+          .map((p) => `${p.productName} by ${p.insurerName}${p.uin ? ` (UIN ${p.uin})` : ""}`)
+          .join("; ");
+        const res = await submitLiveAdvisorTurn({
+          message: `Comparing shortlisted plans [${planContext}]. Customer question: ${question}`,
+          locale,
+          inputMode,
+          autoDetectLanguage: true,
+          detectedSpeechLocale: spokenLocale,
+          scope: "customer_advisor",
+          conversationId: liveConvIdRef.current,
+        });
+        if (res.conversationId) {
+          liveConvIdRef.current = res.conversationId;
+        }
+        return {
+          messageId: res.checkpointId || `live-cmp-ai-${Date.now()}`,
+          role: "assistant" as const,
+          content: res.assistantReply || "No comparison insight returned.",
+          inputMode,
+          responseLocale: res.responseLocale,
+          createdAt: new Date().toISOString(),
+          dataOrigin: "live_verified_llm" as const,
+        };
+      } catch (err) {
+        setThreadError(
+          "navisure_ai",
+          err instanceof Error
+            ? err.message
+            : "Live AI comparison explanation failed. Verify `ai_advisory` consent.",
+        );
+        return null;
+      }
     }
     return generateNaviSuReAiReply({
       question,
@@ -302,9 +359,11 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
             inspect a verified plan alongside one with unverified insurer metrics.
           </p>
           <div className="flex flex-wrap items-center gap-2.5">
-            <Button type="button" onClick={handleRestoreSamplePair}>
-              Load Sample Pair (Plan 1 vs Plan 4)
-            </Button>
+            {products.length > 0 ? (
+              <Button type="button" onClick={handleRestoreSamplePair}>
+                {serviceMode === "mock" ? "Load Sample Pair (Plan 1 vs Plan 4)" : "Compare First Two Plans"}
+              </Button>
+            ) : null}
             <Link
               href="/products"
               className="rounded-xl border border-border-interactive bg-card px-4 py-2 text-xs font-semibold text-foreground"
@@ -330,7 +389,9 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
             <div className="rounded-xl border border-border/75 bg-surface/80 p-3">
               <p className="text-muted-foreground">Outlay Spread</p>
               <p className="mt-1 font-semibold text-foreground">
-                {formatDiscoveryInr(minComparePrem)} – {formatDiscoveryInr(maxComparePrem)}/yr
+                {minComparePrem !== null && maxComparePrem !== null
+                  ? `${formatDiscoveryInr(minComparePrem)} – ${formatDiscoveryInr(maxComparePrem)}/yr`
+                  : "Quote Required"}
               </p>
             </div>
             <div className="rounded-xl border border-border/75 bg-surface/80 p-3">
@@ -381,12 +442,11 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
                   10,
                   Math.round((plan.maxSumAssuredInr / maxCoverAcrossSelection) * 100),
                 );
-                const premPct = Math.max(
-                  10,
-                  Math.round(
-                    (plan.overlay.indicativeAnnualPremiumInr / maxPremiumAcrossSelection) * 100,
-                  ),
-                );
+                const premVal = plan.overlay.indicativeAnnualPremiumInr;
+                const premPct =
+                  premVal !== null
+                    ? Math.max(10, Math.round((premVal / maxPremiumAcrossSelection) * 100))
+                    : 0;
                 return (
                   <div
                     key={plan.productId}
@@ -425,7 +485,9 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
                         <div className="flex justify-between text-muted-foreground">
                           <span>Indicative Outlay</span>
                           <span className="font-semibold text-foreground">
-                            {formatDiscoveryInr(plan.overlay.indicativeAnnualPremiumInr)}/yr
+                            {premVal !== null
+                              ? `${formatDiscoveryInr(premVal)}/yr`
+                              : "Unavailable"}
                           </span>
                         </div>
                         <div className="mt-1 h-2 overflow-hidden rounded-full bg-elevated">
@@ -646,7 +708,11 @@ export function PlanComparisonExperience({ serviceMode }: PlanComparisonExperien
             persona="navisure_ai"
             title="Ask NaviSuRe AI About These Differences"
             subtitle="Inspect why one plan costs more, which offers a longer policy term, exclusions differences, or missing metrics across your shortlisted comparison set."
-            welcomeSummary={`Comparing ${shortlistedProducts.map((p) => p.productName).join(" vs. ")} with explicit synthetic provenance (never inventing an artificial 'best' winner).`}
+            welcomeSummary={`Comparing ${shortlistedProducts.map((p) => p.productName).join(" vs. ")} with ${
+              shortlistedProducts.some((p) => p.isSyntheticFixture)
+                ? "explicit synthetic provenance (never inventing an artificial winner)"
+                : "verified official insurer brochure provenance (never inventing an artificial winner)"
+            }.`}
             suggestedQuestions={[
               "Why is the higher-priced plan more expensive?",
               "Which product offers a longer policy term?",

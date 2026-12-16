@@ -76,3 +76,35 @@ export const notificationPreferencesSchema = z.object({
   maxPerWeek: z.number().int().min(0).max(21),
   optedOutAll: z.boolean(),
 });
+
+export const verifiedInsurerSchema = z.object({
+  insurerCode: z.string().min(2).max(80),
+  displayName: z.string().min(2).max(160),
+  legalName: z.string().nullable().optional(),
+  brandName: z.string().nullable().optional(),
+  shortCode: z.string().min(2).max(20),
+  category: z.enum(["india_readiness_slot", "synthetic_demo_insurer", "official_indian_insurer"]),
+  irdaiRegNumber: z.string().nullable().optional(),
+  regulatoryRef: z.string().min(2),
+  readinessState: z.string().min(2),
+  websiteUrl: z.string().url().nullable().optional(),
+  customerServiceSummary: z.string().nullable().optional(),
+  companyDescription: z.string().nullable().optional(),
+  logoAssetUrl: z.string().nullable().optional(),
+  sourceUrls: z.array(z.string()).default([]),
+  isActive: z.boolean().default(true),
+  isSyntheticFixture: z.boolean(),
+});
+
+export const productExtractionEvidenceSchema = z.object({
+  fieldKey: z.string().min(1).max(80),
+  extractedValueText: z.string().nullable(),
+  sourceUrl: z.string().min(4),
+  documentName: z.string().min(1),
+  pageNumber: z.number().int().positive().nullable().optional(),
+  sectionRef: z.string().nullable().optional(),
+  supportingText: z.string().min(1),
+  extractionMethod: z.string().min(1),
+  confidence: z.number().min(0).max(1).nullable().optional(),
+  verificationStatus: z.enum(["pending_review", "verified", "rejected", "conflicting", "unknown"]),
+});

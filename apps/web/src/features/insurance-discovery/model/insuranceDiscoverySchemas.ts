@@ -113,24 +113,127 @@ const evidenceMetadataSchema = z.object({
   reviewStatus: z.enum(["verified", "requires_human_review", "synthetic_fixture"]),
 });
 
+const productExtractionEvidenceItemSchema = z.object({
+  fieldKey: z.string(),
+  extractedValueText: z.string().nullable().default(null),
+  sourceUrl: z.string().nullish().transform((v) => v ?? ""),
+  documentName: z.string().nullish().transform((v) => v ?? ""),
+  pageNumber: z.number().int().nullish(),
+  sectionRef: z.string().nullish(),
+  supportingText: z.string().nullish().transform((v) => v ?? ""),
+  extractionMethod: z.string().nullish().transform((v) => v ?? "deterministic"),
+  confidence: z.number().nullish(),
+  verificationStatus: z.enum(["pending_review", "verified", "rejected", "conflicting", "unknown"]),
+  verifiedAt: z.string().nullish(),
+});
+
 const liveInsuranceProductSchema = z.object({
   productId: z.string().min(1),
+  insurerCode: z.string().optional(),
+  insurerId: z.string().optional(),
   insurerName: z.string().min(1),
   productName: z.string().min(1),
   category: z.enum(INSURANCE_PRODUCT_CATEGORIES),
   minEntryAge: z.number().int().min(0),
   maxEntryAge: z.number().int().max(100),
+  maxMaturityAge: z.number().int().nullish(),
   minSumAssuredInr: z.number().finite().min(0),
   maxSumAssuredInr: z.number().finite().min(0),
   minTenureYears: z.number().int().min(1),
   maxTenureYears: z.number().int().max(100),
-  indicativeAnnualPremiumInr: z.number().finite().min(0).optional(),
+  indicativeAnnualPremiumInr: z
+    .number()
+    .finite()
+    .min(0)
+    .nullish()
+    .transform((v) => v ?? undefined),
   keyBenefits: z.array(z.string()),
   keyExclusions: z.array(z.string()),
   limitations: z.array(z.string()),
+  uin: z.string().nullish(),
+  productType: z.string().nullish(),
+  planVariant: z.string().nullish(),
+  brochureUrl: z.string().nullish(),
+  policyWordingUrl: z.string().nullish(),
+  prospectusUrl: z.string().nullish(),
+  pidUrl: z.string().nullish(),
+  archivedDocumentPath: z.string().nullish(),
+  premiumPaymentTermSummary: z.string().nullish(),
+  premiumPaymentFrequencies: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? undefined),
+  premiumPaymentOptions: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? undefined),
+  deathBenefitSummary: z.string().nullish(),
+  maturityBenefitSummary: z.string().nullish(),
+  survivalBenefitSummary: z.string().nullish(),
+  guaranteedBenefitsSummary: z.string().nullish(),
+  nonGuaranteedBenefitsSummary: z.string().nullish(),
+  bonusInfo: z.string().nullish(),
+  ridersAvailable: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string().nullish(),
+        eligibilityNote: z.string().nullish(),
+        uin: z.string().nullish(),
+      }),
+    )
+    .nullish()
+    .transform((v) => v ?? undefined),
+  riderEligibilitySummary: z.string().nullish(),
+  conditionsSummary: z.string().nullish(),
+  surrenderProvisions: z.string().nullish(),
+  loanProvisions: z.string().nullish(),
+  gracePeriodSummary: z.string().nullish(),
+  revivalConditions: z.string().nullish(),
+  taxInformation: z.string().nullish(),
+  premiumNotes: z.string().nullish(),
+  availabilityConditions: z.string().nullish(),
+  isQuoteApiSupported: z.boolean().optional(),
+  variantOptions: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? undefined),
+  fieldEvidence: z
+    .array(productExtractionEvidenceItemSchema)
+    .nullish()
+    .transform((v) => v ?? undefined),
   evidence: evidenceMetadataSchema,
   isSyntheticFixture: z.boolean(),
   dataOrigin: z.enum(["live_verified", "synthetic_demo", "mock_adapter"]),
+});
+
+export const liveInsurerDirectoryResponseSchema = z.object({
+  insurers: z.array(
+    z.object({
+      insurerId: z.string().min(1),
+      displayName: z.string().min(1),
+      legalName: z.string().nullish(),
+      brandName: z.string().nullish(),
+      shortCode: z.string().nullish(),
+      category: z.string(),
+      regulatoryRef: z.string(),
+      readinessState: z.string(),
+      maintenanceHold: z.boolean().default(false),
+      supportedCategories: z.array(z.string()).default([]),
+      freshnessNote: z.string().nullish(),
+      websiteUrl: z.string().nullish(),
+      companyDescription: z.string().nullish(),
+      customerServiceSummary: z.string().nullish(),
+      contactDetails: z.record(z.string(), z.unknown()).nullish(),
+      sourceUrls: z.array(z.string()).default([]),
+      verifiedAt: z.string().nullish(),
+      lastCheckedAt: z.string().nullish(),
+      isSyntheticFixture: z.boolean(),
+      dataOrigin: z.enum(["live_verified", "synthetic_demo", "mock_adapter"]),
+      publishedProductCount: z.number().int().default(0),
+      underReviewProductCount: z.number().int().default(0),
+    }),
+  ),
 });
 
 export const liveCatalogResponseSchema = z.object({

@@ -10,7 +10,15 @@ import { LoginAmbientCanvas } from "./LoginAmbientCanvas";
 import { LoginAuthCard } from "./LoginAuthCard";
 import { LoginIllustrationStage } from "./LoginIllustrationStage";
 
-export function LoginExperience() {
+export interface LoginExperienceProps {
+  initialAuthError?: string | null;
+  initialNextPath?: string | null;
+}
+
+export function LoginExperience({
+  initialAuthError = null,
+  initialNextPath = null,
+}: LoginExperienceProps = {}) {
   const visualStageRef = useRef<HTMLElement | null>(null);
 
   return (
@@ -88,7 +96,7 @@ export function LoginExperience() {
       {/* Compact Mobile & Tablet Header (hidden on Desktop lg+) */}
       <header className="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/85 px-3 py-2.5 backdrop-blur-md sm:px-5 lg:hidden">
         <Link
-          href="/"
+          href={process.env.NEXT_PUBLIC_SERVICE_MODE === "live" ? "/?landing=1" : "/"}
           className="inline-flex items-center gap-2 rounded-lg text-sm font-semibold text-foreground"
         >
           <BrandEmblem size="sm" priority className="[&_img]:h-7" />
@@ -99,7 +107,7 @@ export function LoginExperience() {
           <ThemeToggle />
           <LocaleSwitcher />
           <Link
-            href="/"
+            href={process.env.NEXT_PUBLIC_SERVICE_MODE === "live" ? "/?landing=1" : "/"}
             aria-label="Back to landing page"
             className="inline-flex items-center gap-1 rounded-lg border border-border-interactive bg-card/90 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-elevated"
           >
@@ -131,7 +139,10 @@ export function LoginExperience() {
           </div>
 
           <div className="my-auto flex w-full items-center justify-center py-2 sm:py-4">
-            <LoginAuthCard />
+            <LoginAuthCard
+              initialAuthError={initialAuthError}
+              initialNextPath={initialNextPath}
+            />
           </div>
 
           <footer className="mx-auto w-full max-w-[440px] rounded-lg border border-[#8E7977]/28 bg-[#F7F1EB]/86 px-3 py-2 text-center text-[11px] leading-relaxed text-[#463A39] backdrop-blur-sm dark:border-border/40 dark:bg-[#171213]/75 dark:text-muted-foreground lg:text-left">

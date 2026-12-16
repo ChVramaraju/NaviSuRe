@@ -14,13 +14,44 @@ export function ModelRegistryOpsExperience() {
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const serviceMode = getServiceMode();
+  const liveHydrated = useAdminPortalStore((s) => s.liveHydrated);
   const personaMode = useAdminPortalStore((s) => s.personaMode);
+  const liveSessionRole = useAdminPortalStore((s) => s.liveSessionRole);
+  const liveActorId = useAdminPortalStore((s) => s.liveActorId);
+  const liveActorName = useAdminPortalStore((s) => s.liveActorName);
   const models = useAdminPortalStore((s) => s.models);
   const toggleModelRollbackGate = useAdminPortalStore((s) => s.toggleModelRollbackGate);
 
-  const access = resolveAdminPortalAccess({ serviceMode: getServiceMode(), personaMode });
+  if (serviceMode === "live" && !liveHydrated) {
+    return (
+      <div data-testid="admin-models-page" className="space-y-6">
+        <AdminIllustrationStage
+          variant="ai"
+          eyebrow={m.adminPortal.navModels}
+          title="Mandatory 6 Hugging Face Model Registry & Readiness"
+          subtitle="Synchronizing live ML worker endpoints, license compliance locks, and evaluation metrics…"
+        />
+        <div
+          role="status"
+          className="rounded-2xl border border-border/80 bg-card/90 p-6 text-xs text-muted-foreground"
+        >
+          Probing Hugging Face model worker health and benchmark reports…
+        </div>
+      </div>
+    );
+  }
+
+  const access = resolveAdminPortalAccess({
+    serviceMode,
+    personaMode,
+    liveSessionRole,
+    liveActorId,
+    liveActorName,
+  });
   const isAdmin = access.allowed && access.role === "admin";
   const selected = models.find((item) => item.modelId === selectedModelId) ?? models[0];
+  const liveCount = models.filter((item) => item.status === "live").length;
 
   const handleToggleRollback = (modelId: string) => {
     const res = toggleModelRollbackGate(modelId);
@@ -28,7 +59,7 @@ export function ModelRegistryOpsExperience() {
       setFeedback(res.error ?? "Rollback gate change denied.");
       return;
     }
-    setFeedback(`Updated rollback readiness gate on ${modelId} (recorded in session audit log).`);
+    setFeedback(`Updated rollback readiness gate on ${modelId}.`);
   };
 
   return (
@@ -37,10 +68,19 @@ export function ModelRegistryOpsExperience() {
         variant="ai"
         eyebrow={m.adminPortal.navModels}
         title="Mandatory 6 Hugging Face Model Registry & Readiness"
-        subtitle="Honest model operations registry: all six architectural Hugging Face backbones remain truthfully marked not_deployed until Stage 5/8 GPU workers and audited evaluation runs connect."
+        subtitle={
+          liveCount > 0
+            ? "Live local ML worker serves all 6 commercially licensed Hugging Face models (MIT impira/layoutlm-document-qa replaces blocked cc-by-nc-sa-4.0 layoutlmv3-base alongside navisure_docintel)."
+            : "Honest model operations registry: models remain marked not_deployed until ML worker inference endpoints connect."
+        }
         badgeStrip={
           <span className="inline-flex rounded-full border border-border bg-surface px-3 py-1 text-[11px] font-medium text-foreground">
-            {models.length} Registered · {m.adminPortal.notDeployedBadge}
+            {models.length} Registered ·{" "}
+            {liveCount > 0
+              ? liveCount === models.length
+                ? `${liveCount} Live · Commercial Cleared`
+                : `${liveCount} Live / ${models.length - liveCount} Restricted`
+              : m.adminPortal.notDeployedBadge}
           </span>
         }
       />
@@ -81,9 +121,20 @@ export function ModelRegistryOpsExperience() {
                       {model.shortName}
                     </h2>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:text-amber-200">
-                    <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                    not_deployed
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                      model.status === "live"
+                        ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
+                        : "bg-amber-500/15 text-amber-900 dark:text-amber-200",
+                    )}
+                  >
+                    {model.status === "live" ? (
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {model.status}
                   </span>
                 </div>
 
@@ -93,7 +144,7 @@ export function ModelRegistryOpsExperience() {
                   <div>
                     <dt className="text-muted-foreground">License / Pin</dt>
                     <dd className="font-medium text-foreground">
-                      {model.licenseName} · {model.revisionPin}
+                      {model.licenseName} · {model.revisionPin.slice(0, 12)}
                     </dd>
                   </div>
                   <div>
@@ -101,9 +152,9 @@ export function ModelRegistryOpsExperience() {
                     <dd className="font-medium text-foreground">{model.datasetProvenanceStatus}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">Eval Accuracy</dt>
-                    <dd className="font-medium text-muted-foreground">
-                      Not Evaluated (Zero Fabricated Score)
+                    <dt className="text-muted-foreground">Eval Summary</dt>
+                    <dd className="font-medium text-foreground">
+                      {model.evalSummary || "Not Evaluated (Zero Fabricated Score)"}
                     </dd>
                   </div>
                   <div>

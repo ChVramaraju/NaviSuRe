@@ -1,12 +1,41 @@
 import type { InsuranceProduct } from "@navisure/shared-types";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import type { DiscoveryAdapterOptions } from "../services/insuranceDiscoveryAdapter";
+
+export function sanitizeDiscoveryCopy(raw: string | null | undefined): string {
+  if (!raw) return "";
+  let cleaned = String(raw).replace(/^[\s\uf0b7\u2022\u25aa\u25ab\u25ba\u25cf]+/g, "").trim();
+  cleaned = cleaned.replace(/<\s*add\s+([^>]+?)\s*>\s*\*?/gi, (_m, inner: string) => {
+    const token = String(inner).trim().toLowerCase();
+    if (token === "sa" || token === "sum assured") {
+      return "Determined at quotation & plan variant selection (verify on official insurer quote)";
+    }
+    return `[${String(inner).trim()} unavailable in summary — verify on insurer quote]`;
+  });
+  return cleaned.replace(/\s{2,}/g, " ").replace(/[\s*]+$/g, "").trim();
+}
+
+export function sanitizeDiscoveryList(items: readonly string[] | null | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items ?? []) {
+    const text = sanitizeDiscoveryCopy(item);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(text);
+    }
+  }
+  return out;
+}
 
 export function resolveDiscoveryAdapterOptions(
   serviceMode: "mock" | "live",
 ): DiscoveryAdapterOptions {
   return {
     serviceMode,
-    liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+    liveApiBaseUrl: getLiveApiBaseUrl(),
   };
 }
 

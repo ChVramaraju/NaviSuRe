@@ -29,7 +29,13 @@ import {
 import { useAdminPortalStore } from "../store/useAdminPortalStore";
 import { AdminAccessForbiddenState } from "./AdminAccessForbiddenState";
 
-export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
+export function AdminWorkspaceShell({
+  children,
+  initialSession = null,
+}: {
+  children: ReactNode;
+  initialSession?: AuthSession | null;
+}) {
   const pathname = usePathname() ?? "/admin";
   const { m } = useAppMessages();
   const hydrated = useIsHydrated();
@@ -37,8 +43,10 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
 
   const serviceMode = getServiceMode();
   const previewEnabled = isAdminPersonaPreviewEnabled(serviceMode);
-  const [liveSession, setLiveSessionState] = useState<AuthSession | null>(null);
-  const [liveSessionChecked, setLiveSessionChecked] = useState(serviceMode !== "live");
+  const [liveSession, setLiveSessionState] = useState<AuthSession | null>(initialSession);
+  const [liveSessionChecked, setLiveSessionChecked] = useState(
+    serviceMode !== "live" || Boolean(initialSession),
+  );
 
   const personaMode = useAdminPortalStore((s) => s.personaMode);
   const setPersonaMode = useAdminPortalStore((s) => s.setPersonaMode);
@@ -50,24 +58,30 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (serviceMode !== "live") return;
+    if (initialSession) {
+      useAdminPortalStore.getState().setLiveSession(initialSession);
+    }
     let active = true;
     getNaviSureService()
       .getCurrentSession()
       .then((session) => {
         if (!active) return;
-        setLiveSessionState(session);
+        const resolved = session ?? initialSession;
+        setLiveSessionState(resolved);
         setLiveSessionChecked(true);
-        useAdminPortalStore.getState().setLiveSession(session);
+        useAdminPortalStore.getState().setLiveSession(resolved);
       })
       .catch(() => {
         if (!active) return;
-        setLiveSessionState(null);
+        if (!initialSession) {
+          setLiveSessionState(null);
+        }
         setLiveSessionChecked(true);
       });
     return () => {
       active = false;
     };
-  }, [serviceMode]);
+  }, [serviceMode, initialSession]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -212,13 +226,28 @@ export function AdminWorkspaceShell({ children }: { children: ReactNode }) {
                 : "403 Boundary"}
             </span>
           </span>
-          <Link
-            href="/dashboard"
-            onClick={onNavigate}
-            className="shrink-0 font-medium text-[#F7F1EB] underline-offset-4 hover:text-[#D8B991] hover:underline"
-          >
-            Customer Portal →
-          </Link>
+          <div className="flex shrink-0 items-center gap-2">
+            {serviceMode === "live" && liveSession?.availableRoles?.includes("advisor") && (
+              <Link
+                href="/advisor/dashboard"
+                onClick={onNavigate}
+                className="font-medium text-[#E9DCD5] underline-offset-4 hover:text-[#D8B991] hover:underline"
+              >
+                Advisor
+              </Link>
+            )}
+            {(serviceMode !== "live" ||
+              liveSession?.availableRoles?.includes("customer") ||
+              liveSession?.role === "admin") && (
+              <Link
+                href="/dashboard"
+                onClick={onNavigate}
+                className="font-medium text-[#F7F1EB] underline-offset-4 hover:text-[#D8B991] hover:underline"
+              >
+                Customer Portal →
+              </Link>
+            )}
+          </div>
         </div>
       </div>
 

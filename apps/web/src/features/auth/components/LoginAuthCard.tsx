@@ -24,7 +24,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { createSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
-  getLiveApiBaseUrl,
+  AccountStatusBlockedError,
+  buildLiveApiUrl,
   persistBrowserLiveSessionTokens,
 } from "@/services/live-adapter";
 import { MOCK_AUTH_CAPABILITIES } from "@/services/mock-data";
@@ -41,16 +42,54 @@ interface AuthStatusFeedback {
   detail: string;
 }
 
-export function LoginAuthCard() {
+function safeNextRedirectPath(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return null;
+  }
+  return trimmed;
+}
+
+export interface LoginAuthCardProps {
+  initialAuthError?: string | null;
+  initialNextPath?: string | null;
+}
+
+export function LoginAuthCard({
+  initialAuthError = null,
+  initialNextPath = null,
+}: LoginAuthCardProps = {}) {
   const { locale, m } = useAppMessages();
   const [modeTab, setModeTab] = useState<AuthModeTab>("password");
   const [showPassword, setShowPassword] = useState(false);
   const [showRecoveryHint, setShowRecoveryHint] = useState(false);
   const [otpChannel, setOtpChannel] = useState<OtpActiveChannel>("email_otp");
   const [otpSentDestination, setOtpSentDestination] = useState<string | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [capabilities, setCapabilities] = useState<AuthProviderCapabilities>(MOCK_AUTH_CAPABILITIES);
-  const [feedback, setFeedback] = useState<AuthStatusFeedback | null>(null);
+  const [feedback, setFeedback] = useState<AuthStatusFeedback | null>(() => {
+    if (!initialAuthError) return null;
+    const errorMessages: Record<string, string> = {
+      oauth_cancelled:
+        "Google sign-in was cancelled before completion. You can try again or use email sign-in below.",
+      oauth_exchange_failed:
+        "Google OAuth token exchange failed or expired. Please try signing in again.",
+      oauth_state_invalid:
+        "Security callback state was missing or expired. Please start Google sign-in again.",
+      account_suspended:
+        "This NaviSuRe account is currently suspended or deactivated. Contact support for assistance.",
+    };
+    return {
+      tone: "error",
+      title: "Authentication did not complete",
+      detail:
+        errorMessages[initialAuthError] ??
+        "Unable to verify your login callback. Please sign in again.",
+    };
+  });
   const [oauthBusy, setOauthBusy] = useState(false);
+  const nextPath = safeNextRedirectPath(initialNextPath);
 
   const supabaseLive = getServiceMode() === "live" && isSupabaseConfigured();
 
@@ -83,21 +122,57 @@ export function LoginAuthCard() {
     },
   });
 
-  const redirectByRole = async () => {
-    let targetPath = "/dashboard";
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldown]);
+
+  const redirectByRole = async (loginHint?: {
+    role?: "customer" | "advisor" | "admin" | "ops";
+    available_roles?: Array<"customer" | "advisor" | "admin" | "ops">;
+    default_redirect?: string;
+  }) => {
+    const { resolvePostAuthDestination } = await import("@/services/role-routing");
+    let resolvedRole = loginHint?.role ?? null;
+    let resolvedAvailableRoles = loginHint?.available_roles ?? null;
+
     try {
       const session = await getNaviSureService().getCurrentSession();
-      if (session?.role === "admin" || session?.role === "ops") {
-        targetPath = "/admin";
-      } else if (session?.role === "advisor") {
-        targetPath = "/advisor";
+      if (session?.role) {
+        resolvedRole = session.role;
+        resolvedAvailableRoles = session.availableRoles ?? resolvedAvailableRoles;
       }
-    } catch {
-      // Fallback to customer dashboard cleanly
+    } catch (err) {
+      if (err instanceof AccountStatusBlockedError) {
+        setFeedback({
+          tone: "error",
+          title: "Account access restricted",
+          detail: err.message,
+        });
+        return;
+      }
+      // Fall back to verified loginHint role if getCurrentSession encounters transient network error
     }
+
+    const targetPath = resolvedRole
+      ? resolvePostAuthDestination({
+          nextPath,
+          role: resolvedRole,
+          availableRoles: resolvedAvailableRoles,
+        })
+      : loginHint?.default_redirect ??
+        (nextPath &&
+        nextPath.startsWith("/") &&
+        !nextPath.startsWith("//") &&
+        !nextPath.startsWith("/\\")
+          ? nextPath
+          : "/dashboard");
+
     if (typeof window !== "undefined") {
       // Full navigation refreshes live session state cleanly without requiring AppRouterContext in unit tests.
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign(targetPath);
     }
   };
@@ -112,6 +187,56 @@ export function LoginAuthCard() {
         detail: `Input passed client schema checks for ${values.email}. Live Supabase session issuance activates once Supabase credentials are configured.`,
       });
       return;
+    }
+
+    if (serviceMode === "live") {
+      try {
+        const res = await fetch(buildLiveApiUrl("/api/v1/auth/login"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ email: values.email, password: values.password }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+          setFeedback({
+            tone: "error",
+            title:
+              res.status === 403
+                ? "Account access restricted"
+                : res.status === 429
+                  ? "Too many sign-in attempts"
+                  : "Unable to sign in",
+            detail:
+              errBody.detail ??
+              (res.status === 401
+                ? "Invalid email or password credentials."
+                : `Sign-in blocked (${res.status}).`),
+          });
+          return;
+        }
+        const tok = (await res.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          role?: "customer" | "advisor" | "admin" | "ops";
+          available_roles?: Array<"customer" | "advisor" | "admin" | "ops">;
+          default_redirect?: string;
+        };
+        if (tok.access_token) {
+          await persistBrowserLiveSessionTokens({
+            accessToken: tok.access_token,
+            refreshToken: tok.refresh_token,
+          });
+          setFeedback({
+            tone: "success",
+            title: "Signed in",
+            detail: "Your session has been verified. Redirecting to your workspace…",
+          });
+          await redirectByRole(tok);
+          return;
+        }
+      } catch {
+        // Fallback to direct Supabase client below
+      }
     }
 
     const supabase = createSupabaseBrowserClient();
@@ -141,40 +266,6 @@ export function LoginAuthCard() {
       });
       await redirectByRole();
       return;
-    }
-
-    if (serviceMode === "live") {
-      try {
-        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ email: values.email, password: values.password }),
-        });
-        if (!res.ok) {
-          setFeedback({
-            tone: "error",
-            title: "Unable to sign in",
-            detail: "Invalid email or password credentials.",
-          });
-          return;
-        }
-        const tok = (await res.json()) as { access_token?: string; refresh_token?: string };
-        if (tok.access_token) {
-          await persistBrowserLiveSessionTokens({
-            accessToken: tok.access_token,
-            refreshToken: tok.refresh_token,
-          });
-          setFeedback({
-            tone: "success",
-            title: "Signed in",
-            detail: "Your session has been verified.",
-          });
-          await redirectByRole();
-          return;
-        }
-      } catch {
-        // Fall through to error message below
-      }
     }
 
     setFeedback({
@@ -211,8 +302,10 @@ export function LoginAuthCard() {
     }
 
     if (serviceMode === "live" && otpChannel === "email_otp") {
+      const isResend = otpSentDestination === destination;
+      const endpoint = isResend ? "/api/v1/auth/otp/resend" : "/api/v1/auth/otp/send";
       try {
-        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/send`, {
+        const res = await fetch(buildLiveApiUrl(endpoint), {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
@@ -224,13 +317,23 @@ export function LoginAuthCard() {
         });
         if (!res.ok) {
           const err = (await res.json().catch(() => ({}))) as { detail?: string };
+          if (res.status === 429) {
+            setOtpCooldown(30);
+          }
           setFeedback({
             tone: "error",
-            title: "Could not send code",
+            title:
+              res.status === 429
+                ? "Please wait before resending"
+                : res.status === 403
+                  ? "Account access restricted"
+                  : "Could not send code",
             detail: err.detail ?? "Email OTP dispatch failed.",
           });
           return;
         }
+        const okBody = (await res.json().catch(() => ({}))) as { cooldown_seconds?: number };
+        setOtpCooldown(Number(okBody.cooldown_seconds ?? 30));
         setOtpSentDestination(destination);
         setFeedback({
           tone: "success",
@@ -282,7 +385,7 @@ export function LoginAuthCard() {
 
     if (serviceMode === "live" && values.channel === "email_otp") {
       try {
-        const res = await fetch(`${getLiveApiBaseUrl().replace(/\/+$/, "")}/api/v1/auth/otp/verify`, {
+        const res = await fetch(buildLiveApiUrl("/api/v1/auth/otp/verify"), {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
@@ -299,7 +402,13 @@ export function LoginAuthCard() {
           });
           return;
         }
-        const data = (await res.json()) as { access_token?: string; refresh_token?: string };
+        const data = (await res.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+          role?: "customer" | "advisor" | "admin" | "ops";
+          available_roles?: Array<"customer" | "advisor" | "admin" | "ops">;
+          default_redirect?: string;
+        };
         if (data.access_token) {
           await persistBrowserLiveSessionTokens({
             accessToken: data.access_token,
@@ -310,7 +419,7 @@ export function LoginAuthCard() {
             title: "Verified & Signed In",
             detail: "Your one-time code was verified.",
           });
-          await redirectByRole();
+          await redirectByRole(data);
           return;
         }
       } catch {
@@ -373,11 +482,14 @@ export function LoginAuthCard() {
     if (!supabase) return;
 
     setOauthBusy(true);
+    const callbackSuffix = nextPath ? `?next=${encodeURIComponent(nextPath)}` : "";
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
         redirectTo:
-          typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : undefined,
+          typeof window !== "undefined"
+            ? `${window.location.origin}/auth/callback${callbackSuffix}`
+            : undefined,
       },
     });
     setOauthBusy(false);
@@ -424,6 +536,45 @@ export function LoginAuthCard() {
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {/* Prominent Primary Social Sign-In Option (Google OAuth) */}
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          disabled={!capabilities.googleOAuth || oauthBusy}
+          onClick={handleGoogleSignIn}
+          data-testid="login-google-cta"
+          className="w-full border-[#8E7977]/65 bg-surface/95 font-medium shadow-xs hover:border-primary/60 hover:bg-elevated dark:border-border-interactive dark:bg-surface dark:hover:border-accent/60"
+        >
+          <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="#EA4335"
+              d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.04 3l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.48 0-.72-.06-1.4-.18-2.06H12z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.66 0-4.91-1.8-5.72-4.21H2.87v2.64C4.55 19.72 8 22 12 22z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M6.28 13.74A5.95 5.95 0 0 1 5.97 12c0-.61.11-1.2.31-1.74V7.62H2.87A9.97 9.97 0 0 0 2 12c0 1.61.39 3.13 1.07 4.38l3.21-2.64z"
+            />
+            <path
+              fill="#4285F4"
+              d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2 8 2 4.55 4.28 2.87 7.62l3.41 2.64C7.09 7.85 9.34 6.05 12 6.05z"
+            />
+          </svg>
+          <span>{oauthBusy ? "Connecting to Google..." : m.auth.login.googleCta}</span>
+        </Button>
+
+        <div className="relative flex items-center py-0.5">
+          <span className="h-px flex-1 bg-border" />
+          <span className="px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            or sign in with email
+          </span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
+
         {/* Segmented Auth Method Tabs */}
         <div
           role="tablist"
@@ -659,8 +810,18 @@ export function LoginAuthCard() {
                   className="h-10 min-w-0 flex-1 rounded-lg border border-border-interactive bg-surface px-3 text-sm text-foreground placeholder:text-muted-foreground/75"
                   {...otpForm.register("destination")}
                 />
-                <Button type="button" variant="outline" size="md" onClick={handleRequestOtp}>
-                  {otpSentDestination ? "Resend" : "Send Code"}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  disabled={otpCooldown > 0}
+                  onClick={handleRequestOtp}
+                >
+                  {otpCooldown > 0
+                    ? `Resend (${otpCooldown}s)`
+                    : otpSentDestination
+                      ? "Resend"
+                      : "Send Code"}
                 </Button>
               </div>
               {otpForm.formState.errors.destination ? (
@@ -713,48 +874,6 @@ export function LoginAuthCard() {
             </div>
           </form>
         )}
-
-        {/* Google OAuth Secondary Action */}
-        <div className="relative flex items-center py-0.5">
-          <span className="h-px flex-1 bg-border" />
-          <span className="px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            or continue with
-          </span>
-          <span className="h-px flex-1 bg-border" />
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="md"
-          disabled={!capabilities.googleOAuth || oauthBusy}
-          onClick={handleGoogleSignIn}
-          className="w-full"
-        >
-          <svg
-            className="h-4 w-4"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path
-              fill="#EA4335"
-              d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.04 3l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.48 0-.72-.06-1.4-.18-2.06H12z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.56c-.91.61-2.08.97-3.45.97-2.66 0-4.91-1.8-5.72-4.21H2.87v2.64C4.55 19.72 8 22 12 22z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M6.28 13.74A5.95 5.95 0 0 1 5.97 12c0-.61.11-1.2.31-1.74V7.62H2.87A9.97 9.97 0 0 0 2 12c0 1.61.39 3.13 1.07 4.38l3.21-2.64z"
-            />
-            <path
-              fill="#4285F4"
-              d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.01 14.74 2 12 2 8 2 4.55 4.28 2.87 7.62l3.41 2.64C7.09 7.85 9.34 6.05 12 6.05z"
-            />
-          </svg>
-          <span>{oauthBusy ? "..." : m.auth.login.googleCta}</span>
-        </Button>
 
         {/* Honest submission / capability status banner */}
         {feedback ? (

@@ -4,6 +4,7 @@ import type {
   FutureShieldScenarioInput,
 } from "@navisure/shared-types";
 import { z } from "zod";
+import { resolveConfiguredLiveApiBaseUrl } from "@/services/live-adapter";
 import { MOCK_CALCULATION_RUN } from "@/services/mock-data";
 import { getNaviSureService, getServiceMode } from "@/services/service-provider";
 import {
@@ -48,7 +49,7 @@ function resolveServiceMode(options?: FinancialAdapterCallOptions): "mock" | "li
 }
 
 function resolveLiveBaseUrl(options?: FinancialAdapterCallOptions): string {
-  return (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  return resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
 }
 
 function toBackendNumericField(
@@ -90,8 +91,21 @@ function adaptFastApiCalculationResponse(raw: unknown): unknown {
   const liqOff = Number(calc.liquid_offset_applied_inr ?? calc.eligible_liquid_assets_offset_inr ?? 0);
   const existOff = Number(calc.existing_cover_counted_inr ?? calc.existing_life_cover_offset_inr ?? 0);
   const estPrem = Number(calc.indicative_annual_premium_mid_inr ?? calc.estimated_annual_premium_inr ?? 0);
-  const rawAff = String(calc.affordability_band ?? calc.affordability_status ?? "within_budget");
-  const aff = rawAff === "budget_not_provided" ? "within_budget" : rawAff;
+  const rawAff = String(
+    calc.affordability_band ??
+      (calc.assumptions_json && typeof calc.assumptions_json === "object"
+        ? (calc.assumptions_json as Record<string, unknown>).affordability_band
+        : undefined) ??
+      calc.affordability_status ??
+      "budget_not_provided",
+  );
+  const aff =
+    rawAff === "within_budget" ||
+    rawAff === "stretched" ||
+    rawAff === "exceeds_budget" ||
+    rawAff === "budget_not_provided"
+      ? rawAff
+      : "budget_not_provided";
   return {
     runId: String(obj.run_id ?? obj.id ?? "live-run"),
     profileSnapshotId: String(obj.run_code ?? "live-snapshot"),
@@ -609,7 +623,20 @@ export const financialEngineService = {
           ok: false,
           mode: "failed",
           message:
-            "Live Python Financial Engine endpoint is not configured yet (Stage 3 / Stage F8 backend integration pending). Your confirmed inputs remain preserved in this session.",
+            "Live Python Financial Engine endpoint is not configured yet. Your confirmed inputs remain preserved in this session.",
+        };
+      }
+      const hasAnyCoreInput =
+        draft.reusedFromF4AndF2C.ageYears.status === "known" ||
+        draft.reusedFromF4AndF2C.monthlyIncomeInr.status === "known" ||
+        draft.reusedFromF4AndF2C.monthlyHouseholdExpensesInr.status === "known";
+      if (!hasAnyCoreInput) {
+        return {
+          ok: false,
+          mode: "validation_error",
+          recoveryRoute: "/onboarding",
+          message:
+            "Customer onboarding profile has no age, income, or expense details yet. Complete Guided Onboarding first so the Python engine calculates from your actual details rather than synthetic assumptions.",
         };
       }
       try {
@@ -892,7 +919,21 @@ export const financialEngineService = {
           ok: false,
           mode: "failed",
           message:
-            "Live Scenario & Affordability comparison endpoint is pending Stage 3 backend integration. Selected parameters stay preserved.",
+            "Live Scenario & Affordability comparison endpoint is not configured. Selected parameters stay preserved.",
+        };
+      }
+      if (
+        request.baselineRequiredCoverInr === undefined ||
+        request.baselineRequiredCoverInr === null ||
+        request.customerAgeYears === undefined ||
+        request.customerAgeYears === null
+      ) {
+        return {
+          ok: false,
+          mode: "validation_error",
+          recoveryRoute: "/needs-analysis",
+          message:
+            "A verified Needs Analysis calculation run and customer entry age are required before comparing live scenarios. No synthetic ₹1.50 Cr / age 34 assumptions will be substituted.",
         };
       }
       try {
@@ -902,9 +943,9 @@ export const financialEngineService = {
           {
             method: "POST",
             body: JSON.stringify({
-              baseline_net_required_cover_inr: String(request.baselineRequiredCoverInr ?? 15000000),
-              baseline_gap_inr: String(request.baselineGapInr ?? request.baselineRequiredCoverInr ?? 15000000),
-              age_years: request.customerAgeYears ?? 34,
+              baseline_net_required_cover_inr: String(request.baselineRequiredCoverInr),
+              baseline_gap_inr: String(request.baselineGapInr ?? request.baselineRequiredCoverInr),
+              age_years: request.customerAgeYears,
               annual_premium_budget_inr: toBackendNumericField(parsed.data.annualPremiumBudget),
               tenures_years: parsed.data.tenuresYears,
               assumption_profile: parsed.data.assumptionProfile,
@@ -1016,6 +1057,67 @@ export const financialEngineService = {
       },
     };
   },
+
+  async listScenarioRuns(
+    consents: ConsentRecord[],
+    options?: FinancialAdapterCallOptions,
+  ): Promise<FinancialEngineServiceResult<ScenarioComparisonResult[]>> {
+    const consentCheck = evaluateFinancialAnalysisConsent(consents);
+    if (!consentCheck.allowed) {
+      return {
+        ok: false,
+        mode: "consent_paused",
+        message: consentCheck.message,
+        recoveryRoute: consentCheck.recoveryRoute,
+      };
+    }
+    const mode = resolveServiceMode(options);
+    if (mode !== "live") {
+      return { ok: true, mode: "mock_synthetic", dataOrigin: "mock_adapter", message: "Mock mode history.", data: [] };
+    }
+    const baseUrl = resolveLiveBaseUrl(options);
+    if (!baseUrl) {
+      return { ok: false, mode: "failed", message: "Live API base URL not configured." };
+    }
+    try {
+      const raw = await apiFetchJson<Array<Record<string, unknown>>>(
+        { baseUrl },
+        "/api/v1/financial-engine/scenarios",
+      );
+      if (!Array.isArray(raw)) return { ok: true, mode: "live_verified", dataOrigin: "live_verified", message: "Loaded scenario history.", data: [] };
+      const mapped: ScenarioComparisonResult[] = [];
+      for (const row of raw) {
+        const adapted = adaptFastApiScenarioResponse(row.results_json);
+        const verified = liveScenarioComparisonSchema.safeParse(adapted);
+        if (verified.success) {
+          const resolvedFocus = verified.data.coverageFocus ?? "balanced_needs";
+          mapped.push({
+            ...verified.data,
+            comparisonId: String(row.id ?? verified.data.comparisonId),
+            baselineRunId: String(row.base_calculation_run_id ?? verified.data.baselineRunId),
+            computedAt: String(row.created_at ?? verified.data.computedAt),
+            coverageFocus: resolvedFocus,
+            options: verified.data.options.map((opt) => ({
+              ...opt,
+              coverageFocus: opt.coverageFocus ?? resolvedFocus,
+            })),
+            unavailableTenures: verified.data.unavailableTenures ?? [],
+            syntheticLabel: null,
+            isAuthoritativeLiveResult: true,
+          });
+        }
+      }
+      return {
+        ok: true,
+        mode: "live_verified",
+        dataOrigin: "live_verified",
+        message: "Loaded saved live scenario comparisons.",
+        data: mapped,
+      };
+    } catch (err) {
+      return handleLiveError(err, "Scenario History API");
+    }
+  },
 };
 
 export const futureShieldService = {
@@ -1057,30 +1159,46 @@ export const futureShieldService = {
           ok: false,
           mode: "failed",
           message:
-            "Live FutureShield Python simulation endpoint is pending Stage 3 / Stage 7 backend integration. Your stress controls remain preserved.",
+            "Live FutureShield Python simulation endpoint is not configured. Your stress controls remain preserved.",
+        };
+      }
+      const fsCtx = options?.futureShieldContext;
+      if (
+        !fsCtx ||
+        typeof fsCtx.monthlyIncomeInr !== "number" ||
+        fsCtx.monthlyIncomeInr <= 0 ||
+        typeof fsCtx.monthlyHouseholdExpensesInr !== "number" ||
+        typeof fsCtx.baselineNetRequiredCoverInr !== "number" ||
+        typeof fsCtx.ageYears !== "number"
+      ) {
+        return {
+          ok: false,
+          mode: "validation_error",
+          recoveryRoute: "/needs-analysis",
+          message:
+            "FutureShield live stress testing requires your actual monthly income, expenses, entry age, and a completed Needs Analysis calculation run. Synthetic baseline cashflows will not be substituted.",
         };
       }
       try {
-        const fsCtx = options?.futureShieldContext;
-        const baselineReq = fsCtx?.baselineNetRequiredCoverInr ?? 15_000_000;
-        const existingCov = fsCtx?.existingCoverInr ?? 0;
+        const baselineReq = fsCtx.baselineNetRequiredCoverInr;
+        const existingCov = fsCtx.existingCoverInr ?? 0;
         const rawLive = await apiFetchJson<unknown>(
           { baseUrl },
           "/api/v1/future-shield/simulate",
           {
             method: "POST",
             body: JSON.stringify({
-              monthly_income_inr: String(fsCtx?.monthlyIncomeInr || 150000),
-              monthly_expenses_inr: String(fsCtx?.monthlyHouseholdExpensesInr || 60000),
-              monthly_emi_inr: String(fsCtx?.monthlyEmiInr || 0),
-              liquid_savings_inr: String(fsCtx?.liquidSavingsInr || 0),
+              monthly_income_inr: String(fsCtx.monthlyIncomeInr),
+              monthly_expenses_inr: String(fsCtx.monthlyHouseholdExpensesInr),
+              monthly_emi_inr: String(fsCtx.monthlyEmiInr ?? 0),
+              liquid_savings_inr: String(fsCtx.liquidSavingsInr ?? 0),
               baseline_required_cover_inr: String(baselineReq),
               existing_cover_inr: String(existingCov),
               income_shock_percent: String(parsed.data.incomeShockPercent),
               expense_increase_percent: String(parsed.data.expenseIncreasePercent),
               tenure_years: parsed.data.tenureYears,
               proposed_cover_inr: String(parsed.data.proposedCoverInr),
-              age_years: fsCtx?.ageYears ?? 35,
+              age_years: fsCtx.ageYears,
             }),
           },
         );
@@ -1154,5 +1272,74 @@ export const futureShieldService = {
         ],
       },
     };
+  },
+
+  async listRuns(
+    consents: ConsentRecord[],
+    options?: FinancialAdapterCallOptions,
+  ): Promise<FinancialEngineServiceResult<FutureShieldSensitivityRun[]>> {
+    const consentCheck = evaluateFinancialAnalysisConsent(consents);
+    if (!consentCheck.allowed) {
+      return {
+        ok: false,
+        mode: "consent_paused",
+        message: consentCheck.message,
+        recoveryRoute: consentCheck.recoveryRoute,
+      };
+    }
+    const mode = resolveServiceMode(options);
+    if (mode !== "live") {
+      return { ok: true, mode: "mock_synthetic", dataOrigin: "mock_adapter", message: "Mock mode history.", data: [] };
+    }
+    const baseUrl = resolveLiveBaseUrl(options);
+    if (!baseUrl) {
+      return { ok: false, mode: "failed", message: "Live API base URL not configured." };
+    }
+    try {
+      const raw = await apiFetchJson<Array<Record<string, unknown>>>(
+        { baseUrl },
+        "/api/v1/future-shield/runs",
+      );
+      if (!Array.isArray(raw)) {
+        return { ok: true, mode: "live_verified", dataOrigin: "live_verified", message: "Loaded FutureShield runs.", data: [] };
+      }
+      const mapped: FutureShieldSensitivityRun[] = raw.map((row) => ({
+        scenarioId: String(row.id ?? row.scenario_code ?? "fs-live"),
+        input: {
+          incomeShockPercent: Number(row.income_shock_percent ?? 0),
+          expenseIncreasePercent: Number(row.expense_increase_percent ?? 0),
+          tenureYears: Number(row.tenure_years ?? 20),
+          proposedCoverInr: Number(row.proposed_cover_inr ?? 1000000),
+        },
+        baselineShortfallInr: Number(row.baseline_shortfall_inr ?? 0),
+        stressedShortfallInr: Number(row.stressed_shortfall_inr ?? 0),
+        monthlySurplusBeforeInr: Number(row.monthly_surplus_before_inr ?? 0),
+        monthlySurplusAfterInr: Number(row.monthly_surplus_after_inr ?? 0),
+        premiumAffordabilityFlag:
+          row.premium_affordability_flag === "sustainable_in_scenario" ||
+          row.premium_affordability_flag === "unaffordable_in_scenario"
+            ? row.premium_affordability_flag
+            : "strained_in_scenario",
+        isHypotheticalSensitivityOnly: true,
+        assumptionsAndLimitations: Array.isArray(row.assumptions_and_limitations)
+          ? (row.assumptions_and_limitations as string[])
+          : ["Hypothetical sensitivity analysis only."],
+        dataOrigin: "live_verified",
+        computedAt: String(row.created_at ?? new Date().toISOString()),
+        engineVersion: String(row.engine_version ?? "navisure-fin-engine-2026.1"),
+        computedBy: "python_deterministic_engine",
+        syntheticLabel: null,
+        isAuthoritativeLiveResult: true,
+      }));
+      return {
+        ok: true,
+        mode: "live_verified",
+        dataOrigin: "live_verified",
+        message: "Loaded saved live FutureShield simulations.",
+        data: mapped,
+      };
+    } catch (err) {
+      return handleLiveError(err, "FutureShield History API");
+    }
   },
 };

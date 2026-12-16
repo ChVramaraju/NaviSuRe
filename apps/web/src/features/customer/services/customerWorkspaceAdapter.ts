@@ -4,6 +4,7 @@ import type {
   NotificationPreferences,
   VoiceProviderStatus,
 } from "@navisure/shared-types";
+import { resolveConfiguredLiveApiBaseUrl } from "@/services/live-adapter";
 import { getServiceMode } from "@/services/service-provider";
 import {
   sanitizeConsentsForCapabilities,
@@ -61,7 +62,7 @@ export async function saveCustomerAccountPreview(
     };
   }
 
-  const baseUrl = (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  const baseUrl = resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
   if (!baseUrl) {
     return {
       ok: false,
@@ -125,7 +126,7 @@ export async function saveCustomerConsents(
     };
   }
 
-  const baseUrl = (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  const baseUrl = resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
   if (!baseUrl) {
     return {
       ok: false,
@@ -192,7 +193,7 @@ export async function buildCustomerPreviewExport(
     };
   }
 
-  const baseUrl = (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  const baseUrl = resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
   if (!baseUrl) {
     return {
       ok: false,
@@ -243,7 +244,7 @@ export async function submitAccountDeletionRequest(
     };
   }
 
-  const baseUrl = (options?.liveApiBaseUrl ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
+  const baseUrl = resolveConfiguredLiveApiBaseUrl(options?.liveApiBaseUrl);
   if (!baseUrl) {
     return {
       ok: false,

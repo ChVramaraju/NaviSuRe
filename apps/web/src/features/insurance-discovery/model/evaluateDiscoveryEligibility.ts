@@ -81,6 +81,7 @@ export function hydrateDiscoveryContext(params: {
   accountProfile?: CustomerAccountProfileInput;
   engineDraft?: HydratedCustomerEngineDraft | null;
   activeCalculationRun?: FinancialCalculationDisplayRun | null;
+  serviceMode?: "mock" | "live";
 }): HydratedDiscoveryContext {
   const effectiveMode: DiscoveryAccessMode =
     params.isAuthenticatedSession && params.requestedMode === "authenticated_customer"
@@ -113,11 +114,13 @@ export function hydrateDiscoveryContext(params: {
   }
 
   const guards = evaluateDiscoveryConsentGuards(params.consents);
+  const isLiveMode = params.serviceMode === "live";
 
   const activeRun = params.activeCalculationRun ?? null;
   const hasRealPersonalizedF3 = Boolean(activeRun?.isAuthoritativeLiveResult);
-  const effectiveRun = activeRun ?? MOCK_CALCULATION_RUN;
+  const effectiveRun = activeRun ?? (isLiveMode ? null : MOCK_CALCULATION_RUN);
   const usingBaselineProfileFallback =
+    !isLiveMode &&
     params.onboardingRecord === undefined &&
     params.engineDraft === undefined &&
     !hasRealPersonalizedF3;
@@ -208,7 +211,9 @@ export function hydrateDiscoveryContext(params: {
   const notices: string[] = [];
   if (!hasRealPersonalizedF3) {
     notices.push(
-      "Using Synthetic Demo Financial Baseline (syn-profile-001) where personal F3 calculation has not yet been re-computed in session.",
+      isLiveMode
+        ? "No completed live Financial Needs Analysis run found yet. Run Needs Analysis first so recommendations evaluate against your real protection gap."
+        : "Using Synthetic Demo Financial Baseline (syn-profile-001) where personal F3 calculation has not yet been re-computed in session.",
     );
   }
   if (statedBudgetStatus === "unknown" || statedBudgetStatus === "not_provided") {
@@ -272,6 +277,8 @@ export function applyCatalogFiltersAndSort(
       const haystack = [
         product.productName,
         product.insurerName,
+        product.uin ?? "",
+        product.productType ?? "",
         product.overlay.suitabilityTagline,
         product.category.replaceAll("_", " "),
       ]
@@ -284,16 +291,20 @@ export function applyCatalogFiltersAndSort(
       return false;
     }
 
-    if (
-      filters.insurerIds.length > 0 &&
-      product.overlay.insurerMeta &&
-      !filters.insurerIds.includes(product.overlay.insurerMeta.insurerId)
-    ) {
-      return false;
+    if (filters.insurerIds.length > 0) {
+      const effectiveInsurerKey =
+        product.insurerCode ?? product.overlay.insurerMeta?.insurerId ?? product.insurerName;
+      if (
+        !filters.insurerIds.includes(effectiveInsurerKey) &&
+        !filters.insurerIds.includes(product.insurerName)
+      ) {
+        return false;
+      }
     }
 
     if (
       filters.maxIndicativeAnnualPremiumInr !== null &&
+      product.overlay.indicativeAnnualPremiumInr !== null &&
       product.overlay.indicativeAnnualPremiumInr > filters.maxIndicativeAnnualPremiumInr
     ) {
       return false;
@@ -328,12 +339,16 @@ export function applyCatalogFiltersAndSort(
   switch (filters.sortBy) {
     case "premium_asc":
       sorted.sort(
-        (a, b) => a.overlay.indicativeAnnualPremiumInr - b.overlay.indicativeAnnualPremiumInr,
+        (a, b) =>
+          (a.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER) -
+          (b.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER),
       );
       break;
     case "premium_desc":
       sorted.sort(
-        (a, b) => b.overlay.indicativeAnnualPremiumInr - a.overlay.indicativeAnnualPremiumInr,
+        (a, b) =>
+          (b.overlay.indicativeAnnualPremiumInr ?? -1) -
+          (a.overlay.indicativeAnnualPremiumInr ?? -1),
       );
       break;
     case "cover_desc":
@@ -344,7 +359,10 @@ export function applyCatalogFiltersAndSort(
         const rankA = rankByProductId?.get(a.productId) ?? Number.MAX_SAFE_INTEGER;
         const rankB = rankByProductId?.get(b.productId) ?? Number.MAX_SAFE_INTEGER;
         if (rankA !== rankB) return rankA - rankB;
-        return a.overlay.indicativeAnnualPremiumInr - b.overlay.indicativeAnnualPremiumInr;
+        return (
+          (a.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER) -
+          (b.overlay.indicativeAnnualPremiumInr ?? Number.MAX_SAFE_INTEGER)
+        );
       });
       break;
     case "featured_order":
@@ -356,17 +374,23 @@ export function applyCatalogFiltersAndSort(
 }
 
 const COMPARISON_FIELD_LABELS: Array<{ key: ComparisonMatrixFieldKey; label: string }> = [
+  { key: "uin", label: "IRDAI UIN / Product Classification" },
   { key: "category", label: "Plan Category" },
-  { key: "insurer", label: "Insurer (Label)" },
-  { key: "entry_age_band", label: "Documented Entry Age" },
+  { key: "insurer", label: "Insurer (Verified / Label)" },
+  { key: "entry_age_band", label: "Documented Entry & Maturity Age" },
   { key: "sum_assured_band", label: "Sum Assured Range" },
   { key: "tenure_band", label: "Policy Tenure Band" },
+  { key: "premium_payment_options", label: "Premium Payment Options & Frequencies" },
   { key: "indicative_annual_premium", label: "Indicative Annual Premium" },
+  { key: "death_benefit_summary", label: "Death Benefit Structure" },
+  { key: "maturity_benefit_summary", label: "Maturity / Survival Benefits" },
   { key: "claim_settlement_ratio", label: "Claim Settlement Ratio" },
   { key: "solvency_ratio", label: "Solvency Ratio" },
   { key: "waiting_period", label: "Waiting / Suicide Period" },
+  { key: "grace_revival_terms", label: "Grace Period & Revival Conditions" },
   { key: "rider_options", label: "Documented Rider Options" },
   { key: "surrender_paid_up", label: "Surrender / Paid-Up Terms" },
+  { key: "loan_tax_terms", label: "Policy Loan & Tax Information" },
   { key: "key_exclusions", label: "Key Exclusions" },
   { key: "underwriting_notice", label: "Underwriting Requirement" },
   { key: "evidence_review_status", label: "Evidence Provenance Status" },
@@ -382,6 +406,16 @@ function extractComparisonCell(
   const provenanceRef = `${product.evidence.documentTitle} · ${product.evidence.sectionRef ?? "Section 1"}`;
 
   switch (key) {
+    case "uin":
+      return product.uin
+        ? {
+            valueDisplay: product.productType
+              ? `${product.uin} · ${product.productType}`
+              : product.uin,
+            status,
+            provenanceRef,
+          }
+        : { valueDisplay: "Unknown / Not Verified", status: "unknown_not_verified", provenanceRef };
     case "category":
       return {
         valueDisplay: product.category.replaceAll("_", " "),
@@ -392,7 +426,9 @@ function extractComparisonCell(
       return { valueDisplay: product.insurerName, status, provenanceRef };
     case "entry_age_band":
       return {
-        valueDisplay: `${product.minEntryAge}–${product.maxEntryAge} yrs`,
+        valueDisplay: product.maxMaturityAge
+          ? `${product.minEntryAge}–${product.maxEntryAge} yrs (Maturity up to ${product.maxMaturityAge} yrs)`
+          : `${product.minEntryAge}–${product.maxEntryAge} yrs`,
         status,
         provenanceRef,
       };
@@ -408,12 +444,47 @@ function extractComparisonCell(
         status,
         provenanceRef,
       };
+    case "premium_payment_options": {
+      const opts = [
+        ...(product.premiumPaymentOptions ?? []),
+        ...(product.premiumPaymentFrequencies ?? []),
+      ];
+      return opts.length > 0 || product.premiumPaymentTermSummary
+        ? {
+            valueDisplay:
+              opts.length > 0 ? opts.join(" · ") : (product.premiumPaymentTermSummary ?? ""),
+            status,
+            provenanceRef,
+          }
+        : { valueDisplay: "See official brochure PPT table", status: "unknown_not_verified", provenanceRef };
+    }
     case "indicative_annual_premium":
-      return {
-        valueDisplay: `₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr`,
-        status,
-        provenanceRef,
-      };
+      return product.overlay.indicativeAnnualPremiumInr !== null
+        ? {
+            valueDisplay: `₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr`,
+            status,
+            provenanceRef,
+          }
+        : {
+            valueDisplay: "Quote Required (Official Insurer Schedule)",
+            status: "unknown_not_verified",
+            provenanceRef,
+          };
+    case "death_benefit_summary":
+      return product.deathBenefitSummary
+        ? { valueDisplay: product.deathBenefitSummary, status, provenanceRef }
+        : { valueDisplay: product.keyBenefits[0] ?? "See policy wording", status, provenanceRef };
+    case "maturity_benefit_summary":
+      return product.maturityBenefitSummary
+        ? { valueDisplay: product.maturityBenefitSummary, status, provenanceRef }
+        : {
+            valueDisplay:
+              product.category === "pure_term"
+                ? "Nil (Pure Term Plan unless Return of Premium opted)"
+                : "Unknown / Refer official brochure",
+            status: product.category === "pure_term" ? status : "unknown_not_verified",
+            provenanceRef,
+          };
     case "claim_settlement_ratio":
       return product.overlay.claimSettlementRatioPercent === null
         ? { valueDisplay: "Unknown / Not Verified", status: "unknown_not_verified", provenanceRef }
@@ -428,12 +499,24 @@ function extractComparisonCell(
         : { valueDisplay: product.overlay.solvencyRatioNote, status, provenanceRef };
     case "waiting_period":
       return { valueDisplay: product.overlay.waitingPeriodSummary, status, provenanceRef };
+    case "grace_revival_terms": {
+      const grace = [product.gracePeriodSummary, product.revivalConditions].filter(Boolean).join(" · ");
+      return grace
+        ? { valueDisplay: grace, status, provenanceRef }
+        : { valueDisplay: "Unknown / Not Verified", status: "unknown_not_verified", provenanceRef };
+    }
     case "rider_options":
       return { valueDisplay: product.overlay.riderOptionsSummary, status, provenanceRef };
     case "surrender_paid_up":
       return product.overlay.surrenderOrPaidUpNote === null
         ? { valueDisplay: "Unknown / Not Verified", status: "unknown_not_verified", provenanceRef }
         : { valueDisplay: product.overlay.surrenderOrPaidUpNote, status, provenanceRef };
+    case "loan_tax_terms": {
+      const lt = [product.loanProvisions, product.taxInformation].filter(Boolean).join(" · ");
+      return lt
+        ? { valueDisplay: lt, status, provenanceRef }
+        : { valueDisplay: "Unknown / Refer official policy document", status: "unknown_not_verified", provenanceRef };
+    }
     case "key_exclusions":
       return {
         valueDisplay: product.overlay.exclusionsToNote.join("; "),
@@ -479,12 +562,19 @@ export function buildComparisonMatrix(
   });
 
   const hasSynthetic = selectedProducts.some((p) => p.isSyntheticFixture);
+  const distinctCategories = new Set(selectedProducts.map((p) => p.category));
+  const mixedCategoryNotice =
+    distinctCategories.size > 1
+      ? " Category Equivalence Notice: you are comparing across different structural plan types (e.g., Pure Term vs. Return of Premium / Savings Hybrid) — maturity payout and premium mechanics differ fundamentally."
+      : "";
   return {
     productIds: selectedProducts.map((p) => p.productId),
     rows,
-    caveatBanner: hasSynthetic
-      ? "Synthetic Demo Comparison — fields marked 'Unknown / Not Verified' remain unverified in the mock registry rather than assumed."
-      : "Verified Catalog Comparison — always review the official policy document prior to purchase.",
+    caveatBanner:
+      (hasSynthetic
+        ? "Synthetic Demo Comparison — fields marked 'Unknown / Not Verified' remain unverified in the mock registry rather than assumed."
+        : "Verified Catalog Comparison — always review the official policy document prior to purchase.") +
+      mixedCategoryNotice,
     dataOrigin: hasSynthetic ? "synthetic_demo" : "live_verified",
   };
 }
@@ -658,21 +748,31 @@ export function evaluateCatalogEligibilityAndSuitability(params: {
       });
       failReasons.push("Stated annual premium budget is Explicitly Zero (₹0).");
     } else if (budgetKnown && budgetAmount !== null) {
-      const toleranceCeiling = budgetAmount * 1.15;
-      budgetPassed = product.overlay.indicativeAnnualPremiumInr <= toleranceCeiling;
-      rules.push({
-        ruleKey: "budget_affordability",
-        passed: budgetPassed,
-        explanation: budgetPassed
-          ? `Indicative premium ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr fits stated budget ₹${budgetAmount.toLocaleString("en-IN")}/yr.`
-          : `Indicative premium ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr exceeds stated budget ₹${budgetAmount.toLocaleString("en-IN")}/yr.`,
-      });
-      if (budgetPassed) {
-        passReasons.push("Indicative premium within stated budget");
+      if (product.overlay.indicativeAnnualPremiumInr === null) {
+        budgetPassed = null;
+        rules.push({
+          ruleKey: "budget_affordability",
+          passed: null,
+          explanation:
+            "Verified annual premium quote is unavailable for this plan — budget affordability must be confirmed via an official quote.",
+        });
       } else {
-        failReasons.push(
-          `Indicative premium ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr exceeds budget ₹${budgetAmount.toLocaleString("en-IN")}/yr.`,
-        );
+        const toleranceCeiling = budgetAmount * 1.15;
+        budgetPassed = product.overlay.indicativeAnnualPremiumInr <= toleranceCeiling;
+        rules.push({
+          ruleKey: "budget_affordability",
+          passed: budgetPassed,
+          explanation: budgetPassed
+            ? `Indicative premium ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr fits stated budget ₹${budgetAmount.toLocaleString("en-IN")}/yr.`
+            : `Indicative premium ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr exceeds stated budget ₹${budgetAmount.toLocaleString("en-IN")}/yr.`,
+        });
+        if (budgetPassed) {
+          passReasons.push("Indicative premium within stated budget");
+        } else {
+          failReasons.push(
+            `Indicative premium ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr exceeds budget ₹${budgetAmount.toLocaleString("en-IN")}/yr.`,
+          );
+        }
       }
     } else {
       rules.push({
@@ -729,7 +829,12 @@ export function evaluateCatalogEligibilityAndSuitability(params: {
           : Math.min(100, Math.round((product.maxSumAssuredInr / Math.max(targetGapInr, 1)) * 45 + 45));
 
       let budgetScore = 70;
-      if (budgetKnown && budgetAmount !== null && budgetAmount > 0) {
+      if (
+        budgetKnown &&
+        budgetAmount !== null &&
+        budgetAmount > 0 &&
+        product.overlay.indicativeAnnualPremiumInr !== null
+      ) {
         const ratio = product.overlay.indicativeAnnualPremiumInr / budgetAmount;
         budgetScore = Math.max(40, Math.min(100, Math.round(105 - ratio * 35)));
       }
@@ -758,9 +863,14 @@ export function evaluateCatalogEligibilityAndSuitability(params: {
           label: "Indicative Budget Fit",
           scoreOutOf100: budgetScore,
           weightPercent: 30,
-          explanation: budgetKnown && budgetAmount !== null
-            ? `Indicative ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr against ₹${budgetAmount.toLocaleString("en-IN")}/yr budget.`
-            : "Budget Unknown / Not Provided — neutral weight applied.",
+          explanation:
+            budgetKnown &&
+            budgetAmount !== null &&
+            product.overlay.indicativeAnnualPremiumInr !== null
+              ? `Indicative ₹${product.overlay.indicativeAnnualPremiumInr.toLocaleString("en-IN")}/yr against ₹${budgetAmount.toLocaleString("en-IN")}/yr budget.`
+              : budgetKnown
+                ? "Verified premium quote unavailable — neutral weight applied."
+                : "Budget Unknown / Not Provided — neutral weight applied.",
           isDeterministicScore: true,
         },
         {

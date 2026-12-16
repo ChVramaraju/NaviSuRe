@@ -603,6 +603,9 @@ describe("Stage F3-A Financial Intelligence Contracts, Hydration Bridge, Consent
           tenuresYears: [25],
           assumptionProfile: "baseline",
           coverageFocus: "balanced_needs",
+          baselineRequiredCoverInr: 18_000_000,
+          baselineGapInr: 13_000_000,
+          customerAgeYears: 34,
         },
         MOCK_CONSENTS,
         { serviceMode: "live", liveApiBaseUrl: liveUrl },
@@ -615,7 +618,16 @@ describe("Stage F3-A Financial Intelligence Contracts, Hydration Bridge, Consent
           proposedCoverInr: 18_000_000,
         },
         MOCK_CONSENTS,
-        { serviceMode: "live", liveApiBaseUrl: liveUrl },
+        {
+          serviceMode: "live",
+          liveApiBaseUrl: liveUrl,
+          futureShieldContext: {
+            monthlyIncomeInr: 150_000,
+            monthlyHouseholdExpensesInr: 60_000,
+            baselineNetRequiredCoverInr: 18_000_000,
+            ageYears: 34,
+          },
+        },
       ),
     ]);
 
@@ -709,6 +721,9 @@ describe("Stage F3-A Financial Intelligence Contracts, Hydration Bridge, Consent
         tenuresYears: [25],
         assumptionProfile: "baseline",
         coverageFocus: "balanced_needs",
+        baselineRequiredCoverInr: 18_000_000,
+        baselineGapInr: 13_000_000,
+        customerAgeYears: 34,
       },
       MOCK_CONSENTS,
       { serviceMode: "live", liveApiBaseUrl: liveUrl },
@@ -728,7 +743,16 @@ describe("Stage F3-A Financial Intelligence Contracts, Hydration Bridge, Consent
         proposedCoverInr: 10_000_000,
       },
       MOCK_CONSENTS,
-      { serviceMode: "live", liveApiBaseUrl: liveUrl },
+      {
+        serviceMode: "live",
+        liveApiBaseUrl: liveUrl,
+        futureShieldContext: {
+          monthlyIncomeInr: 150_000,
+          monthlyHouseholdExpensesInr: 60_000,
+          baselineNetRequiredCoverInr: 18_000_000,
+          ageYears: 34,
+        },
+      },
     );
     expect(live503.ok).toBe(false);
     if (!live503.ok) expect(live503.statusCode).toBe(503);

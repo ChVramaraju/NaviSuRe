@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import type { NotificationPreferences } from "@navisure/shared-types";
 import { MOCK_NOTIFICATION_PREFERENCES } from "@/services/mock-data";
+import { getServiceMode } from "@/services/service-provider";
 import type { NotificationCategory, NotificationItem } from "../model/notificationTypes";
 import {
   notificationService,
@@ -42,7 +43,7 @@ function cloneInitialItems(): NotificationItem[] {
 }
 
 export const useNotificationStore = create<NotificationState>((set, get) => ({
-  items: cloneInitialItems(),
+  items: getServiceMode() === "live" ? [] : cloneInitialItems(),
   preferences: { ...MOCK_NOTIFICATION_PREFERENCES },
   loading: false,
   feedError: null,

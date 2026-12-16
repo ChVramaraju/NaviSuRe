@@ -257,8 +257,8 @@ describe("Stage INS-F4-A Foundation — Insurance Discovery & PolicyLens", () =>
     });
     expect(pureTermFiltered.every((p) => p.category === "pure_term")).toBe(true);
     expect(
-      pureTermFiltered[0]!.overlay.indicativeAnnualPremiumInr <=
-        pureTermFiltered[pureTermFiltered.length - 1]!.overlay.indicativeAnnualPremiumInr,
+      (pureTermFiltered[0]!.overlay.indicativeAnnualPremiumInr ?? 0) <=
+        (pureTermFiltered[pureTermFiltered.length - 1]!.overlay.indicativeAnnualPremiumInr ?? 0),
     ).toBe(true);
 
     // Comparison matrix exposes Unknown / Not Verified on missing fields (syn-prod-04) & enforces max 4 shortlist

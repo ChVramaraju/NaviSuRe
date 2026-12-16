@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { getLiveApiBaseUrl } from "@/services/live-adapter";
 import { useNotificationStore } from "../store/useNotificationStore";
 
 export interface NotificationSettingsPanelProps {
@@ -40,7 +41,7 @@ export function NotificationSettingsPanel({
     e.preventDefault();
     const ok = await updatePreferencesWithRollback(draft, {
       serviceMode,
-      liveApiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? "",
+      liveApiBaseUrl: getLiveApiBaseUrl(),
     });
     if (!ok) {
       setDraft(useNotificationStore.getState().preferences);
