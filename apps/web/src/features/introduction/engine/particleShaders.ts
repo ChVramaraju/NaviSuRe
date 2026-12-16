@@ -3,16 +3,20 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
   uniform float uConnect;
   uniform float uGuide;
   uniform float uAssemble;
+  uniform float uRevealFade;
   uniform float uScatter;
   uniform float uPixelRatio;
   uniform float uPointScale;
   uniform float uTargetScale;
+  uniform float uTargetOffsetX;
+  uniform float uTargetOffsetY;
   uniform float uFadeIn;
 
   attribute vec3 aConnectPos;
   attribute vec3 aGuidePos;
   attribute vec3 aTargetPos;
   attribute vec3 aInitialColor;
+  attribute vec3 aGuideColor;
   attribute vec3 aTargetColor;
   attribute float aSeed;
   attribute float aZone;
@@ -23,20 +27,20 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
   varying float vSparkle;
   varying float vDepthBoost;
 
-  // Divergence-free multi-octave 3D trigonometric curl field for continuous organic motion
+  // 25% calmer divergence-free multi-octave 3D curl field preserving geometric sculpture crispness
   vec3 curlFlow(vec3 p, float t, float seed) {
     float ph = seed * 6.28318;
-    vec3 q = p * 1.15 + vec3(t * 0.24, -t * 0.19, t * 0.16);
-    float cx = sin(q.y * 1.7 + t * 0.9 + ph) - cos(q.z * 1.5 - t * 0.75);
-    float cy = sin(q.z * 1.6 - t * 0.8 + ph * 0.5) - cos(q.x * 1.8 + t * 0.85);
-    float cz = sin(q.x * 1.4 + t * 0.7) - cos(q.y * 1.7 - t * 0.95 + ph * 0.3);
+    vec3 q = p * 1.42 + vec3(t * 0.33, -t * 0.27, t * 0.21);
+    float cx = sin(q.y * 1.85 + t * 1.0 + ph) - cos(q.z * 1.65 - t * 0.86);
+    float cy = sin(q.z * 1.75 - t * 0.9 + ph * 0.5) - cos(q.x * 1.95 + t * 0.94);
+    float cz = sin(q.x * 1.55 + t * 0.82) - cos(q.y * 1.85 - t * 0.98 + ph * 0.3);
 
-    vec3 q2 = p * 2.4 + vec3(-t * 0.31, t * 0.27, ph * 0.2);
-    float fx = sin(q2.y + q2.z) * 0.35;
-    float fy = cos(q2.z - q2.x) * 0.35;
-    float fz = sin(q2.x + q2.y) * 0.35;
+    vec3 q2 = p * 3.1 + vec3(-t * 0.46, t * 0.40, ph * 0.35);
+    float fx = sin(q2.y + q2.z) * 0.36;
+    float fy = cos(q2.z - q2.x) * 0.36;
+    float fz = sin(q2.x + q2.y) * 0.36;
 
-    return vec3(cx + fx, cy + fy, cz + fz) * 0.55;
+    return vec3(cx + fx, cy + fy, cz + fz) * 0.45;
   }
 
   vec3 rotateYVec(vec3 p, float angle) {
@@ -46,46 +50,54 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
   }
 
   void main() {
-    // Organic curl displacement scales smoothly from lush 3D flow down to zero while locked, keeping subtle micro-breath
-    float macroDriftAmp = mix(0.24, 0.17, smoothstep(0.0, 1.0, uGuide)) * (1.0 - smoothstep(0.15, 0.94, uAssemble));
+    float slowTime = uTime * 0.75; // Exact 25% reduced speed
 
-    // Slight stream staggering across zones & seeds, finishing cleanly by uAssemble = 1.0
-    float zoneDelay = aZone * 0.045 + aSeed * 0.085;
-    float localAssemble = clamp((uAssemble - zoneDelay) / (1.0 - 0.13), 0.0, 1.0);
+    // Tight noise discipline keeps sculpted sphere, constellation web & 3D shield crisp without blobbing
+    float macroDriftAmp = mix(0.095, 0.045, smoothstep(0.0, 1.0, uGuide)) * (1.0 - smoothstep(0.14, 0.88, uAssemble));
+
+    // Cohesive stream wave staggering across zones
+    float zoneDelay = aZone * 0.045 + fract(aSeed * 3.0) * 0.11;
+    float localAssemble = clamp((uAssemble - zoneDelay) / (1.0 - 0.155), 0.0, 1.0);
     float assembleEase = localAssemble * localAssemble * (3.0 - 2.0 * localAssemble);
 
     vec3 scaledTarget = vec3(
-      aTargetPos.x * uTargetScale,
-      aTargetPos.y * uTargetScale,
+      aTargetPos.x * uTargetScale + uTargetOffsetX,
+      aTargetPos.y * uTargetScale + uTargetOffsetY,
       aTargetPos.z
     );
 
     vec3 pos = scaledTarget;
+    float midFlight = sin(assembleEase * 3.14159265);
     if (assembleEase < 0.999) {
-      float freePhase = 1.0 - smoothstep(0.05, 0.88, uAssemble);
-      float swirlAngle = uTime * 0.11 * freePhase;
+      float freePhase = 1.0 - smoothstep(0.05, 0.90, uAssemble);
+      float swirlAngle = slowTime * 0.16 * freePhase;
       vec3 baseEmergence = rotateYVec(position, swirlAngle);
-      vec3 baseConnect = rotateYVec(aConnectPos, swirlAngle * 0.72);
-      vec3 baseGuide = rotateYVec(aGuidePos, sin(uTime * 0.45) * 0.08 * freePhase);
+      vec3 baseConnect = rotateYVec(aConnectPos, swirlAngle * 0.82);
+      vec3 baseGuide = rotateYVec(aGuidePos, sin(slowTime * 0.65) * 0.08 * freePhase);
 
       vec3 p12 = mix(baseEmergence, baseConnect, smoothstep(0.0, 1.0, uConnect));
       vec3 p23 = mix(p12, baseGuide, smoothstep(0.0, 1.0, uGuide));
-      vec3 macroFlow = macroDriftAmp > 0.001 ? curlFlow(p23, uTime, aSeed) * macroDriftAmp : vec3(0.0);
+      vec3 macroFlow = macroDriftAmp > 0.001 ? curlFlow(p23, slowTime, aSeed) * macroDriftAmp : vec3(0.0);
 
-      // Sweeping helical tangential impulse mid-convergence so particles arc gracefully into place
-      float midFlight = sin(assembleEase * 3.14159265);
-      vec2 tangentXY = vec2(-p23.y, p23.x);
-      vec3 convergenceArc = vec3(tangentXY * (0.28 + aSeed * 0.18), 0.32 * (aSeed - 0.5)) * midFlight;
+      // Cohesive angular spiral arms sorted by zone + angular arm (zero center smear during Scene 4)
+      float laneTheta = atan(aTargetPos.y, aTargetPos.x);
+      float armAngle = laneTheta + aZone * 1.0472;
+      vec2 radialDir = vec2(cos(armAngle), sin(armAngle));
+      vec2 tangentDir = vec2(-radialDir.y, radialDir.x);
+      vec3 convergenceArc = vec3(
+        tangentDir * (0.48 + 0.16 * aZone) + radialDir * (0.22 + 0.12 * cos(laneTheta * 2.0 + slowTime * 0.7)),
+        0.48 * sin(laneTheta * 2.0 + aZone * 1.4) + 0.06 * (aSeed - 0.5)
+      ) * midFlight;
 
       pos = mix(p23 + macroFlow, scaledTarget, assembleEase) + convergenceArc;
     }
 
-    // Subtle living micro-breath kept active throughout the 5s+ Scene 6 particle hold (never zero!)
+    // Gentle living micro-breath kept active throughout particle hold (25% calmer speed)
     float holdAlive = smoothstep(0.75, 1.0, localAssemble) * (1.0 - uScatter);
     vec3 microBreath = vec3(
-      sin(uTime * 1.65 + aSeed * 18.84 + aTargetPos.y * 3.0) * 0.0022,
-      cos(uTime * 1.45 + aSeed * 15.70 + aTargetPos.x * 2.5) * 0.0022,
-      sin(uTime * 1.90 + aSeed * 12.56) * 0.012
+      sin(slowTime * 1.65 + aSeed * 18.84 + aTargetPos.y * 3.0) * 0.0020,
+      cos(slowTime * 1.45 + aSeed * 15.70 + aTargetPos.x * 2.5) * 0.0020,
+      sin(slowTime * 1.90 + aSeed * 12.56) * 0.010
     ) * holdAlive;
     pos += microBreath;
 
@@ -93,16 +105,16 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
     if (uScatter > 0.001) {
       vec3 outDir = normalize(vec3(pos.x, pos.y + 0.12, 0.45) + vec3(0.001));
       pos += outDir * (uScatter * uScatter * (1.35 + aSeed * 2.1));
-      pos += curlFlow(pos, uTime + 1.5, aSeed) * (uScatter * 0.55);
+      pos += curlFlow(pos, slowTime + 1.5, aSeed) * (uScatter * 0.45);
       pos.z -= uScatter * 1.8;
     }
 
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPosition;
 
-    // Calibrated luminous color mapping preserving exact Image 2 gradients on dark #171213 stage
-    vec3 goldGuidance = vec3(0.847, 0.725, 0.569);
-    vec3 stageColor = mix(aInitialColor, goldGuidance, uGuide * 0.52 * (1.0 - assembleEase));
+    // Structural Scene 1-3 color choreography transitioning into calibrated Image 2 brand hues
+    vec3 connectGoldMix = mix(aInitialColor, mix(aInitialColor, vec3(0.847, 0.725, 0.569), 0.35), smoothstep(0.0, 1.0, uConnect));
+    vec3 stageColor = mix(connectGoldMix, aGuideColor, smoothstep(0.05, 0.85, uGuide));
 
     float targetLum = dot(aTargetColor, vec3(0.299, 0.587, 0.114));
     vec3 luminousTarget = aTargetColor;
@@ -124,33 +136,38 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
       );
     }
 
-    // Subtle living starlight pulse during the 5s hold without hurting gradient fidelity
-    float holdShimmer = 1.0 + holdAlive * 0.09 * sin(uTime * 2.4 + aSeed * 25.13);
-    vColor = mix(stageColor, clamp(luminousTarget * holdShimmer, 0.0, 1.0), smoothstep(0.18, 0.84, localAssemble));
+    // Snap-lock energy shimmer + dynamic mid-flight blaze (25% calmed cadence)
+    float lockPulse = exp(-pow((localAssemble - 0.92) * 14.0, 2.0)) * (1.0 - uRevealFade) * (1.0 - uScatter);
+    float holdShimmer = 1.0 + holdAlive * 0.12 * sin(slowTime * 2.4 + aSeed * 25.13);
+    float kineticGlow = 1.0 + midFlight * 0.22 + lockPulse * 0.20;
+    vColor = mix(stageColor, clamp(luminousTarget * holdShimmer, 0.0, 1.0), smoothstep(0.02, 0.52, localAssemble)) * kineticGlow;
+    vColor = clamp(vColor, 0.0, 1.0);
 
     // Depth luminosity gradient: foreground feels closer and richer without flattening 3D z-layers
     float depthNorm = smoothstep(-6.2, -3.6, mvPosition.z);
-    vDepthBoost = mix(0.95, 1.15, depthNorm);
+    vDepthBoost = mix(0.96, 1.24, depthNorm);
 
-    // Selective gentle sparkle evaluated ONLY for ~12% of particles (zero pow/trig cost on the remaining 88%)
+    // Selective intense starlight scintillation (26% of particles, 25% calmer rate) + lock snap pulse
     float spark = 0.0;
-    if (fract(aSeed * 17.31) > 0.88) {
-      float wave = 0.5 + 0.5 * sin(uTime * 1.45 + aSeed * 62.8318);
+    if (fract(aSeed * 17.31) > 0.74) {
+      float wave = 0.5 + 0.5 * sin(slowTime * 1.8 + aSeed * 62.8318);
       float w2 = wave * wave;
-      float zoneRestraint = aZone > 1.5 ? 0.30 : (aZone > 0.5 ? 0.72 : 1.0);
+      float zoneRestraint = aZone > 1.5 ? 0.34 : (aZone > 0.5 ? 0.78 : 1.0);
       spark = (w2 * w2) * zoneRestraint;
     }
-    vSparkle = spark;
+    vSparkle = spark + lockPulse * 0.42;
 
-    // Calibrated point sizes preserved at baseline footprint + subtle breathing on active sparkles
-    float zoneSize = aZone > 1.5 ? 0.58 : (aZone > 0.5 ? 0.82 : 0.98);
-    float baseSize = mix(19.5, 22.8 * zoneSize, assembleEase);
-    float sparkleSizeBoost = 1.0 + spark * mix(0.12, 0.05, assembleEase);
-    gl_PointSize = clamp((baseSize * sparkleSizeBoost * uPointScale * uPixelRatio) / max(0.8, -mvPosition.z), 1.85, 23.0);
+    // Crisper jewel-sized points so 2.3x particle density solidifies silhouettes cleanly
+    float zoneSize = aZone > 1.5 ? 0.46 : (aZone > 0.5 ? 0.68 : 0.86);
+    float baseSize = mix(17.5, 17.8 * zoneSize, assembleEase);
+    float flightBurst = 1.0 + midFlight * 0.28 + lockPulse * 0.16;
+    float sparkleSizeBoost = 1.0 + spark * mix(0.18, 0.08, assembleEase);
+    gl_PointSize = clamp((baseSize * flightBurst * sparkleSizeBoost * uPointScale * uPixelRatio) / max(0.75, -mvPosition.z), 1.45, 22.0);
 
     float depthFade = smoothstep(-9.0, 0.5, mvPosition.z);
     float emergenceFade = mix(0.76, 1.0, assembleEase);
-    vAlpha = uFadeIn * depthFade * emergenceFade * (1.0 - uScatter * 0.96);
+    float revealDissolve = 1.0 - smoothstep(0.0, 0.92, uRevealFade);
+    vAlpha = uFadeIn * depthFade * emergenceFade * (1.0 - uScatter * 0.96) * revealDissolve;
     vAssemble = assembleEase;
   }
 `;
@@ -167,20 +184,20 @@ export const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
     float dist = length(centered);
     if (dist > 0.5) discard;
 
-    // Dreamy glowing orbs in free flight; sharper bright luminous pin-cores when locked into logo typography
-    float innerRadius = mix(0.06, 0.25, vAssemble);
+    // Dreamy glowing orbs in free flight; razor-sharp jewel pin-cores when locked into logo typography
+    float innerRadius = mix(0.05, 0.24, vAssemble);
     float core = smoothstep(0.5, innerRadius, dist);
 
     // Cheap quadratic pin-core dome inside radius 0.26 (avoids extra smoothstep calls)
     float hot = max(0.0, 1.0 - dist * 3.85);
     float hotCore = hot * hot;
 
-    // Hue-preserving luminous core boost + soft selective sparkle glint + subtle outer glow lift
-    vec3 liftedHue = vColor * (1.10 * vDepthBoost + hotCore * (0.22 + vSparkle * 0.32));
-    vec3 sparkleHighlight = vec3(0.99, 0.94, 0.82) * (hotCore * vSparkle * 0.18);
+    // Hue-preserving luminous core boost + energetic sparkle glint + soft outer halo
+    vec3 liftedHue = vColor * (1.14 * vDepthBoost + hotCore * (0.28 + vSparkle * 0.44));
+    vec3 sparkleHighlight = vec3(0.99, 0.94, 0.82) * (hotCore * vSparkle * 0.24);
     vec3 finalColor = clamp(liftedHue + sparkleHighlight, 0.0, 1.0);
 
-    float haloLift = 1.0 + (0.08 + 0.18 * vSparkle) * (1.0 - 0.45 * vAssemble);
+    float haloLift = 1.0 + (0.12 + 0.24 * vSparkle) * (1.0 - 0.42 * vAssemble);
     float alpha = clamp(core * haloLift * vAlpha, 0.0, 1.0);
     if (alpha < 0.01) discard;
 
@@ -199,8 +216,9 @@ export const CONSTELLATION_VERTEX_SHADER = /* glsl */ `
   }
 
   void main() {
-    vec3 p = rotateYVec(position, uTime * 0.079);
-    vPulse = 0.78 + 0.22 * sin(uTime * 1.9 + position.x * 2.5 + position.y * 2.1);
+    float slowTime = uTime * 0.75;
+    vec3 p = rotateYVec(position, slowTime * 0.131);
+    vPulse = 0.58 + 0.42 * sin(slowTime * 2.85 + position.x * 3.4 - position.y * 2.6);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;

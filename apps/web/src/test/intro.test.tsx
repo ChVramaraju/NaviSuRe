@@ -66,10 +66,10 @@ describe("Stage F1.1 Intro Controller, Particle Sampler & Brand Assets", () => {
     ).toBe("webgl_fallback");
   });
 
-  it("selects adaptive 6.5k/11.5k/18k particle budgets and preserves all 3 Image 2 zones", () => {
-    expect(selectParticleBudget(390, 4)).toBe(6500);
-    expect(selectParticleBudget(1024, 4)).toBe(11500);
-    expect(selectParticleBudget(1440, 8)).toBe(18000);
+  it("selects adaptive 14k/26k/42k particle budgets and amplifies all 3 Image 2 zones cleanly", () => {
+    expect(selectParticleBudget(390, 4)).toBe(14000);
+    expect(selectParticleBudget(1024, 4)).toBe(26000);
+    expect(selectParticleBudget(1440, 8)).toBe(42000);
 
     const bakedPath = path.resolve(
       import.meta.dirname,
@@ -78,10 +78,11 @@ describe("Stage F1.1 Intro Controller, Particle Sampler & Brand Assets", () => {
     const baked = JSON.parse(fs.readFileSync(bakedPath, "utf-8")) as BakedParticleTargets;
     expect(baked.totalCount).toBe(18000);
 
-    const buffers = buildParticleGeometryBuffers(baked, 6500);
-    expect(buffers.count).toBe(6500);
-    expect(buffers.targetPositions).toHaveLength(6500 * 3);
-    expect(buffers.targetColors).toHaveLength(6500 * 3);
+    const buffers = buildParticleGeometryBuffers(baked, 42000);
+    expect(buffers.count).toBe(42000);
+    expect(buffers.targetPositions).toHaveLength(42000 * 3);
+    expect(buffers.guideColors).toHaveLength(42000 * 3);
+    expect(buffers.targetColors).toHaveLength(42000 * 3);
     expect(buffers.constellationEdges.length).toBeGreaterThan(0);
 
     const zoneSet = new Set(Array.from(buffers.zones));
@@ -98,22 +99,28 @@ describe("Stage F1.1 Intro Controller, Particle Sampler & Brand Assets", () => {
     const onComplete = vi.fn();
     const controller = createIntroTimeline(state, { onComplete });
 
-    // Scenes overlap continuously without frozen gaps
-    controller.timeline.seek(3.7, false);
+    // Scenes overlap continuously without frozen gaps (25% calmed pacing)
+    controller.timeline.seek(4.7, false);
     expect(state.connect).toBeGreaterThan(0.95);
     expect(state.guide).toBeGreaterThan(0);
 
-    // Complete particle assembly finishes cleanly at 10.0s
-    controller.timeline.seek(10.0, false);
+    // Complete particle assembly finishes cleanly at 12.5s before converting to borderless logo/title
+    controller.timeline.seek(12.5, false);
     expect(state.scene).toBe(6);
     expect(state.assemble).toBeCloseTo(1.0, 2);
+    expect(state.revealOpacity).toBe(0);
     expect(state.scatter).toBe(0);
     expect(state.overlayOpacity).toBe(1);
 
-    // Held uninterrupted as particle-only through 15.1s (5.1s elapsed in Scene 6)
-    controller.timeline.seek(15.1, false);
+    // Converts cleanly to borderless transparent logo + title and holds uninterrupted through 17.6s
+    controller.timeline.seek(15.0, false);
+    expect(state.scene).toBe(6);
+    expect(state.revealOpacity).toBeCloseTo(1.0, 2);
+
+    controller.timeline.seek(17.6, false);
     expect(state.scene).toBe(6);
     expect(state.assemble).toBeCloseTo(1.0, 2);
+    expect(state.revealOpacity).toBeCloseTo(1.0, 2);
     expect(state.scatter).toBe(0);
     expect(state.overlayOpacity).toBe(1);
     expect(onComplete).not.toHaveBeenCalled();
