@@ -104,9 +104,8 @@ async def test_frontend_live_contracts_and_journeys_end_to_end(
         prods = await client.get("/api/v1/products")
         assert prods.status_code == 200
         p_body = prods.json()
-        assert p_body["dataOrigin"] == "synthetic_demo"
-        assert len(p_body["products"]) == 14
-        assert p_body["products"][0]["isSyntheticFixture"] is True
+        assert p_body["dataOrigin"] == "live_verified"
+        assert p_body["products"] == []
 
         await client.put(
             "/api/v1/customer/consents",

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import time
+from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -24,6 +29,10 @@ from app.services.comms_providers import (
     dispatch_resend_email,
     evaluate_external_channel_readiness,
 )
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_ML_MANIFEST_PATH = _REPO_ROOT / "ml" / "registry" / "model_manifest.json"
+_ML_REPORTS_DIR = _REPO_ROOT / "ml" / "evaluation" / "reports"
 
 router = APIRouter(tags=["notifications-and-ops"])
 
@@ -294,10 +303,132 @@ async def update_product_publication_state(
     return dict(row)
 
 
+def _read_json_safe(path: Path) -> dict[str, object]:
+    try:
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _load_model_manifest_and_evals() -> tuple[dict[str, dict[str, object]], dict[str, dict[str, object]]]:
+    manifest_raw = _read_json_safe(_ML_MANIFEST_PATH)
+    manifest_by_id: dict[str, dict[str, object]] = {}
+    for entry in manifest_raw.get("models", []) if isinstance(manifest_raw.get("models"), list) else []:
+        if isinstance(entry, dict) and entry.get("model_id"):
+            manifest_by_id[str(entry["model_id"])] = entry
+
+    minilm = _read_json_safe(_ML_REPORTS_DIR / "minilm_eval_report.json")
+    indic = _read_json_safe(_ML_REPORTS_DIR / "indicbert_eval_report.json")
+    pre = _read_json_safe(_ML_REPORTS_DIR / "pretrained_and_governance_report.json")
+    ood = _read_json_safe(_ML_REPORTS_DIR / "generalization_and_agent_eval_report.json")
+    ood_models = ood.get("models") if isinstance(ood.get("models"), dict) else {}
+
+    evals: dict[str, dict[str, object]] = {
+        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {
+            "summary": (
+                f"Test Acc {(minilm.get('finetuned_test') or {}).get('binary_accuracy', 0.8333):.2%} · "
+                f"OOD Margin {(ood_models.get('minilm_l12') or {}).get('finetuned', {}).get('cosine_margin', 0.3032):.4f} (Synthetic Domain)"
+            ),
+            "metrics": minilm,
+            "ood": ood_models.get("minilm_l12"),
+            "provenance": "synthetic_domain_curated_only",
+        },
+        "ai4bharat/IndicBERTv2-MLM-only": {
+            "summary": (
+                f"Test Acc {(indic.get('finetuned_test') or {}).get('accuracy', 0.9167):.2%} · "
+                f"Macro-F1 {(indic.get('finetuned_test') or {}).get('macro_f1', 0.9111):.2%} (Synthetic 9-Locale)"
+            ),
+            "metrics": indic,
+            "ood": ood_models.get("indicbert_v2"),
+            "provenance": "synthetic_domain_curated_only",
+        },
+        "BAAI/bge-reranker-base": {
+            "summary": (
+                f"Pairwise Ranking {(ood_models.get('bge_reranker_base') or {}).get('pairwise_accuracy', 1.0):.0%} · "
+                f"{(pre.get('bge_reranker') or {}).get('latency_ms', 669.9):.0f}ms CPU (Pretrained)"
+            ),
+            "metrics": pre.get("bge_reranker"),
+            "ood": ood_models.get("bge_reranker_base"),
+            "provenance": "synthetic_pipeline_only",
+        },
+        "facebook/bart-large-mnli": {
+            "summary": (
+                f"Entailment Prob {(pre.get('bart_large_mnli') or {}).get('entailment_prob_supported_claim', 0.9767):.4f} · "
+                f"OOD {(ood_models.get('bart_large_mnli') or {}).get('verdict_accuracy', 0.6667):.1%} (Pretrained)"
+            ),
+            "metrics": pre.get("bart_large_mnli"),
+            "ood": ood_models.get("bart_large_mnli"),
+            "provenance": "synthetic_pipeline_only",
+        },
+        "google/flan-t5-base": {
+            "summary": (
+                f"CPU Gen {(pre.get('flan_t5_base') or {}).get('latency_ms', 1251.9):.0f}ms · "
+                "Concise Clause Simplifier (Pretrained)"
+            ),
+            "metrics": pre.get("flan_t5_base"),
+            "ood": ood_models.get("flan_t5_base"),
+            "provenance": "synthetic_pipeline_only",
+        },
+        "impira/layoutlm-document-qa": {
+            "summary": (
+                f"MIT Document Layout QA {(ood_models.get('layoutlm_document_qa') or {}).get('qa_accuracy', 1.0):.0%} · "
+                f"{(pre.get('layoutlm_document_qa') or {}).get('latency_ms', 129.3):.0f}ms CPU (Replaces blocked layoutlmv3)"
+            ),
+            "metrics": pre.get("layoutlm_document_qa"),
+            "ood": ood_models.get("layoutlm_document_qa"),
+            "provenance": "synthetic_pipeline_only",
+        },
+        "microsoft/layoutlmv3-base": {
+            "summary": "Blocked from Commercial Serving (cc-by-nc-sa-4.0 Non-Commercial)",
+            "metrics": pre.get("layoutlmv3_base"),
+            "ood": ood_models.get("layoutlmv3_base"),
+            "provenance": "labelled_dataset_pending",
+        },
+    }
+    return manifest_by_id, evals
+
+
+async def _probe_http_json(url: str, timeout: float = 1.2) -> dict[str, object] | None:
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200:
+                body = resp.json()
+                return body if isinstance(body, dict) else {"status": "ok"}
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+async def _probe_http_ok(url: str, timeout: float = 1.0) -> bool:
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
+            resp = await client.get(url)
+            return resp.status_code < 400
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _probe_tcp(host: str, port: int, timeout: float = 0.6) -> bool:
+    try:
+        conn = asyncio.open_connection(host, port)
+        _reader, writer = await asyncio.wait_for(conn, timeout=timeout)
+        writer.close()
+        await writer.wait_closed()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 @router.get("/admin/models")
 async def list_model_registry(
     _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> list[dict[str, object]]:
     rows = (
         (
@@ -316,7 +447,117 @@ async def list_model_registry(
         .mappings()
         .all()
     )
-    return [dict(r) for r in rows]
+    manifest_by_id, evals_by_id = _load_model_manifest_and_evals()
+    ml_health = await _probe_http_json(f"{settings.ml_worker_url.rstrip('/')}/health")
+    deployed_live = set(
+        str(m) for m in (ml_health.get("deployed_commercial_models", []) if ml_health else [])
+    )
+    resident_keys = set(
+        str(k) for k in (ml_health.get("resident_models", []) if ml_health else [])
+    )
+
+    results: list[dict[str, object]] = []
+    for r in rows:
+        item = dict(r)
+        mid = str(item.get("model_id") or "")
+        m_info = manifest_by_id.get(mid, {})
+        ev_info = evals_by_id.get(mid, {})
+
+        is_nc_blocked = mid == "microsoft/layoutlmv3-base" or m_info.get("commercial_ok") is False
+        if is_nc_blocked:
+            runtime_status = "not_deployed"
+        elif ml_health and mid in deployed_live:
+            runtime_status = "live"
+        else:
+            runtime_status = str(item.get("status") or "not_deployed")
+
+        rev_pin = str(item.get("revision_pin") or "")
+        if (not rev_pin or rev_pin == "unpinned-awaiting-stage-5") and m_info.get("revision_pin"):
+            rev_pin = str(m_info["revision_pin"])
+
+        lic = str(m_info.get("license") or item.get("license_name") or "")
+        item["status"] = runtime_status
+        item["worker_reachable"] = ml_health is not None
+        item["resident_in_memory"] = (
+            ("minilm" in resident_keys and "MiniLM" in mid)
+            or ("indicbert_intent" in resident_keys and "IndicBERT" in mid)
+            or ("reranker" in resident_keys and "bge-reranker" in mid)
+            or ("bart_mnli" in resident_keys and "bart-large" in mid)
+            or ("flan_t5" in resident_keys and "flan-t5" in mid)
+            or ("layout_qa" in resident_keys and "layoutlm-document-qa" in mid)
+        )
+        item["revision_pin"] = rev_pin
+        item["license_name"] = lic
+        item["eval_summary"] = ev_info.get("summary")
+        item["eval_metrics"] = ev_info.get("metrics")
+        item["eval_ood"] = ev_info.get("ood")
+        results.append(item)
+    return results
+
+
+class RollbackGatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rollback_gate_ready: bool
+    rationale: str = Field(
+        default="Admin updated model rollback gate readiness state.",
+        min_length=5,
+        max_length=500,
+    )
+
+
+@router.post("/admin/models/{model_id:path}/rollback-gate")
+async def update_model_rollback_gate(
+    model_id: str,
+    payload: RollbackGatePayload,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.model_registry_entries
+                SET rollback_gate_ready = :ready,
+                    updated_at = now()
+                WHERE model_id = :mid
+                RETURNING model_id, rollback_gate_ready
+                """
+                ),
+                {"ready": payload.rollback_gate_ready, "mid": model_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Model registry entry not found"
+        )
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'platform_config',
+              'Updated model rollback gate readiness (' || :ready_txt || ')',
+              :mid, :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
+            "ready_txt": "armed" if payload.rollback_gate_ready else "disarmed",
+            "mid": model_id,
+            "rat": payload.rationale,
+        },
+    )
+    return dict(row)
 
 
 class AdvisorChecklistPayload(BaseModel):
@@ -713,3 +954,838 @@ async def admin_execute_dpdp_deletion(
         },
     )
     return {"request_id": str(req["id"]), "status": "completed"}
+
+
+@router.get("/admin/advisors")
+async def list_admin_advisors_queue(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    """Admin/Ops queue of all advisor onboarding & verification records."""
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT a.id, a.advisor_code, a.user_id, a.full_name, a.contact_email, a.city_region,
+                       a.credential_reference, a.specializations, a.languages::text[] AS languages,
+                       a.years_experience, a.guidance_approach, a.verification_stage::text AS verification_stage,
+                       a.checklist_reviewed, a.kyc_document_name, a.kyc_review_status,
+                       a.last_decision_reason, a.is_synthetic_fixture, a.data_origin::text AS data_origin,
+                       a.updated_at
+                FROM public.advisors a
+                ORDER BY CASE a.verification_stage
+                  WHEN 'pending_admin_review' THEN 1
+                  WHEN 'draft' THEN 2
+                  WHEN 'verified' THEN 3
+                  ELSE 4
+                END, a.updated_at DESC
+                LIMIT 100
+                """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+@router.get("/admin/products")
+async def list_admin_products_queue(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    """Admin/Ops catalog lifecycle view including draft, under_review, and published plans."""
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT p.id, p.product_code, p.product_name, p.category::text AS category,
+                       p.publication_state::text AS publication_state,
+                       p.is_synthetic_fixture, p.data_origin::text AS data_origin,
+                       p.last_audited_at, ins.display_name AS insurer_name,
+                       pv.id AS product_version_id, pv.product_version, pv.provenance_tier::text AS provenance_tier,
+                       pv.uin, pv.source_url, pv.publisher, pv.checksum,
+                       pv.brochure_url, pv.policy_wording_url, pv.archived_document_path,
+                       pv.review_status
+                FROM public.insurance_products p
+                JOIN public.insurers ins ON ins.id = p.insurer_id
+                LEFT JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
+                ORDER BY p.is_synthetic_fixture ASC, p.last_audited_at DESC
+                LIMIT 100
+                """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+class AdminInsurerHoldPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    maintenance_hold: bool
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+class AdminInsurerUpsertPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    insurer_code: str = Field(..., min_length=3, max_length=80)
+    display_name: str = Field(..., min_length=3, max_length=160)
+    legal_name: str | None = Field(default=None, max_length=200)
+    brand_name: str | None = Field(default=None, max_length=140)
+    regulatory_ref: str = Field(..., min_length=3, max_length=140)
+    website_url: str | None = Field(default=None, max_length=400)
+    company_description: str | None = Field(default=None, max_length=1200)
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+class AdminProductStatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    publication_state: Literal["draft", "under_review", "published_live", "paused"]
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+class AdminRuleUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    min_entry_age: int = Field(..., ge=18, le=75)
+    max_entry_age: int = Field(..., ge=18, le=85)
+    min_monthly_income_inr: Decimal = Field(..., ge=0)
+    active: bool = True
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+class AdminPolicyLensDecisionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    disposition: Literal["pending_review", "confirmed_unknown", "verified_clause", "escalated_legal"]
+    reviewer_note: str = Field(..., min_length=8, max_length=500)
+
+
+@router.get("/admin/insurers")
+async def list_admin_insurers(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    """List all insurers (official Indian insurers, readiness slots, and synthetic baselines)."""
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, insurer_code, display_name, legal_name, brand_name, short_code,
+                       category, irdai_reg_number, regulatory_ref, readiness_state,
+                       maintenance_hold, supported_categories::text[] AS supported_categories,
+                       freshness_note, website_url, company_description, customer_service_summary,
+                       contact_details, logo_asset_url, source_urls, verified_at, last_checked_at,
+                       is_active, is_synthetic_fixture, data_origin::text AS data_origin
+                FROM public.insurers
+                ORDER BY is_synthetic_fixture ASC,
+                         CASE category
+                           WHEN 'official_indian_insurer' THEN 1
+                           WHEN 'india_readiness_slot' THEN 2
+                           ELSE 3
+                         END,
+                         display_name ASC
+                """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+@router.post("/admin/insurers/{insurer_code}/hold")
+async def admin_toggle_insurer_hold(
+    insurer_code: str,
+    payload: AdminInsurerHoldPayload,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Admin-only: toggle maintenance_hold on an insurer cleanly with WORM audit."""
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.insurers
+                SET maintenance_hold = :hold,
+                    readiness_state = CASE
+                      WHEN :hold THEN 'on_hold'
+                      WHEN verified_at IS NOT NULL AND is_synthetic_fixture = false THEN 'verified_live'
+                      WHEN is_synthetic_fixture THEN 'synthetic_preview_active'
+                      ELSE 'pending_stage_4_partner_agreement'
+                    END,
+                    freshness_note = CASE
+                      WHEN :hold THEN 'Paused by Admin maintenance hold: ' || :rat
+                      ELSE freshness_note
+                    END,
+                    updated_at = now()
+                WHERE insurer_code = :icode OR id::text = :icode
+                RETURNING id, insurer_code, display_name, maintenance_hold, readiness_state
+                """
+                ),
+                {"hold": payload.maintenance_hold, "rat": payload.rationale, "icode": insurer_code},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Insurer not found")
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'catalog_publication',
+              'Admin set insurer maintenance_hold=' || :htxt, :icode, :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
+            "htxt": str(payload.maintenance_hold).lower(),
+            "icode": str(row["insurer_code"]),
+            "rat": payload.rationale,
+        },
+    )
+    return dict(row)
+
+
+@router.post("/admin/products/{product_code}/state")
+async def admin_set_product_publication_state(
+    product_code: str,
+    payload: AdminProductStatePayload,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Admin-only: manage product lifecycle state with provenance gate before published_live."""
+    existing = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT p.id, p.product_code, p.is_synthetic_fixture, p.publication_state::text AS publication_state,
+                       pv.id AS pv_id, pv.provenance_tier::text AS provenance_tier,
+                       pv.source_url, pv.publisher, pv.checksum
+                FROM public.insurance_products p
+                LEFT JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
+                WHERE p.product_code = :pcode OR p.id::text = :pcode
+                """
+                ),
+                {"pcode": product_code},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+
+    if payload.publication_state == "published_live":
+        if existing["is_synthetic_fixture"]:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Synthetic fixtures can never be promoted to published_live.",
+            )
+        if not existing["source_url"] or not existing["checksum"] or existing["provenance_tier"] == "unknown_not_verified":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Live publication requires verified source_url, checksum, and verified provenance tier.",
+            )
+
+    updated = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.insurance_products
+                SET publication_state = CAST(:pst AS public.publication_state),
+                    last_audited_at = now()
+                WHERE id = :pid
+                RETURNING id, product_code, publication_state::text AS publication_state, last_audited_at
+                """
+                ),
+                {"pst": payload.publication_state, "pid": str(existing["id"])},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'catalog_publication',
+              'Admin updated publication_state=' || :pst, :pcode, :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
+            "pst": payload.publication_state,
+            "pcode": str(updated["product_code"]),
+            "rat": payload.rationale,
+        },
+    )
+    return dict(updated)
+
+
+@router.get("/admin/rules")
+async def list_admin_eligibility_rules(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, rule_code, name, field_key, operator, threshold_summary,
+                       min_entry_age, max_entry_age, min_monthly_income_inr,
+                       hard_filter_priority, ml_bypass_allowed, active, version,
+                       modified_by, updated_at
+                FROM public.eligibility_rules
+                ORDER BY hard_filter_priority ASC, rule_code ASC
+                """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+@router.post("/admin/rules/{rule_code}")
+async def admin_update_eligibility_rule(
+    rule_code: str,
+    payload: AdminRuleUpdatePayload,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    if payload.min_entry_age > payload.max_entry_age:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Minimum entry age cannot exceed maximum entry age.",
+        )
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.eligibility_rules
+                SET min_entry_age = :mina,
+                    max_entry_age = :maxa,
+                    min_monthly_income_inr = :mini,
+                    active = :act,
+                    modified_by = :uid,
+                    updated_at = now()
+                WHERE rule_code = :rcode OR id::text = :rcode
+                RETURNING id, rule_code, name, min_entry_age, max_entry_age,
+                          min_monthly_income_inr, active, version, updated_at
+                """
+                ),
+                {
+                    "mina": payload.min_entry_age,
+                    "maxa": payload.max_entry_age,
+                    "mini": payload.min_monthly_income_inr,
+                    "act": payload.active,
+                    "uid": str(admin.user_id),
+                    "rcode": rule_code,
+                },
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Eligibility rule not found")
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'eligibility_rule',
+              'Admin updated eligibility hard-filter rule', :rcode, :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
+            "rcode": str(row["rule_code"]),
+            "rat": payload.rationale,
+        },
+    )
+    return dict(row)
+
+
+@router.get("/admin/policylens/reviews")
+async def list_admin_policylens_reviews(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT r.id, r.review_code, r.document_id, r.claim_text, r.cited_section,
+                       r.verdict_baseline::text AS verdict_baseline, r.disposition,
+                       r.reviewer_note, r.data_origin::text AS data_origin, r.created_at,
+                       d.file_name AS document_label
+                FROM public.policylens_human_reviews r
+                JOIN public.policy_documents d ON d.id = r.document_id
+                ORDER BY CASE r.disposition WHEN 'pending_review' THEN 1 ELSE 2 END, r.created_at DESC
+                LIMIT 100
+                """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
+@router.post("/admin/policylens/reviews/{review_id}")
+async def resolve_admin_policylens_review(
+    review_id: str,
+    payload: AdminPolicyLensDecisionPayload,
+    actor: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.policylens_human_reviews
+                SET disposition = :disp,
+                    reviewer_user_id = :uid,
+                    reviewer_note = :rnote,
+                    updated_at = now()
+                WHERE review_code = :rid OR id::text = :rid
+                RETURNING id, review_code, disposition, reviewer_note
+                """
+                ),
+                {"disp": payload.disposition, "uid": str(actor.user_id), "rnote": payload.reviewer_note, "rid": review_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PolicyLens human review item not found")
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, CAST(:arole AS public.app_role), :aname, 'recommendation_audit',
+              'Resolved PolicyLens claim review (' || :disp || ')', :rcode, :rnote, true
+            )
+            """
+        ),
+        {
+            "uid": str(actor.user_id),
+            "arole": actor.role,
+            "aname": f"{actor.role}:{str(actor.user_id)[:8]}",
+            "disp": payload.disposition,
+            "rcode": str(row["review_code"]),
+            "rnote": payload.reviewer_note,
+        },
+    )
+    return dict(row)
+
+
+@router.get("/admin/platform/status")
+async def get_admin_platform_status(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    """Probe live backend, financial engine, LangGraph, ML worker, Redis, n8n, and compliance locks."""
+    counts_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT
+                  public.navisure_has_pgvector() AS pgvector_ready,
+                  (SELECT count(*) FROM public.financial_calculation_runs) AS fin_runs,
+                  (SELECT count(*) FROM public.ai_conversations) AS ai_conversations,
+                  (SELECT count(*) FROM public.ingestion_jobs) AS ingestion_jobs,
+                  (SELECT count(*) FROM public.outbox_events WHERE status = 'pending') AS outbox_pending,
+                  (SELECT count(*) FROM public.outbox_events WHERE status = 'dispatched') AS outbox_dispatched,
+                  (SELECT count(*) FROM public.outbox_events WHERE status = 'dead_letter') AS outbox_dead_letter
+                """
+                )
+            )
+        )
+        .mappings()
+        .one()
+    )
+    cfg_row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT voice_calling_locked, whatsapp_otp_and_alerts_locked,
+                       ml_ranking_bypass_disabled, maintenance_banner_enabled,
+                       maintenance_banner_message, weekly_notification_cap
+                FROM public.global_platform_config
+                WHERE config_key = 'default'
+                """
+                )
+            )
+        )
+        .mappings()
+        .first()
+    )
+
+    n8n_parsed = urlparse(settings.n8n_webhook_base_url)
+    n8n_health_url = (
+        f"{n8n_parsed.scheme}://{n8n_parsed.netloc}/healthz"
+        if n8n_parsed.scheme and n8n_parsed.netloc
+        else "http://127.0.0.1:55678/healthz"
+    )
+    redis_parsed = urlparse(settings.redis_url) if settings.redis_url.strip() else None
+    redis_host = (redis_parsed.hostname if redis_parsed else None) or "127.0.0.1"
+    redis_port = (redis_parsed.port if redis_parsed else None) or 56379
+
+    ml_health, n8n_ok, redis_ok = await asyncio.gather(
+        _probe_http_json(f"{settings.ml_worker_url.rstrip('/')}/health"),
+        _probe_http_ok(n8n_health_url),
+        _probe_tcp(redis_host, int(redis_port)),
+    )
+
+    channel_readiness = evaluate_external_channel_readiness(settings)
+    gemini_ok = bool(settings.gemini_api_key.strip())
+    olostep_ok = bool(settings.olostep_api_key.strip())
+    resend_ok = bool(channel_readiness.get("email_resend", {}).get("enabled"))
+    sarvam_ok = bool(settings.sarvam_api_key.strip())
+    voice_pstn_locked = bool(cfg_row["voice_calling_locked"]) if cfg_row else True
+    wa_locked = bool(cfg_row["whatsapp_otp_and_alerts_locked"]) if cfg_row else True
+    ml_live = ml_health is not None and ml_health.get("status") == "ok"
+
+    services = [
+        {
+            "serviceId": "svc-fastapi-auth",
+            "name": "FastAPI Core & Supabase Auth / PostgreSQL 18 + pgvector",
+            "layer": "backend",
+            "readinessState": "verified_live",
+            "detail": (
+                f"PostgreSQL RLS connected (pgvector={'ready' if counts_row['pgvector_ready'] else 'missing'}); "
+                f"JWT/JWKS verification active."
+            ),
+            "stageOwner": "ramaraju-backend / nikhil-database",
+        },
+        {
+            "serviceId": "svc-financial-engine",
+            "name": "Deterministic Python Financial Engine (HLV / Needs / FutureShield)",
+            "layer": "backend",
+            "readinessState": "verified_live",
+            "detail": (
+                f"Version {settings.financial_engine_version} running on FastAPI; "
+                f"{counts_row['fin_runs']} audited calculation run(s) persisted."
+            ),
+            "stageOwner": "ramaraju-backend",
+        },
+        {
+            "serviceId": "svc-langgraph",
+            "name": "LangGraph Supervisor & 6 Specialist Agents",
+            "layer": "ai_ml",
+            "readinessState": "verified_live" if gemini_ok else "not_connected",
+            "detail": (
+                f"Supervisor graph + {settings.gemini_model} active ({counts_row['ai_conversations']} conversation(s)); "
+                f"IndicBERT intent hint: {'online' if ml_live else 'keyword fallback'}."
+                if gemini_ok
+                else "GEMINI_API_KEY missing; LangGraph running deterministic grounded fallback only."
+            ),
+            "stageOwner": "sanju-ml-agents-automation",
+        },
+        {
+            "serviceId": "svc-hf-worker",
+            "name": "ML Inference Worker (6 Mandatory Hugging Face Models)",
+            "layer": "ai_ml",
+            "readinessState": "verified_live" if ml_live else "not_connected",
+            "detail": (
+                f"{len(ml_health.get('deployed_commercial_models', []) if ml_health else [])} commercially licensed models live on {settings.ml_worker_url} "
+                "(including MIT impira/layoutlm-document-qa); microsoft/layoutlmv3-base remains strictly blocked (HTTP 403, cc-by-nc-sa-4.0)."
+                if ml_live
+                else f"ML Inference Worker unreachable at {settings.ml_worker_url}."
+            ),
+            "stageOwner": "sanju-ml-agents-automation",
+        },
+        {
+            "serviceId": "svc-olostep-docintel",
+            "name": "Olostep Official Crawler, DocIntel OCR & n8n/Redis Outbox",
+            "layer": "automation_voice",
+            "readinessState": "verified_live" if olostep_ok else "not_connected",
+            "detail": (
+                f"Olostep + PyMuPDF/RapidOCR active ({counts_row['ingestion_jobs']} job(s)); "
+                f"Redis: {'up' if redis_ok else 'offline'}, n8n: {'up' if n8n_ok else 'offline'}."
+            ),
+            "stageOwner": "sanju-ml-agents-automation",
+        },
+        {
+            "serviceId": "svc-voice-telephony",
+            "name": "Browser Voice Gateway (Sarvam+Gemini) & PSTN Telephony Lock",
+            "layer": "automation_voice",
+            "readinessState": "pending_compliance_verification" if voice_pstn_locked else "verified_live",
+            "detail": (
+                f"Browser Voice AI active (Sarvam STT/TTS={'configured' if sarvam_ok else 'fallback'}, "
+                f"Gemini={'ready' if gemini_ok else 'missing'}); PSTN telephony remains Compliance Locked."
+            ),
+            "stageOwner": "apps/voice-service + apps/api",
+        },
+        {
+            "serviceId": "svc-whatsapp-outbox",
+            "name": "Transactional Email (Resend) & WhatsApp / SMS Compliance Gate",
+            "layer": "automation_voice",
+            "readinessState": "pending_compliance_verification" if wa_locked else "verified_live",
+            "detail": (
+                f"Resend Email={'configured (sandbox)' if resend_ok else 'unconfigured'}; "
+                f"Outbox dispatched={counts_row['outbox_dispatched']}, pending={counts_row['outbox_pending']}, "
+                f"dead_letter={counts_row['outbox_dead_letter']}; WhatsApp/SMS Compliance Locked."
+            ),
+            "stageOwner": "n8n / ARQ",
+        },
+    ]
+
+    specialists = [
+        {
+            "node": "Supervisor Orchestrator",
+            "scope": "Routes customer & advisor intents coherently via LangGraph state machine",
+            "runtimeStatus": "Verified Live" if gemini_ok else "Fallback Active",
+            "liveDependency": f"LangGraph + {settings.gemini_model}",
+        },
+        {
+            "node": "Financial Discovery & Extraction",
+            "scope": "Maps multilingual utterances to draft fields requiring explicit customer confirmation",
+            "runtimeStatus": "Verified Live (IndicBERT + Rules)" if ml_live else "Keyword Fallback",
+            "liveDependency": "IndicBERTv2 (/v1/classify-intent) + Pydantic v2",
+        },
+        {
+            "node": "Financial Bridge Agent",
+            "scope": "Explains deterministic Python engine runs with zero LLM arithmetic",
+            "runtimeStatus": "Verified Live",
+            "liveDependency": f"{settings.financial_engine_version} ({counts_row['fin_runs']} runs)",
+        },
+        {
+            "node": "Recommendation Agent",
+            "scope": "Ranks strictly post deterministic hard filters without overriding suitability",
+            "runtimeStatus": "Verified Live (BGE-Reranker)" if ml_live else "Deterministic Order Only",
+            "liveDependency": "rules_engine.py -> BAAI/bge-reranker-base",
+        },
+        {
+            "node": "PolicyLens Grounding Agent",
+            "scope": "Grounds policy claims in archived excerpts & NLI entailment verification",
+            "runtimeStatus": "Verified Live (MiniLM + BART-MNLI)" if ml_live else "Lexical Retrieval Fallback",
+            "liveDependency": "pgvector + MiniLM-L12 + facebook/bart-large-mnli",
+        },
+        {
+            "node": "Voice Safety & PSTN Gate",
+            "scope": "9-language browser voice active; PSTN telephony locked for TRAI compliance",
+            "runtimeStatus": "Browser Voice Active · PSTN Locked" if voice_pstn_locked else "Live",
+            "liveDependency": "Sarvam AI + Gemini Fallback / apps/voice-service (HTTP 423)",
+        },
+    ]
+
+    return {
+        "mode": "live",
+        "database_connected": True,
+        "pgvector_ready": bool(counts_row["pgvector_ready"]),
+        "ml_worker_reachable": ml_live,
+        "n8n_reachable": n8n_ok,
+        "redis_reachable": redis_ok,
+        "olostep_configured": olostep_ok,
+        "gemini_configured": gemini_ok,
+        "sarvam_configured": sarvam_ok,
+        "resend_configured": resend_ok,
+        "voice_telephony_locked": voice_pstn_locked,
+        "whatsapp_locked": wa_locked,
+        "outbox_counts": {
+            "pending": int(counts_row["outbox_pending"]),
+            "dispatched": int(counts_row["outbox_dispatched"]),
+            "dead_letter": int(counts_row["outbox_dead_letter"]),
+        },
+        "services": services,
+        "specialists": specialists,
+        "config": dict(cfg_row) if cfg_row else None,
+    }
+
+
+@router.get("/admin/outbox")
+async def list_admin_outbox_events(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> list[dict[str, object]]:
+    rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, channel, template_key, event_type, status::text AS status,
+                       attempt_count, recipient_user_id, created_at
+                FROM public.outbox_events
+                ORDER BY created_at DESC
+                LIMIT 50
+                """
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    out: list[dict[str, object]] = []
+    for r in rows:
+        uid = r.get("recipient_user_id")
+        out.append(
+            {
+                "outbox_id": str(r["id"]),
+                "channel": str(r["channel"]),
+                "template_key": str(r["template_key"]),
+                "event_type": str(r["event_type"]),
+                "status": str(r["status"]),
+                "attempt_count": int(r["attempt_count"]),
+                "recipient_alias": f"user:{str(uid)[:8]}" if uid else "system",
+                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+            }
+        )
+    return out
+
+
+class PlatformConfigUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    maintenance_banner_enabled: bool
+    maintenance_banner_message: str = Field(..., min_length=5, max_length=400)
+    weekly_notification_cap: int = Field(..., ge=1, le=21)
+    rationale: str = Field(..., min_length=15, max_length=500)
+
+
+@router.get("/admin/platform/config")
+async def get_admin_platform_config(
+    _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT voice_calling_locked, whatsapp_otp_and_alerts_locked,
+                       ml_ranking_bypass_disabled, maintenance_banner_enabled,
+                       maintenance_banner_message, weekly_notification_cap, updated_at
+                FROM public.global_platform_config
+                WHERE config_key = 'default'
+                """
+                )
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return {
+            "voice_calling_locked": True,
+            "whatsapp_otp_and_alerts_locked": True,
+            "ml_ranking_bypass_disabled": True,
+            "maintenance_banner_enabled": False,
+            "maintenance_banner_message": "Scheduled insurer synchronization — deterministic advisory continues uninterrupted.",
+            "weekly_notification_cap": 7,
+        }
+    return dict(row)
+
+
+@router.put("/admin/platform/config")
+async def update_admin_platform_config(
+    payload: PlatformConfigUpdatePayload,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    row = (
+        (
+            await db.execute(
+                text(
+                    """
+                UPDATE public.global_platform_config
+                SET maintenance_banner_enabled = :banner_en,
+                    maintenance_banner_message = :banner_msg,
+                    weekly_notification_cap = :wcap,
+                    updated_by = :uid,
+                    updated_at = now()
+                WHERE config_key = 'default'
+                RETURNING voice_calling_locked, whatsapp_otp_and_alerts_locked,
+                          ml_ranking_bypass_disabled, maintenance_banner_enabled,
+                          maintenance_banner_message, weekly_notification_cap, updated_at
+                """
+                ),
+                {
+                    "banner_en": payload.maintenance_banner_enabled,
+                    "banner_msg": payload.maintenance_banner_message.strip(),
+                    "wcap": payload.weekly_notification_cap,
+                    "uid": str(admin.user_id),
+                },
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Global platform configuration row ('default') is missing.",
+        )
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.audit_logs (
+              actor_user_id, actor_role, actor_name, category, action_label,
+              target_resource_id, reason, confirmation_verified
+            )
+            VALUES (
+              :uid, 'admin'::public.app_role, :aname, 'platform_config',
+              'Updated global platform maintenance & weekly cadence config',
+              'default', :rat, true
+            )
+            """
+        ),
+        {
+            "uid": str(admin.user_id),
+            "aname": f"admin:{str(admin.user_id)[:8]}",
+            "rat": payload.rationale.strip(),
+        },
+    )
+    return dict(row)

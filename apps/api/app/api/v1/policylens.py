@@ -15,7 +15,11 @@ from app.core.config import Settings, get_settings
 from app.core.database import open_service_session
 from app.core.deps import get_current_principal, get_rls_session
 from app.core.security import AuthenticatedPrincipal
-from app.services.ml_worker_client import embed_texts_via_worker, verify_claim_nli_via_worker
+from app.services.ml_worker_client import (
+    embed_texts_via_worker,
+    enhance_parsed_policy_sections_via_worker,
+    verify_claim_nli_via_worker,
+)
 from navisure_docintel import parse_policy_bytes, verify_claim_against_chunks
 
 router = APIRouter(prefix="/policy-lens", tags=["policylens"])
@@ -103,8 +107,12 @@ async def upload_and_parse_policy_document(
     )
     doc_id = str(doc_row["id"])
 
+    ml_summaries, layout_qa_res = await enhance_parsed_policy_sections_via_worker(
+        settings.ml_worker_url, parsed.mime_type, raw_bytes, list(parsed.sections)
+    )
     section_id_by_idx: dict[int, str] = {}
     for sec in parsed.sections:
+        sec_summary = ml_summaries.get(sec.section_index, sec.plain_language_summary)
         sec_row = (
             (
                 await db.execute(
@@ -127,7 +135,7 @@ async def upload_and_parse_policy_document(
                         "sname": sec.section_name,
                         "cat": sec.category,
                         "verb": sec.verbatim_wording,
-                        "sum": sec.plain_language_summary,
+                        "sum": sec_summary,
                         "pg": sec.page_number,
                         "sref": sec.section_ref,
                         "pver": parsed.parser_version,
@@ -220,6 +228,8 @@ async def upload_and_parse_policy_document(
         "chunks_count": len(parsed.chunks),
         "used_ocr": parsed.used_ocr,
         "embeddings_populated": bool(embeddings),
+        "layout_qa_used": bool(layout_qa_res),
+        "flan_t5_summarized": bool(ml_summaries),
         "missing_information": parsed.missing_information,
     }
 
@@ -363,7 +373,7 @@ async def verify_policy_claim(
                   CAST(:did AS uuid), :uid, :claim, CAST(:verdict AS public.claim_verdict),
                   :excerpt, :expl, :req_rev, CAST(:cit AS jsonb)
                 )
-                RETURNING id, verdict::text AS verdict, ai_explanation AS explanation,
+                RETURNING id, verdict::text AS verdict, verbatim_policy_excerpt, ai_explanation AS explanation,
                           requires_human_review, citation_metadata, created_at
                 """
                 ),

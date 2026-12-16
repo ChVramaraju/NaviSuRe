@@ -107,13 +107,13 @@ def test_langgraph_supervisor_routing_injection_guard_and_live_gemini_grounding(
     assert len(fin_turn["assistant_reply"]) > 15
 
 
-def test_ml_manifest_flags_layoutlmv3_non_commercial_license() -> None:
+def test_ml_manifest_verifies_six_commercial_models() -> None:
     summary = audit_model_manifest()
     assert summary.total_models == 6
     assert summary.pinned_revisions_count == 6
-    assert summary.commercial_cleared_count == 5
-    assert summary.deployed_count == 5
-    assert summary.restricted_license_models == ["microsoft/layoutlmv3-base"]
+    assert summary.commercial_cleared_count == 6
+    assert summary.deployed_count == 6
+    assert summary.restricted_license_models == []
 
 
 def test_automation_quiet_hours_and_signed_webhooks() -> None:

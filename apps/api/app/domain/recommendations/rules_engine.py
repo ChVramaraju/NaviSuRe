@@ -9,11 +9,48 @@ Strict architectural invariants:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
 OutcomeState = Literal["matched", "no_match", "insufficient_information"]
+
+_PDF_BULLET_PREFIX_RE = re.compile(r"^[\s\uf0b7\u2022\u25aa\u25ab\u25ba\u25cf\u00b7]+")
+_BROCHURE_TEMPLATE_RE = re.compile(r"<\s*add\s+([^>]+?)\s*>\s*\*?", re.IGNORECASE)
+
+
+def sanitize_brochure_copy(raw: str | None) -> str:
+    """Clean ingested brochure template markers (e.g. '<add SA>', PDF glyph bullets) cleanly."""
+    if not raw:
+        return ""
+    cleaned = _PDF_BULLET_PREFIX_RE.sub("", str(raw)).strip()
+    if _BROCHURE_TEMPLATE_RE.search(cleaned):
+        cleaned = _BROCHURE_TEMPLATE_RE.sub(
+            lambda m: (
+                "Determined at quotation & plan variant selection (verify on official insurer quote)"
+                if m.group(1).strip().lower() in {"sa", "sum assured"}
+                else f"[{m.group(1).strip()} unavailable in brochure summary — verify on insurer quote]"
+            ),
+            cleaned,
+        )
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" *")
+    return cleaned
+
+
+def sanitize_brochure_list(items: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Sanitize and deduplicate ingested brochure bullet lists."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in items or []:
+        text = sanitize_brochure_copy(raw)
+        if not text:
+            continue
+        key = text.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(text)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,9 +261,9 @@ def evaluate_suitability_and_rank(
                 insurer_name=prod.insurer_name,
                 rank_position=idx,
                 suitability_summary=f"Passed hard filters (score {score}/100); aligns with ₹{customer.required_cover_inr:,.0f} cover target.",
-                why_recommended=pass_reasons + prod.key_benefits[:2],
-                exclusions_to_note=prod.key_exclusions,
-                uncertainty_notices=notices,
+                why_recommended=sanitize_brochure_list(pass_reasons + prod.key_benefits[:2]),
+                exclusions_to_note=sanitize_brochure_list(prod.key_exclusions),
+                uncertainty_notices=sanitize_brochure_list(notices),
                 is_synthetic_fixture=prod.is_synthetic_fixture,
             )
         )

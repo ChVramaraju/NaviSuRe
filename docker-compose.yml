@@ -41,6 +41,9 @@ services:
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-navisure-local-n8n-hmac-dev-key}
+      NAVISURE_API_BASE_URL: ${NAVISURE_API_BASE_URL:-http://navisure-api:8000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${NAVISURE_N8N_PORT:-55678}:5678"
     volumes:
@@ -100,6 +103,7 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OLOSTEP_API_KEY: ${OLOSTEP_API_KEY:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
       ML_WORKER_URL: ${ML_WORKER_URL:-http://navisure-ml-worker:8002}
     extra_hosts:

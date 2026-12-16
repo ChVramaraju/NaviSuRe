@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 import secrets
 from datetime import datetime
@@ -18,6 +19,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.database import open_service_session
 from app.core.deps import get_current_principal, get_public_session, get_rls_session, require_roles
 from app.core.security import AuthenticatedPrincipal
 
@@ -95,6 +97,149 @@ async def list_advisor_open_slots(
     return [dict(r) for r in rows]
 
 
+async def _book_slot_transactional_fallback(
+    principal: AuthenticatedPrincipal,
+    payload: AppointmentBookRequest,
+    settings: Settings,
+) -> dict[str, object]:
+    """Atomic slot reservation fallback when Supabase `book_advisor_slot` hits extensions search_path."""
+    async with open_service_session(settings) as svc_db:
+        adv_row = (
+            await svc_db.execute(
+                text(
+                    "SELECT verification_stage::text AS stage FROM public.advisors WHERE id = CAST(:aid AS uuid)"
+                ),
+                {"aid": payload.advisor_id},
+            )
+        ).mappings().first()
+        if adv_row is None or adv_row["stage"] != "verified":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Advisor is not verified for public booking.",
+            )
+
+        slot_row = (
+            await svc_db.execute(
+                text(
+                    """
+                    SELECT id, starts_at, ends_at, is_booked
+                    FROM public.advisor_availability_slots
+                    WHERE id = CAST(:sid AS uuid) AND advisor_id = CAST(:aid AS uuid)
+                    FOR UPDATE
+                    """
+                ),
+                {"sid": payload.slot_id, "aid": payload.advisor_id},
+            )
+        ).mappings().first()
+        if slot_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Availability slot does not exist for advisor.",
+            )
+        if bool(slot_row["is_booked"]):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Selected advisor slot was just booked by another customer.",
+            )
+
+        appt_code = f"appt-{secrets.token_hex(6)}"
+        appt_id = str(
+            (
+                await svc_db.execute(
+                    text(
+                        """
+                        INSERT INTO public.appointments (
+                          appointment_code, customer_user_id, advisor_id, slot_id,
+                          starts_at, ends_at, status, connection_status, meeting_mode,
+                          topic, preferred_language, customer_notes,
+                          share_financial_gap_summary, share_horizon_and_dependents,
+                          share_shortlisted_plans, data_origin
+                        )
+                        VALUES (
+                          :acode, CAST(:uid AS uuid), CAST(:aid AS uuid), CAST(:sid AS uuid),
+                          :s_at, :e_at, 'requested'::public.appointment_status, 'request_submitted',
+                          CAST(:mode AS public.appointment_meeting_mode),
+                          :topic, CAST(:lang AS public.supported_locale), :notes,
+                          :sh_gap, :sh_hor, :sh_short, 'live_verified'
+                        )
+                        RETURNING id
+                        """
+                    ),
+                    {
+                        "acode": appt_code,
+                        "uid": str(principal.user_id),
+                        "aid": payload.advisor_id,
+                        "sid": payload.slot_id,
+                        "s_at": slot_row["starts_at"],
+                        "e_at": slot_row["ends_at"],
+                        "mode": payload.meeting_mode,
+                        "topic": payload.topic,
+                        "lang": payload.preferred_language,
+                        "notes": payload.customer_notes,
+                        "sh_gap": payload.share_financial_gap_summary,
+                        "sh_hor": payload.share_horizon_and_dependents,
+                        "sh_short": payload.share_shortlisted_plans,
+                    },
+                )
+            ).scalar_one()
+        )
+        await svc_db.execute(
+            text(
+                "UPDATE public.advisor_availability_slots SET is_booked = true WHERE id = CAST(:sid AS uuid)"
+            ),
+            {"sid": payload.slot_id},
+        )
+        await svc_db.execute(
+            text(
+                """
+                INSERT INTO public.appointment_events (appointment_id, actor_user_id, event_type, summary)
+                VALUES (CAST(:apid AS uuid), CAST(:uid AS uuid), 'requested', 'Customer requested advisor slot cleanly.')
+                """
+            ),
+            {"apid": appt_id, "uid": str(principal.user_id)},
+        )
+        await svc_db.execute(
+            text(
+                """
+                INSERT INTO public.outbox_events (
+                  idempotency_key, aggregate_type, aggregate_id, event_type,
+                  channel, template_key, recipient_user_id, status, payload
+                )
+                VALUES (
+                  :ikey, 'appointment', CAST(:apid AS uuid), 'appointment.requested',
+                  'in_app', 'appointment_requested_ist', CAST(:uid AS uuid), 'pending',
+                  CAST(:pjson AS jsonb)
+                )
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """
+            ),
+            {
+                "ikey": f"appt-req-{appt_id}",
+                "apid": appt_id,
+                "uid": str(principal.user_id),
+                "pjson": json.dumps({"appointment_code": appt_code, "slot_id": payload.slot_id}),
+            },
+        )
+        row = (
+            (
+                await svc_db.execute(
+                    text(
+                        """
+                    SELECT id, appointment_code, advisor_id, slot_id, starts_at, ends_at,
+                           status::text AS status, meeting_mode::text AS meeting_mode, topic
+                    FROM public.appointments
+                    WHERE id = CAST(:apid AS uuid)
+                    """
+                    ),
+                    {"apid": appt_id},
+                )
+            )
+            .mappings()
+            .one()
+        )
+        return dict(row)
+
+
 @router.post("/appointments/book", status_code=status.HTTP_201_CREATED)
 async def book_appointment(
     payload: AppointmentBookRequest,
@@ -102,6 +247,7 @@ async def book_appointment(
     db: Annotated[AsyncSession, Depends(get_rls_session)],
 ) -> dict[str, object]:
     """Execute ACID slot lock (`book_advisor_slot`) returning real 409 on race conflicts."""
+    appt_id: object | None = None
     try:
         appt_id = (
             await db.execute(
@@ -158,17 +304,21 @@ async def book_appointment(
         sqlstate = getattr(orig, "sqlstate", None) or getattr(
             getattr(orig, "__cause__", None), "sqlstate", None
         )
-        if sqlstate == "42501":
+        if sqlstate == "42883" or "gen_random_bytes" in str(orig):
+            await db.rollback()
+            return await _book_slot_transactional_fallback(principal, payload, get_settings())
+        elif sqlstate == "42501":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail=str(orig).splitlines()[0]
             ) from exc
-        if sqlstate == "P0002":
+        elif sqlstate == "P0002":
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Availability slot not found"
             ) from exc
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(orig).splitlines()[0]
-        ) from exc
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(orig).splitlines()[0]
+            ) from exc
 
     row = (
         (
@@ -199,11 +349,16 @@ async def list_my_appointments(
             await db.execute(
                 text(
                     """
-                SELECT id, appointment_code, advisor_id, slot_id, starts_at, ends_at,
-                       status::text AS status, connection_status, topic, preferred_language::text AS preferred_language,
-                       meeting_mode::text AS meeting_mode
-                FROM public.appointments
-                ORDER BY starts_at DESC
+                SELECT a.id, a.appointment_code, a.advisor_id, adv.advisor_code,
+                       adv.full_name AS advisor_name, a.slot_id, a.starts_at, a.ends_at,
+                       a.status::text AS status, a.connection_status, a.topic,
+                       a.preferred_language::text AS preferred_language,
+                       a.meeting_mode::text AS meeting_mode, a.customer_notes,
+                       a.cancellation_reason, a.share_financial_gap_summary,
+                       a.share_horizon_and_dependents, a.share_shortlisted_plans
+                FROM public.appointments a
+                JOIN public.advisors adv ON adv.id = a.advisor_id
+                ORDER BY a.starts_at DESC
                 """
                 )
             )
@@ -764,38 +919,188 @@ async def create_advisor_follow_up(
 
     fcode = f"fu-{secrets.token_hex(5)}"
     action_txt = "; ".join(payload.next_steps) if payload.next_steps else "Review action items"
+    await db.execute(
+        text(
+            """
+            INSERT INTO public.advisor_follow_ups (
+              follow_up_code, appointment_id, advisor_id, customer_user_id,
+              due_at, consultation_outcome, summary_text, recommended_customer_action,
+              customer_visible_draft, share_follow_up_with_customer, delivery_status
+            )
+            VALUES (
+              :fc, :apid, :aid, :cuid,
+              now() + interval '3 days', 'guidance_completed', :note, :act,
+              CASE WHEN :sh THEN :note ELSE '' END,
+              :sh,
+              CASE WHEN :sh THEN 'queued_live_outbox' ELSE 'private_note_only' END
+            )
+            RETURNING id, follow_up_code, share_follow_up_with_customer, delivery_status, created_at
+            """
+        ),
+        {
+            "fc": fcode,
+            "apid": str(appt["id"]),
+            "aid": str(appt["advisor_id"]),
+            "cuid": str(appt["customer_user_id"]),
+            "note": payload.summary_note,
+            "act": action_txt,
+            "sh": payload.share_follow_up_with_customer,
+        },
+    )
+    return {"created": True, "follow_up_code": fcode}
+
+
+@router.get("/advisor/me")
+async def get_advisor_me_workspace(
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_roles("advisor", "admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Return authoritative live profile, open slots, appointments & follow-ups for signed-in advisor."""
+    adv = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, advisor_code, full_name, contact_email, city_region,
+                       credential_reference, verification_stage::text AS verification_stage,
+                       checklist_reviewed, kyc_review_status, specializations, languages,
+                       years_experience, guidance_approach, last_decision_reason,
+                       is_synthetic_fixture, submitted_at, verified_at, updated_at
+                FROM public.advisors
+                WHERE user_id = :uid
+                LIMIT 1
+                """
+                ),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if adv is None:
+        return {
+            "profile": None,
+            "slots": [],
+            "appointments": [],
+            "follow_ups": [],
+        }
+    aid = str(adv["id"])
+    slots = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, slot_code, advisor_id, starts_at, ends_at, is_booked
+                FROM public.advisor_availability_slots
+                WHERE advisor_id = :aid
+                ORDER BY starts_at ASC
+                """
+                ),
+                {"aid": aid},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    appts = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT a.id, a.appointment_code, a.advisor_id, a.slot_id,
+                       a.starts_at, a.ends_at, a.status::text AS status,
+                       a.connection_status, a.topic,
+                       a.preferred_language::text AS preferred_language,
+                       a.meeting_mode::text AS meeting_mode,
+                       a.share_financial_gap_summary, a.share_horizon_and_dependents,
+                       a.share_shortlisted_plans
+                FROM public.appointments a
+                WHERE a.advisor_id = :aid
+                ORDER BY a.starts_at DESC
+                """
+                ),
+                {"aid": aid},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    follow_ups = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, follow_up_code, appointment_id, due_at,
+                       consultation_outcome, summary_text, recommended_customer_action,
+                       share_follow_up_with_customer, delivery_status, created_at
+                FROM public.advisor_follow_ups
+                WHERE advisor_id = :aid
+                ORDER BY created_at DESC
+                LIMIT 50
+                """
+                ),
+                {"aid": aid},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return {
+        "profile": dict(adv),
+        "slots": [dict(s) for s in slots],
+        "appointments": [dict(a) for a in appts],
+        "follow_ups": [dict(f) for f in follow_ups],
+    }
+
+
+class AdvisorProfileUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    city_region: str = Field(..., min_length=2, max_length=120)
+    years_experience: int = Field(..., ge=0, le=60)
+    guidance_approach: str = Field(..., min_length=10, max_length=800)
+    languages: list[Literal["en", "hi", "te", "ta", "kn", "ml", "bn", "mr", "gu"]] = Field(
+        default_factory=lambda: ["en"]
+    )
+
+
+@router.put("/advisor/profile")
+async def update_advisor_me_profile(
+    payload: AdvisorProfileUpdatePayload,
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_roles("advisor", "admin"))],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
     row = (
         (
             await db.execute(
                 text(
                     """
-                INSERT INTO public.advisor_follow_ups (
-                  follow_up_code, appointment_id, advisor_id, customer_user_id,
-                  due_at, consultation_outcome, summary_text, recommended_customer_action,
-                  customer_visible_draft, share_follow_up_with_customer, delivery_status
-                )
-                VALUES (
-                  :fc, :apid, :aid, :cuid,
-                  now() + interval '3 days', 'guidance_completed', :note, :act,
-                  CASE WHEN :sh THEN :note ELSE '' END,
-                  :sh,
-                  CASE WHEN :sh THEN 'queued_live_outbox' ELSE 'private_note_only' END
-                )
-                RETURNING id, follow_up_code, share_follow_up_with_customer, delivery_status, created_at
+                UPDATE public.advisors
+                SET city_region = :city,
+                    years_experience = :exp,
+                    guidance_approach = :approach,
+                    languages = CAST(:langs AS public.supported_locale[]),
+                    updated_at = now()
+                WHERE user_id = :uid
+                RETURNING id, advisor_code, full_name, city_region,
+                          years_experience, guidance_approach, languages,
+                          verification_stage::text AS verification_stage
                 """
                 ),
                 {
-                    "fc": fcode,
-                    "apid": str(appt["id"]),
-                    "aid": str(appt["advisor_id"]),
-                    "cuid": str(appt["customer_user_id"]),
-                    "note": payload.summary_note,
-                    "act": action_txt,
-                    "sh": payload.share_follow_up_with_customer,
+                    "city": payload.city_region.strip(),
+                    "exp": payload.years_experience,
+                    "approach": payload.guidance_approach.strip(),
+                    "langs": payload.languages,
+                    "uid": str(principal.user_id),
                 },
             )
         )
         .mappings()
-        .one()
+        .first()
     )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Advisor profile not found"
+        )
     return dict(row)

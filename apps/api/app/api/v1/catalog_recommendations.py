@@ -19,6 +19,7 @@ from app.domain.recommendations import (
     ProductCatalogCandidate,
     evaluate_suitability_and_rank,
 )
+from app.domain.recommendations.rules_engine import sanitize_brochure_list
 from app.services.ml_worker_client import rerank_passages_via_worker
 
 router = APIRouter(tags=["catalog-and-recommendations"])
@@ -28,9 +29,9 @@ class RecommendationEvaluateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     age_years: int | None = Field(default=None, ge=18, le=85)
-    annual_income_inr: Decimal | None = Field(default=None, ge=Decimal("0"))
-    required_cover_inr: Decimal | None = Field(default=None, ge=Decimal("0"))
-    annual_budget_inr: Decimal | None = Field(default=None, ge=Decimal("0"))
+    annual_income_inr: Decimal | None = Field(default=None, ge=Decimal(0))
+    required_cover_inr: Decimal | None = Field(default=None, ge=Decimal(0))
+    annual_budget_inr: Decimal | None = Field(default=None, ge=Decimal(0))
     preferred_tenure_years: int = Field(default=25, ge=5, le=50)
 
 
@@ -121,6 +122,7 @@ async def evaluate_recommendations(
                   ins.display_name AS insurer_name, p.category::text AS category,
                   p.publication_state::text AS publication_state, p.is_synthetic_fixture,
                   pv.provenance_tier::text AS provenance_tier,
+                  pv.uin, pv.brochure_url,
                   pv.min_entry_age, pv.max_entry_age,
                   pv.min_sum_assured_inr, pv.max_sum_assured_inr,
                   pv.min_tenure_years, pv.max_tenure_years,
@@ -129,6 +131,10 @@ async def evaluate_recommendations(
                 FROM public.insurance_products p
                 JOIN public.insurers ins ON ins.id = p.insurer_id
                 JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
+                WHERE p.is_synthetic_fixture = false
+                  AND p.publication_state = 'published_live'
+                  AND pv.review_status = 'verified'
+                  AND pv.provenance_tier NOT IN ('unknown_not_verified', 'indicative')
                 """
                 )
             )
@@ -157,9 +163,9 @@ async def evaluate_recommendations(
                 if r["indicative_annual_premium_inr"] is not None
                 else None
             ),
-            key_benefits=list(r["key_benefits"]),
-            key_exclusions=list(r["key_exclusions"]),
-            limitations=list(r["limitations"]),
+            key_benefits=sanitize_brochure_list(list(r["key_benefits"])),
+            key_exclusions=sanitize_brochure_list(list(r["key_exclusions"])),
+            limitations=sanitize_brochure_list(list(r["limitations"])),
             is_synthetic_fixture=bool(r["is_synthetic_fixture"]),
         )
         for r in prod_rows
@@ -177,7 +183,7 @@ async def evaluate_recommendations(
         .first()
     )
     db_income_floor = (
-        Decimal(str(rule_row["floor_inr"])) if rule_row and rule_row["floor_inr"] else Decimal("20000")
+        Decimal(str(rule_row["floor_inr"])) if rule_row and rule_row["floor_inr"] else Decimal(20000)
     )
 
     evaluation = evaluate_suitability_and_rank(
@@ -191,18 +197,50 @@ async def evaluate_recommendations(
         candidates_in,
         min_monthly_income_floor_inr=db_income_floor,
     )
+    if (
+        len(candidates_in) == 0
+        and evaluation.outcome_state == "no_match"
+    ):
+        from dataclasses import replace
+
+        evaluation = replace(
+            evaluation,
+            missing_information_reasons=[
+                "No verified real insurer products are currently published in the live catalog (synthetic demo fixtures remain strictly isolated from live recommendations)."
+            ],
+        )
 
     rerank_telemetry: dict[str, object] | None = None
-    if len(evaluation.ranked_candidates) >= 2:
+    final_ranked = list(evaluation.ranked_candidates)
+    if len(final_ranked) >= 2:
         passages = [
             f"{c.product_name} ({c.insurer_name}): {c.suitability_summary} {' '.join(c.why_recommended)}"
-            for c in evaluation.ranked_candidates
+            for c in final_ranked
         ]
         rerank_telemetry = await rerank_passages_via_worker(
             settings.ml_worker_url,
             f"Term life protection cover {payload.required_cover_inr} INR tenure {payload.preferred_tenure_years} years",
             passages,
         )
+        if isinstance(rerank_telemetry, dict) and isinstance(rerank_telemetry.get("ranked"), list):
+            rerank_scores: dict[int, float] = {}
+            for item in rerank_telemetry["ranked"]:
+                if isinstance(item, dict) and isinstance(item.get("index"), int):
+                    rerank_scores[item["index"]] = float(item.get("score") or 0.0)
+            score_by_pid = {hf.product_id: hf.fit_score for hf in evaluation.hard_filter_results}
+            indexed_cands = list(enumerate(final_ranked))
+            indexed_cands.sort(
+                key=lambda pair: (
+                    -score_by_pid.get(pair[1].product_id, Decimal(0)),
+                    -rerank_scores.get(pair[0], 0.0),
+                    pair[1].rank_position,
+                )
+            )
+            from dataclasses import replace as _dc_replace
+            final_ranked = [
+                _dc_replace(pair[1], rank_position=new_pos)
+                for new_pos, pair in enumerate(indexed_cands, start=1)
+            ]
 
     run_code = f"rec-{secrets.token_hex(6)}"
     rec_run = (
@@ -253,7 +291,7 @@ async def evaluate_recommendations(
             },
         )
 
-    for cand in evaluation.ranked_candidates:
+    for cand in final_ranked:
         await db.execute(
             text(
                 """
@@ -275,19 +313,40 @@ async def evaluate_recommendations(
             },
         )
 
+    prod_name_by_code = {c.product_code: c.product_name for c in candidates_in}
+    meta_by_code = {str(r["product_code"]): r for r in prod_rows}
     return {
         "run_id": run_id,
         "run_code": rec_run["run_code"],
+        "engine_version": "navisure-rec-rules-2026.1",
         "outcome_state": evaluation.outcome_state,
         "missing_information_reasons": evaluation.missing_information_reasons,
         "hard_filters_count": len(evaluation.hard_filter_results),
         "db_income_floor_inr": float(db_income_floor),
         "ml_rerank": rerank_telemetry,
+        "hard_filter_results": [
+            {
+                "product_code": hf.product_code,
+                "product_name": prod_name_by_code.get(hf.product_code, hf.product_code),
+                "eligible": hf.eligible,
+                "suitable": hf.suitable,
+                "reasons": hf.reasons,
+                "fit_score": float(hf.fit_score),
+            }
+            for hf in evaluation.hard_filter_results
+        ],
         "ranked_candidates": [
             {
                 "product_code": c.product_code,
                 "product_name": c.product_name,
                 "insurer_name": c.insurer_name,
+                "uin": meta_by_code.get(c.product_code, {}).get("uin"),
+                "brochure_url": meta_by_code.get(c.product_code, {}).get("brochure_url"),
+                "indicative_annual_premium_inr": (
+                    float(Decimal(str(meta_by_code[c.product_code]["indicative_annual_premium_inr"])))
+                    if meta_by_code.get(c.product_code, {}).get("indicative_annual_premium_inr") is not None
+                    else None
+                ),
                 "rank_position": c.rank_position,
                 "suitability_summary": c.suitability_summary,
                 "why_recommended": c.why_recommended,
@@ -295,6 +354,88 @@ async def evaluate_recommendations(
                 "uncertainty_notices": c.uncertainty_notices,
                 "is_synthetic_fixture": c.is_synthetic_fixture,
             }
-            for c in evaluation.ranked_candidates
+            for c in final_ranked
         ],
+    }
+
+
+@router.get("/recommendations/runs/latest")
+async def get_latest_recommendation_run(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_rls_session)],
+) -> dict[str, object]:
+    """Read-only endpoint returning the authenticated customer's latest persisted recommendation run."""
+    run = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT id, run_code, outcome_state::text AS outcome_state,
+                       missing_information_reasons, created_at
+                FROM public.recommendation_runs
+                WHERE user_id = :uid
+                ORDER BY created_at DESC
+                LIMIT 1
+                """
+                ),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if run is None:
+        return {"run": None}
+
+    rid = str(run["id"])
+    cands = (
+        (
+            await db.execute(
+                text(
+                    """
+                SELECT c.rank_position, c.suitability_summary, c.why_recommended,
+                       c.exclusions_to_note, c.uncertainty_notices,
+                       p.product_code, p.product_name, p.category::text AS category,
+                       p.is_synthetic_fixture, p.data_origin::text AS data_origin,
+                       ins.display_name AS insurer_name
+                FROM public.recommendation_candidates c
+                JOIN public.insurance_products p ON p.id = c.product_id
+                JOIN public.insurers ins ON ins.id = p.insurer_id
+                WHERE c.recommendation_run_id = :rid
+                  AND p.is_synthetic_fixture = false
+                  AND p.publication_state = 'published_live'
+                ORDER BY c.rank_position ASC
+                """
+                ),
+                {"rid": rid},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return {
+        "run": {
+            "run_id": rid,
+            "run_code": run["run_code"],
+            "engine_version": "navisure-rec-rules-2026.1",
+            "outcome_state": run["outcome_state"],
+            "missing_information_reasons": list(run["missing_information_reasons"] or []),
+            "created_at": run["created_at"].isoformat() if run["created_at"] else None,
+            "ranked_candidates": [
+                {
+                    "product_code": r["product_code"],
+                    "product_name": r["product_name"],
+                    "insurer_name": r["insurer_name"],
+                    "category": r["category"],
+                    "rank_position": int(r["rank_position"]),
+                    "suitability_summary": r["suitability_summary"],
+                    "why_recommended": list(r["why_recommended"] or []),
+                    "exclusions_to_note": list(r["exclusions_to_note"] or []),
+                    "uncertainty_notices": list(r["uncertainty_notices"] or []),
+                    "is_synthetic_fixture": bool(r["is_synthetic_fixture"]),
+                    "data_origin": r["data_origin"],
+                }
+                for r in cands
+            ],
+        }
     }
