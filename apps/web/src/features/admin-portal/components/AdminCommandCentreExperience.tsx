@@ -57,7 +57,9 @@ export function AdminCommandCentreExperience() {
     (j) => j.pipelineStage === "failed" || j.pipelineStage === "requires_review",
   );
 
-  const liveModelsCount = models.filter((mod) => mod.status === "live").length;
+  const liveModelsCount = models.filter((mod) =>
+    mod.status === "healthy" || mod.status === "ready" || mod.status === "live",
+  ).length;
   const kpis = [
     {
       label: "Pending Advisor Verifications",

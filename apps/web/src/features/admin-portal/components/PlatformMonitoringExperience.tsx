@@ -173,8 +173,12 @@ export function PlatformMonitoringExperience() {
               <ServerCog className="h-3.5 w-3.5" aria-hidden="true" />
               {serviceMode === "live" && livePlatformProbe
                 ? livePlatformProbe.mlWorkerReachable
-                  ? "Live Runtime · ML Worker Connected"
-                  : "Live Runtime · ML Worker Offline"
+                  ? `Live Runtime · ML Worker ${livePlatformProbe.mlWorkerStatus ?? "Healthy"}${
+                      livePlatformProbe.zerogpuQuota
+                        ? ` (ZeroGPU ${livePlatformProbe.zerogpuQuota.remainingSeconds.toFixed(0)}s/${livePlatformProbe.zerogpuQuota.dailyLimitSeconds.toFixed(0)}s)`
+                        : ""
+                    }`
+                  : `Live Runtime · ML Worker ${livePlatformProbe.mlWorkerStatus ?? "Not deployed"}`
                 : "Local Preview"}
             </span>
           </div>

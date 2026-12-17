@@ -393,10 +393,24 @@ export interface NotificationPreferences {
   optedOutAll: boolean;
 }
 
+export type ModelLifecycleStatus =
+  | "registered"
+  | "configured"
+  | "loading"
+  | "ready"
+  | "healthy"
+  | "degraded"
+  | "quota_exhausted"
+  | "unavailable"
+  | "not_deployed"
+  | "pretrained_evaluated"
+  | "fine_tuned_evaluated"
+  | "live";
+
 export interface ModelHealthEntry {
   modelId: string;
   purpose: string;
-  status: "not_deployed" | "pretrained_evaluated" | "fine_tuned_evaluated" | "live";
+  status: ModelLifecycleStatus;
   notes: string;
 }
 

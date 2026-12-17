@@ -1,6 +1,7 @@
 "use client";
 
-import { CheckCircle2, Cpu, ShieldAlert, ToggleLeft, ToggleRight } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Cpu, Gauge, Loader2, ShieldAlert, ToggleLeft, ToggleRight } from "lucide-react";
+import type { ModelLifecycleStatus } from "@navisure/shared-types";
 import { useState } from "react";
 import { useAppMessages } from "@/i18n/useAppMessages";
 import { cn } from "@/lib/cn";
@@ -8,6 +9,72 @@ import { getServiceMode } from "@/services/service-provider";
 import { resolveAdminPortalAccess } from "../services/adminPortalAdapter";
 import { useAdminPortalStore } from "../store/useAdminPortalStore";
 import { AdminIllustrationStage } from "./AdminIllustrationStage";
+
+const MODEL_STATUS_META: Record<
+  ModelLifecycleStatus,
+  { label: string; className: string; kind: "ok" | "load" | "warn" | "bad" }
+> = {
+  registered: {
+    label: "Registered",
+    className: "bg-surface text-muted-foreground border border-border",
+    kind: "warn",
+  },
+  configured: {
+    label: "Configured",
+    className: "bg-sky-500/15 text-sky-900 dark:text-sky-200",
+    kind: "warn",
+  },
+  loading: {
+    label: "Loading",
+    className: "bg-amber-500/15 text-amber-900 dark:text-amber-200",
+    kind: "load",
+  },
+  ready: {
+    label: "Ready",
+    className: "bg-emerald-500/12 text-emerald-800 dark:text-emerald-200",
+    kind: "ok",
+  },
+  healthy: {
+    label: "Healthy",
+    className: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
+    kind: "ok",
+  },
+  live: {
+    label: "Healthy",
+    className: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
+    kind: "ok",
+  },
+  degraded: {
+    label: "Degraded",
+    className: "bg-amber-500/20 text-amber-900 dark:text-amber-200",
+    kind: "warn",
+  },
+  quota_exhausted: {
+    label: "Quota exhausted",
+    className: "bg-rose-500/15 text-rose-900 dark:text-rose-200",
+    kind: "bad",
+  },
+  unavailable: {
+    label: "Unavailable",
+    className: "bg-rose-500/15 text-rose-900 dark:text-rose-200",
+    kind: "bad",
+  },
+  not_deployed: {
+    label: "Not deployed",
+    className: "bg-amber-500/15 text-amber-900 dark:text-amber-200",
+    kind: "warn",
+  },
+  pretrained_evaluated: {
+    label: "Pretrained Evaluated",
+    className: "bg-sky-500/15 text-sky-900 dark:text-sky-200",
+    kind: "warn",
+  },
+  fine_tuned_evaluated: {
+    label: "Fine-Tuned Evaluated",
+    className: "bg-sky-500/15 text-sky-900 dark:text-sky-200",
+    kind: "warn",
+  },
+};
 
 export function ModelRegistryOpsExperience() {
   const { m } = useAppMessages();
@@ -51,7 +118,10 @@ export function ModelRegistryOpsExperience() {
   });
   const isAdmin = access.allowed && access.role === "admin";
   const selected = models.find((item) => item.modelId === selectedModelId) ?? models[0];
-  const liveCount = models.filter((item) => item.status === "live").length;
+  const healthyCount = models.filter(
+    (item) => item.status === "healthy" || item.status === "ready" || item.status === "live",
+  ).length;
+  const quotaSnapshot = models.find((item) => item.zerogpuQuota)?.zerogpuQuota ?? null;
 
   const handleToggleRollback = (modelId: string) => {
     const res = toggleModelRollbackGate(modelId);
@@ -69,19 +139,33 @@ export function ModelRegistryOpsExperience() {
         eyebrow={m.adminPortal.navModels}
         title="Mandatory 6 Hugging Face Model Registry & Readiness"
         subtitle={
-          liveCount > 0
-            ? "Live local ML worker serves all 6 commercially licensed Hugging Face models (MIT impira/layoutlm-document-qa replaces blocked cc-by-nc-sa-4.0 layoutlmv3-base alongside navisure_docintel)."
-            : "Honest model operations registry: models remain marked not_deployed until ML worker inference endpoints connect."
+          healthyCount > 0
+            ? "Private Hugging Face Gradio + ZeroGPU ML worker (CPU for MiniLM & IndicBERT, ZeroGPU for BGE/BART/Flan-T5/LayoutLM-QA; cc-by-nc-sa-4.0 layoutlmv3-base blocked)."
+            : "Honest model operations registry: tracks exact lifecycle state across Registered, Configured, Loading, Ready, Healthy, Degraded, Quota exhausted, Unavailable, and Not deployed."
         }
         badgeStrip={
-          <span className="inline-flex rounded-full border border-border bg-surface px-3 py-1 text-[11px] font-medium text-foreground">
-            {models.length} Registered ·{" "}
-            {liveCount > 0
-              ? liveCount === models.length
-                ? `${liveCount} Live · Commercial Cleared`
-                : `${liveCount} Live / ${models.length - liveCount} Restricted`
-              : m.adminPortal.notDeployedBadge}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex rounded-full border border-border bg-surface px-3 py-1 text-[11px] font-medium text-foreground">
+              {models.length} Registered ·{" "}
+              {healthyCount > 0
+                ? `${healthyCount}/${models.length} Active`
+                : m.adminPortal.notDeployedBadge}
+            </span>
+            {quotaSnapshot && (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium",
+                  quotaSnapshot.exhausted
+                    ? "border-rose-500/40 bg-rose-500/15 text-rose-900 dark:text-rose-200"
+                    : "border-border bg-surface text-foreground",
+                )}
+              >
+                <Gauge className="h-3 w-3" aria-hidden="true" />
+                ZeroGPU Quota: {quotaSnapshot.remainingSeconds.toFixed(0)}s /{" "}
+                {quotaSnapshot.dailyLimitSeconds.toFixed(0)}s free
+              </span>
+            )}
+          </div>
         }
       />
 
@@ -100,6 +184,7 @@ export function ModelRegistryOpsExperience() {
       >
         {models.map((model) => {
           const active = model.modelId === selected?.modelId;
+          const badge = MODEL_STATUS_META[model.status] ?? MODEL_STATUS_META.not_deployed;
           return (
             <article
               key={model.modelId}
@@ -122,19 +207,22 @@ export function ModelRegistryOpsExperience() {
                     </h2>
                   </div>
                   <span
+                    data-testid={`model-status-${model.modelId}`}
                     className={cn(
                       "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                      model.status === "live"
-                        ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
-                        : "bg-amber-500/15 text-amber-900 dark:text-amber-200",
+                      badge.className,
                     )}
                   >
-                    {model.status === "live" ? (
+                    {badge.kind === "ok" ? (
                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    ) : badge.kind === "load" ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : badge.kind === "bad" ? (
+                      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                     ) : (
                       <ShieldAlert className="h-3 w-3" aria-hidden="true" />
                     )}
-                    {model.status}
+                    {badge.label}
                   </span>
                 </div>
 
@@ -148,15 +236,38 @@ export function ModelRegistryOpsExperience() {
                     </dd>
                   </div>
                   <div>
+                    <dt className="text-muted-foreground">Runtime / Tier</dt>
+                    <dd className="font-medium text-foreground">
+                      {model.computeTier === "zero_gpu" ? "ZeroGPU (300s/d)" : "CPU (0s GPU)"} ·{" "}
+                      {model.checkpointProvenance === "fine_tuned_synthetic_domain"
+                        ? "FT (Synthetic)"
+                        : "Pretrained"}
+                    </dd>
+                  </div>
+                  <div>
                     <dt className="text-muted-foreground">Dataset Status</dt>
                     <dd className="font-medium text-foreground">{model.datasetProvenanceStatus}</dd>
                   </div>
                   <div>
+                    <dt className="text-muted-foreground">Latency / Probe</dt>
+                    <dd className="font-medium text-foreground">
+                      {model.lastLatencyMs != null ? `${model.lastLatencyMs.toFixed(0)} ms` : "Awaiting run"}
+                    </dd>
+                  </div>
+                  <div className="col-span-2">
                     <dt className="text-muted-foreground">Eval Summary</dt>
                     <dd className="font-medium text-foreground">
                       {model.evalSummary || "Not Evaluated (Zero Fabricated Score)"}
                     </dd>
                   </div>
+                  {model.lastError && (
+                    <div className="col-span-2">
+                      <dt className="text-muted-foreground">Runtime Notice</dt>
+                      <dd className="font-medium text-rose-800 dark:text-rose-200">
+                        {model.lastError}
+                      </dd>
+                    </div>
+                  )}
                   <div>
                     <dt className="text-muted-foreground">Rollback Gate</dt>
                     <dd className="font-semibold text-foreground">
@@ -237,7 +348,7 @@ export function ModelRegistryOpsExperience() {
             />
             <p>
               Deterministic eligibility hard filters ALWAYS execute before any future ML
-              cross-encoder ranking (`bge-reranker-v2-m3`). Admin governance flags prevent live
+              cross-encoder ranking (`BAAI/bge-reranker-base`). Admin governance flags prevent live
               bypassing of suitability gates.
             </p>
           </div>
