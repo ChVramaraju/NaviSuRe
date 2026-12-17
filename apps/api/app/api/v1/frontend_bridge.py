@@ -1074,7 +1074,7 @@ async def policylens_frontend_upload(
 
     # Upload raw binary to private Supabase Storage bucket when cloud service key is configured
     if settings.supabase_service_role_key and "supabase.co" in settings.supabase_url:
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
             st_res = await client.post(
                 f"{settings.supabase_url}/storage/v1/object/policy-documents/{storage_path}",
                 headers={

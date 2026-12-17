@@ -4,7 +4,13 @@ on:
   pull_request:
     branches: [develop, main]
   push:
-    branches: [develop, ramaraju-backend, sanjit-frontend-deployment, nikhil-database, sanju-ml-agents-automation]
+    branches:
+      - develop
+      - main
+      - ramaraju-backend
+      - sanjit-frontend-deployment
+      - nikhil-database
+      - sanju-ml-agents-automation
 
 jobs:
   backend-and-database:
@@ -28,26 +34,72 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install Python backend & test dependencies
+      - name: Install Python dependencies for branch scope
         run: |
-          if [ -d apps/api ]; then
+          if [ -f apps/api/pyproject.toml ]; then
             python -m pip install --upgrade pip
             pip install -e "./apps/api[dev]"
+          elif [ -f database/migrations/0001_extensions_and_enums.sql ]; then
+            python -m pip install --upgrade pip
+            pip install "psycopg[binary]>=3.2.0"
+          elif [ -f ml/registry/model_manifest.json ]; then
+            python -m pip install --upgrade pip
+            pip install "ruff>=0.8.0" "pydantic>=2.10.0"
           fi
-      - name: Run Ruff, Mypy, and Pytest
+      - name: Run branch-scoped Python, ML, Database & Full-Stack verification
         env:
           CI_DATABASE_URL: postgresql://postgres:ci_local_password@127.0.0.1:5432/navisure_ci
         run: |
           if [ -f apps/api/pyproject.toml ] && [ -f agents/supervisor/__init__.py ] && [ -f database/migrations/0001_extensions_and_enums.sql ]; then
+            ruff check --config pyproject.toml agents automation document-intelligence ml apps/api apps/ml-worker apps/voice-service
             cd apps/api
-            ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation
+            ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation ../../apps/ml-worker
             mypy app
             pytest -v
-          elif [ -d apps/api ]; then
+          elif [ -f apps/api/pyproject.toml ]; then
             cd apps/api
             ruff check --config pyproject.toml app tests
+            if [ -d ../../document-intelligence/navisure_docintel ]; then
+              ruff check --config ../../pyproject.toml ../../document-intelligence
+            fi
+            pytest -v tests/test_financial_engine.py
+          elif [ -f database/migrations/0001_extensions_and_enums.sql ]; then
+            python - <<'PY'
+          import os, pathlib, psycopg
+
+          shim = """
+          CREATE SCHEMA IF NOT EXISTS auth;
+          CREATE TABLE IF NOT EXISTS auth.users (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            email text,
+            raw_user_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb,
+            raw_app_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            updated_at timestamptz NOT NULL DEFAULT now()
+          );
+          """
+          with psycopg.connect(os.environ["CI_DATABASE_URL"], autocommit=True) as conn:
+              conn.execute(shim)
+              for mig in sorted(pathlib.Path("database/migrations").glob("0*.sql")):
+                  conn.execute(mig.read_text(encoding="utf-8"))
+              conn.execute(pathlib.Path("database/seeds/001_synthetic_fixtures.sql").read_text(encoding="utf-8"))
+              rows = conn.execute(pathlib.Path("database/policies/rls_verification_queries.sql").read_text(encoding="utf-8")).fetchall()
+              assert len(rows) >= 53, f"Expected >=53 public tables, got {len(rows)}"
+              for tbl, rls_on, force_on, pol_cnt in rows:
+                  assert rls_on and force_on and pol_cnt > 0, f"RLS check failed for {tbl}: {(rls_on, force_on, pol_cnt)}"
+              print(f"Verified {len(rows)} public tables with forced RLS and active policies.")
+          PY
+          elif [ -f ml/registry/model_manifest.json ]; then
+            ruff check --config pyproject.toml agents automation document-intelligence ml apps/ml-worker apps/voice-service
+            python - <<'PY'
+          import json, pathlib
+          for pattern in ("ml/registry/*.json", "ml/evaluation/reports/*.json", "automation/n8n/workflows/*.json", "apps/ml-worker/hf_space/artifacts_manifest.json"):
+              for p in sorted(pathlib.Path(".").glob(pattern)):
+                  json.loads(p.read_text(encoding="utf-8"))
+                  print(f"OK: {p}")
+          PY
           else
-            echo "apps/api absent on this owner branch; skipping backend suite until develop integration."
+            echo "Frontend-only owner branch; backend/database suites run after integration on develop/main."
           fi
 
   frontend-quality:
