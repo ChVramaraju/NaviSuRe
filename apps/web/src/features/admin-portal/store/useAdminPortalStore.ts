@@ -76,6 +76,16 @@ interface AdminPortalState {
   specialists: AdminSpecialistRuntimeItem[];
   livePlatformProbe: {
     mlWorkerReachable: boolean;
+    mlWorkerStatus?: string;
+    mlWorkerProvider?: string;
+    zerogpuQuota?: {
+      dailyLimitSeconds: number;
+      usedSeconds: number;
+      remainingSeconds: number;
+      exhausted: boolean;
+      resetAt: string | null;
+      lastExhaustedReason: string | null;
+    } | null;
     n8nReachable: boolean;
     redisReachable: boolean;
     olostepConfigured: boolean;
@@ -1565,13 +1575,16 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
                 ) as AdminModelOpsEntry["status"];
                 const evalSummary = match.eval_summary ? String(match.eval_summary) : null;
                 const evalSliceReadiness = { ...existing.evalSliceReadiness };
+                const activeEvalStatus =
+                  runtimeStatus === "healthy" || runtimeStatus === "ready" || runtimeStatus === "live";
                 if (existing.modelId === "ai4bharat/IndicBERTv2-MLM-only" && evalSummary) {
                   for (const loc of Object.keys(evalSliceReadiness) as Array<keyof typeof evalSliceReadiness>) {
                     evalSliceReadiness[loc] = "synthetic_smoke";
                   }
-                } else if (evalSummary && runtimeStatus === "live") {
+                } else if (evalSummary && activeEvalStatus) {
                   evalSliceReadiness.en = "synthetic_smoke";
                 }
+                const rawQuota = match.zerogpu_quota as Record<string, unknown> | undefined;
                 return {
                   ...existing,
                   status: runtimeStatus,
@@ -1587,6 +1600,32 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
                   evalSummary,
                   workerReachable: Boolean(match.worker_reachable),
                   residentInMemory: Boolean(match.resident_in_memory),
+                  computeTier: match.compute_tier === "zero_gpu" ? "zero_gpu" : "cpu",
+                  runtimeProvider: match.runtime_provider ? String(match.runtime_provider) : undefined,
+                  checkpointProvenance: match.checkpoint_provenance
+                    ? String(match.checkpoint_provenance)
+                    : null,
+                  lastHealthcheckAt: match.last_healthcheck_at
+                    ? String(match.last_healthcheck_at)
+                    : null,
+                  lastInferenceAt: match.last_inference_at
+                    ? String(match.last_inference_at)
+                    : null,
+                  lastLatencyMs:
+                    typeof match.last_latency_ms === "number" ? match.last_latency_ms : null,
+                  lastError: match.last_error ? String(match.last_error) : null,
+                  zerogpuQuota: rawQuota
+                    ? {
+                        dailyLimitSeconds: Number(rawQuota.daily_limit_seconds ?? 300),
+                        usedSeconds: Number(rawQuota.used_seconds ?? 0),
+                        remainingSeconds: Number(rawQuota.remaining_seconds ?? 300),
+                        exhausted: Boolean(rawQuota.exhausted),
+                        resetAt: rawQuota.reset_at ? String(rawQuota.reset_at) : null,
+                        lastExhaustedReason: rawQuota.last_exhausted_reason
+                          ? String(rawQuota.last_exhausted_reason)
+                          : null,
+                      }
+                    : null,
                   evalSliceReadiness,
                   notes: String(match.notes ?? existing.notes),
                 };
@@ -1603,6 +1642,44 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
         livePlatformProbe: platformStatus
           ? {
               mlWorkerReachable: Boolean(platformStatus.ml_worker_reachable),
+              mlWorkerStatus: platformStatus.ml_worker_status
+                ? String(platformStatus.ml_worker_status)
+                : undefined,
+              mlWorkerProvider: platformStatus.ml_worker_provider
+                ? String(platformStatus.ml_worker_provider)
+                : undefined,
+              zerogpuQuota:
+                platformStatus.zerogpu_quota && typeof platformStatus.zerogpu_quota === "object"
+                  ? {
+                      dailyLimitSeconds: Number(
+                        (platformStatus.zerogpu_quota as Record<string, unknown>)
+                          .daily_limit_seconds ?? 300,
+                      ),
+                      usedSeconds: Number(
+                        (platformStatus.zerogpu_quota as Record<string, unknown>).used_seconds ?? 0,
+                      ),
+                      remainingSeconds: Number(
+                        (platformStatus.zerogpu_quota as Record<string, unknown>)
+                          .remaining_seconds ?? 300,
+                      ),
+                      exhausted: Boolean(
+                        (platformStatus.zerogpu_quota as Record<string, unknown>).exhausted,
+                      ),
+                      resetAt: (platformStatus.zerogpu_quota as Record<string, unknown>).reset_at
+                        ? String(
+                            (platformStatus.zerogpu_quota as Record<string, unknown>).reset_at,
+                          )
+                        : null,
+                      lastExhaustedReason: (
+                        platformStatus.zerogpu_quota as Record<string, unknown>
+                      ).last_exhausted_reason
+                        ? String(
+                            (platformStatus.zerogpu_quota as Record<string, unknown>)
+                              .last_exhausted_reason,
+                          )
+                        : null,
+                    }
+                  : null,
               n8nReachable: Boolean(platformStatus.n8n_reachable),
               redisReachable: Boolean(platformStatus.redis_reachable),
               olostepConfigured: Boolean(platformStatus.olostep_configured),

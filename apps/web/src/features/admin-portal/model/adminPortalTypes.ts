@@ -213,17 +213,34 @@ export interface AdminIngestionJobItem {
   dataOrigin: DataOrigin;
 }
 
+export interface ZeroGpuQuotaTelemetry {
+  dailyLimitSeconds: number;
+  usedSeconds: number;
+  remainingSeconds: number;
+  exhausted: boolean;
+  resetAt: string | null;
+  lastExhaustedReason: string | null;
+}
+
 export interface AdminModelOpsEntry extends ModelHealthEntry {
   shortName: string;
   revisionPin: string;
   licenseName: string;
   fineTuningPriority: string;
-  datasetProvenanceStatus: "synthetic_pipeline_only" | "labelled_dataset_pending";
+  datasetProvenanceStatus: "synthetic_pipeline_only" | "labelled_dataset_pending" | "synthetic_domain_curated_only";
   evalSliceReadiness: Record<SupportedLocale, "not_evaluated" | "synthetic_smoke">;
   rollbackGateReady: boolean;
   evalSummary?: string | null;
   workerReachable?: boolean;
   residentInMemory?: boolean;
+  computeTier?: "cpu" | "zero_gpu";
+  runtimeProvider?: string;
+  checkpointProvenance?: string | null;
+  lastHealthcheckAt?: string | null;
+  lastInferenceAt?: string | null;
+  lastLatencyMs?: number | null;
+  lastError?: string | null;
+  zerogpuQuota?: ZeroGpuQuotaTelemetry | null;
 }
 
 export interface AdminSpecialistRuntimeItem {
