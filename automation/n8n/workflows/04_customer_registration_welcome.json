@@ -1,0 +1,52 @@
+{
+  "id": "nvWfReg000000004",
+  "name": "NaviSuRe 04 - Customer Registration & Onboarding Welcome",
+  "nodes": [
+    {
+      "id": "reg-webhook",
+      "name": "Customer Registration Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 260],
+      "webhookId": "navisure-customer-registered",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/customer-registered",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "reg-reconcile",
+      "name": "Verify HMAC and Reconcile Welcome Outbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 260],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Customer Registration Webhook": {
+      "main": [[{"node": "Verify HMAC and Reconcile Welcome Outbox", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

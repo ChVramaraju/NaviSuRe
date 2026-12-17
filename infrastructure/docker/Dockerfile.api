@@ -1,0 +1,26 @@
+FROM python:3.13-slim
+
+WORKDIR /workspace
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/workspace/apps/api:/workspace/document-intelligence:/workspace
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY apps/api/pyproject.toml /workspace/apps/api/pyproject.toml
+RUN python -c "import tomllib, subprocess; deps = tomllib.load(open('/workspace/apps/api/pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call(['pip', 'install', '--no-cache-dir', *deps])"
+
+COPY apps/api/app /workspace/apps/api/app
+COPY document-intelligence /workspace/document-intelligence
+COPY agents /workspace/agents
+COPY ml /workspace/ml
+COPY automation /workspace/automation
+
+RUN pip install --no-cache-dir --no-deps /workspace/apps/api
+
+WORKDIR /workspace/apps/api
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

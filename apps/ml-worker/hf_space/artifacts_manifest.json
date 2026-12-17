@@ -1,0 +1,72 @@
+{
+  "schema_version": "2026.12.17",
+  "owner": "chvramaraju",
+  "space_id": "chvramaraju/navisure-ml-worker",
+  "privacy": "private",
+  "zerogpu_daily_quota_seconds": 300.0,
+  "blocked_models": [
+    {
+      "model_id": "microsoft/layoutlmv3-base",
+      "license": "cc-by-nc-sa-4.0",
+      "status": "not_deployed",
+      "reason": "Non-commercial license strictly blocked by NaviSuRe governance.",
+      "superseded_by": "impira/layoutlm-document-qa"
+    }
+  ],
+  "models": [
+    {
+      "model_id": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "revision_pin": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+      "license": "apache-2.0",
+      "compute_tier": "cpu",
+      "gpu_reservation_seconds": 0.0,
+      "checkpoint_provenance": "fine_tuned_synthetic_domain",
+      "bundled_artifact_dir": "checkpoints/minilm-insurance-ft",
+      "safetensors_bytes": 470637416,
+      "safetensors_sha256": "35d17083055bd3d092c60fa9c0733aace470698e49ee2249f73cff6c7b606780"
+    },
+    {
+      "model_id": "ai4bharat/IndicBERTv2-MLM-only",
+      "revision_pin": "8598f13fe52443bc3fc054fcd665944560145b5c",
+      "license": "mit",
+      "compute_tier": "cpu",
+      "gpu_reservation_seconds": 0.0,
+      "checkpoint_provenance": "fine_tuned_synthetic_domain",
+      "bundled_artifact_dir": "huggingface://chvramaraju/navisure-indicbert-intent-ft",
+      "safetensors_bytes": 1112207504,
+      "safetensors_sha256": "deed6e95d5a886b3d1e8c44da0c9ae3a91bff6c927dc9dcb4c771b390fda0659"
+    },
+    {
+      "model_id": "BAAI/bge-reranker-base",
+      "revision_pin": "2cfc18c9415c912f9d8155881c133215df768a70",
+      "license": "mit",
+      "compute_tier": "zero_gpu",
+      "gpu_reservation_seconds": 5.0,
+      "checkpoint_provenance": "pretrained"
+    },
+    {
+      "model_id": "facebook/bart-large-mnli",
+      "revision_pin": "d7645e127eaf1aefc7862fd59a17a5aa8558b8ce",
+      "license": "mit",
+      "compute_tier": "zero_gpu",
+      "gpu_reservation_seconds": 8.0,
+      "checkpoint_provenance": "pretrained"
+    },
+    {
+      "model_id": "google/flan-t5-base",
+      "revision_pin": "7bcac572ce56db69c1ea7c8af255c5d7c9672fc2",
+      "license": "apache-2.0",
+      "compute_tier": "zero_gpu",
+      "gpu_reservation_seconds": 10.0,
+      "checkpoint_provenance": "pretrained"
+    },
+    {
+      "model_id": "impira/layoutlm-document-qa",
+      "revision_pin": "beed3c4d02d86017ebca5bd0fdf210046b907aa6",
+      "license": "mit",
+      "compute_tier": "zero_gpu",
+      "gpu_reservation_seconds": 10.0,
+      "checkpoint_provenance": "pretrained"
+    }
+  ]
+}

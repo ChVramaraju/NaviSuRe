@@ -1,0 +1,72 @@
+{
+  "name": "NaviSuRe 08 - Operational Health & Dead-Letter Alert",
+  "nodes": [
+    {
+      "id": "ops-webhook",
+      "name": "Operational Alert Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "webhookId": "navisure-operational-alert",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/operational-alert",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "ops-reconcile",
+      "name": "Verify HMAC and Escalate Ops Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.NAVISURE_API_BASE_URL || 'https://api.syntraxapp.xyz') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Operational Alert Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Escalate Ops Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "meta": {
+    "navisure_source_workflow_id": "nvWfOpsAlert0008",
+    "navisure_source_version_id": "0c9d4454-a344-47f9-b62b-d6f8e0f881fa",
+    "navisure_folder_category": "Operations & Ingestion",
+    "migration_target": "ramaraju.app.n8n.cloud"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "id": "nvWfNotif0000007",
+  "name": "NaviSuRe 07 - Notification Channel Outbox Dispatch",
+  "nodes": [
+    {
+      "id": "notif-webhook",
+      "name": "Notification Dispatch Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 260],
+      "webhookId": "navisure-notification-dispatch",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/notification-dispatch",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "notif-reconcile",
+      "name": "Verify HMAC and Reconcile Notification Outbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 260],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Notification Dispatch Webhook": {
+      "main": [[{"node": "Verify HMAC and Reconcile Notification Outbox", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "name": "NaviSuRe 06 - Olostep Product Ingestion & Freshness Refresh",
+  "nodes": [
+    {
+      "id": "olostep-webhook",
+      "name": "Olostep Refresh Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "webhookId": "navisure-olostep-refresh",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/olostep-refresh",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "olostep-schedule",
+      "name": "Daily Insurer Freshness Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        380
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "olostep-reconcile",
+      "name": "Verify HMAC and Record Ingestion Refresh",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.NAVISURE_API_BASE_URL || 'https://api.syntraxapp.xyz') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "olostep-products-check",
+      "name": "Run Scheduled Olostep Freshness Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        380
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.NAVISURE_API_BASE_URL || 'https://api.syntraxapp.xyz') + '/api/v1/automation/scheduled/olostep-refresh' }}",
+        "sendHeaders": false,
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    }
+  ],
+  "connections": {
+    "Olostep Refresh Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Record Ingestion Refresh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Insurer Freshness Schedule": {
+      "main": [
+        [
+          {
+            "node": "Run Scheduled Olostep Freshness Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "meta": {
+    "navisure_source_workflow_id": "nvWfOlostep00006",
+    "navisure_source_version_id": "1be10bbf-6825-4dba-8f25-623a0e6d1f8e",
+    "navisure_folder_category": "Operations & Ingestion",
+    "migration_target": "ramaraju.app.n8n.cloud"
+  }
+}

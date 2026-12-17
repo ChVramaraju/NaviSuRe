@@ -1,0 +1,5 @@
+# NaviSuRe Testing and Acceptance
+
+Test layers: unit (financial formulas, validation, eligibility, parsers, agent tools, UI); integration (API/database/RLS, outbox, provider adapters, retrieval, booking); E2E (onboarding, needs analysis, recommendations, PolicyLens, appointments, consent and role boundaries); security (authorization/RLS, injection, upload validation, webhook signatures, rate limits, secrets/dependencies); performance (API, retrieval, inference, concurrent booking); accessibility; ML held-out evaluation, calibration, error analysis and language/document slices.
+
+Every requirement ID maps to code, tests and evidence. Record command, environment, commit SHA, result and limitations. Never claim tests passed unless executed. Release gates include reviewed migrations, security/privacy, calculation review, policy provenance, accessibility, critical-path E2E, monitoring, backup and rollback. Identify mocked integrations. Never fabricate real-world metrics, partnerships, approvals or production status.

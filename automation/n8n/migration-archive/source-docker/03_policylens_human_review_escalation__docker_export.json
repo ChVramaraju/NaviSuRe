@@ -1,0 +1,105 @@
+{
+  "updatedAt": "2026-12-13T18:40:03.182Z",
+  "createdAt": "2026-12-13T18:40:03.182Z",
+  "id": "nvWfPolicy000003",
+  "name": "NaviSuRe 03 - PolicyLens Human Review Escalation",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "policylens-escalation",
+      "name": "Insufficient Evidence Escalation",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "webhookId": "navisure-policylens-review",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/policylens-review",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "reconcile-escalation",
+      "name": "Verify HMAC and Queue Ops Triage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Insufficient Evidence Escalation": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Queue Ops Triage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": null,
+  "nodeGroups": [],
+  "pinData": null,
+  "versionId": "8bc91bf2-13cf-43dc-9bf3-20771bb39f1a",
+  "activeVersionId": "8bc91bf2-13cf-43dc-9bf3-20771bb39f1a",
+  "versionCounter": 2,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-12-13T18:40:03.192Z",
+      "createdAt": "2026-12-13T18:40:03.192Z",
+      "role": "workflow:owner",
+      "workflowId": "nvWfPolicy000003",
+      "projectId": "MoKlZssnu8w1IPQl",
+      "project": {
+        "updatedAt": "2026-12-13T18:39:11.631Z",
+        "createdAt": "2026-12-13T18:39:11.631Z",
+        "id": "MoKlZssnu8w1IPQl",
+        "name": "Unnamed Project",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "f1cf9703-4f1b-4497-9641-05dd90a5460f"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

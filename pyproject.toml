@@ -1,0 +1,20 @@
+[project]
+name = "navisure"
+version = "0.1.0"
+description = "Intelligent Life Insurance Needs Finder & Digital Advisory Platform"
+requires-python = ">=3.13"
+dependencies = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests", "conftest", "agents", "ml", "automation", "navisure_docintel"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

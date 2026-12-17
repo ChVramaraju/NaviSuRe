@@ -1,0 +1,91 @@
+{
+  "registry_version": "2026.12.13",
+  "honesty_disclosure": "Models listed with commit SHAs verified against Hugging Face public API. Fine-tuned commercial production weights are NOT deployed until verified held-out benchmarks and commercial license reviews pass.",
+  "models": [
+    {
+      "model_id": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "short_name": "Multilingual MiniLM-L12",
+      "purpose": "Multilingual semantic embeddings (384-d) for pgvector policy/product retrieval",
+      "revision_pin": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+      "license": "apache-2.0",
+      "commercial_ok": true,
+      "gated": false,
+      "fine_tuning_priority": "Priority 1: Insurance domain adaptation across 9 Indian languages",
+      "dataset_provenance_status": "synthetic_pipeline_only",
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/embed)",
+      "cloud_production_deployed": false
+    },
+    {
+      "model_id": "BAAI/bge-reranker-base",
+      "short_name": "BGE Reranker Base",
+      "purpose": "Cross-encoder passage reranking after deterministic hard filtering",
+      "revision_pin": "2cfc18c9415c912f9d8155881c133215df768a70",
+      "license": "mit",
+      "commercial_ok": true,
+      "gated": false,
+      "fine_tuning_priority": "Pretrained integrate & benchmark first",
+      "dataset_provenance_status": "synthetic_pipeline_only",
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/rerank)",
+      "cloud_production_deployed": false
+    },
+    {
+      "model_id": "facebook/bart-large-mnli",
+      "short_name": "BART-Large MNLI",
+      "purpose": "NLI premise-hypothesis support, contradiction & insufficient-evidence verification",
+      "revision_pin": "d7645e127eaf1aefc7862fd59a17a5aa8558b8ce",
+      "license": "mit",
+      "commercial_ok": true,
+      "gated": false,
+      "fine_tuning_priority": "Pretrained calibrate threshold & evaluate",
+      "dataset_provenance_status": "synthetic_pipeline_only",
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/verify-claim-nli)",
+      "cloud_production_deployed": false
+    },
+    {
+      "model_id": "google/flan-t5-base",
+      "short_name": "Flan-T5 Base",
+      "purpose": "Structured clause normalization and plain-language transformation support",
+      "revision_pin": "7bcac572ce56db69c1ea7c8af255c5d7c9672fc2",
+      "license": "apache-2.0",
+      "commercial_ok": true,
+      "gated": false,
+      "fine_tuning_priority": "Pretrained baseline evaluation",
+      "dataset_provenance_status": "synthetic_pipeline_only",
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/summarize)",
+      "cloud_production_deployed": false
+    },
+    {
+      "model_id": "impira/layoutlm-document-qa",
+      "short_name": "LayoutLM Document QA",
+      "purpose": "Commercial MIT document layout & 2D bounding-box field extraction (PolicyLens/DocIntel)",
+      "revision_pin": "beed3c4d02d86017ebca5bd0fdf210046b907aa6",
+      "license": "mit",
+      "commercial_ok": true,
+      "license_governance_note": "MIT license verified against Hugging Face Hub API; replaces non-commercial microsoft/layoutlmv3-base (cc-by-nc-sa-4.0, which remains blocked).",
+      "gated": false,
+      "fine_tuning_priority": "Pretrained commercial baseline evaluated & served (MIT)",
+      "dataset_provenance_status": "synthetic_pipeline_only",
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/layout-parse)",
+      "cloud_production_deployed": false
+    },
+    {
+      "model_id": "ai4bharat/IndicBERTv2-MLM-only",
+      "short_name": "IndicBERTv2 MLM",
+      "purpose": "Indic-language intent & ontology classification across planned Indian locales",
+      "revision_pin": "8598f13fe52443bc3fc054fcd665944560145b5c",
+      "license": "mit",
+      "commercial_ok": true,
+      "gated": false,
+      "fine_tuning_priority": "Priority 2: Adapt with consented Indic advisory intents",
+      "dataset_provenance_status": "synthetic_pipeline_only",
+      "status": "live",
+      "deployment_scope": "local_ml_worker_uvicorn (http://127.0.0.1:58002/v1/classify-intent)",
+      "cloud_production_deployed": false
+    }
+  ]
+}

@@ -1,0 +1,5631 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NaviSuRe Platform API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/": {
+      "get": {
+        "summary": "Root",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Root  Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Liveness",
+        "operationId": "liveness_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Liveness Api V1 Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health/ready": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Readiness",
+        "operationId": "readiness_api_v1_health_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Readiness Api V1 Health Ready Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Get Auth Me",
+        "operationId": "get_auth_me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Auth Me Api V1 Auth Me Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/capabilities": {
+      "get": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Get Auth Capabilities",
+        "operationId": "get_auth_capabilities_api_v1_auth_capabilities_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Auth Capabilities Api V1 Auth Capabilities Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/otp/send": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Send Email Otp",
+        "description": "Dispatch Supabase 6-digit email OTP with pre-consent signup gate.",
+        "operationId": "send_email_otp_api_v1_auth_otp_send_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtpSendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Send Email Otp Api V1 Auth Otp Send Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/otp/resend": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Resend Email Otp",
+        "description": "Explicit OTP resend endpoint respecting pre-consent signup gate and cooldown.",
+        "operationId": "resend_email_otp_api_v1_auth_otp_resend_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtpSendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Resend Email Otp Api V1 Auth Otp Resend Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/otp/verify": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Verify Email Otp",
+        "description": "Verify 6-digit email OTP code via Supabase GoTrue without minting client roles.",
+        "operationId": "verify_email_otp_api_v1_auth_otp_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtpVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Verify Email Otp Api V1 Auth Otp Verify Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Login With Password",
+        "description": "Authenticate email/password against Supabase GoTrue (authoritative role stays DB-owned).",
+        "operationId": "login_with_password_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Login With Password Api V1 Auth Login Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Refresh Auth Session",
+        "description": "Exchange a valid Supabase refresh token for fresh access & refresh tokens.",
+        "operationId": "refresh_auth_session_api_v1_auth_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Refresh Auth Session Api V1 Auth Refresh Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Logout Session",
+        "description": "Revoke active Supabase Auth session bearer token locally and upstream.",
+        "operationId": "logout_session_api_v1_auth_logout_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Logout Session Api V1 Auth Logout Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/recover": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Request Password Recovery",
+        "description": "Non-enumerating password recovery dispatch via Supabase Auth with origin check.",
+        "operationId": "request_password_recovery_api_v1_auth_recover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Request Password Recovery Api V1 Auth Recover Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/reset-password": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Complete Password Reset",
+        "description": "Update password using an authenticated Supabase recovery or active user token.",
+        "operationId": "complete_password_reset_api_v1_auth_reset_password_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetCompleteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Complete Password Reset Api V1 Auth Reset Password Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register/challenge": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Request Registration Challenge",
+        "description": "Dispatch ephemeral 6-digit pre-consent email OTP challenge via Resend (no user created).",
+        "operationId": "request_registration_challenge_api_v1_auth_register_challenge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Request Registration Challenge Api V1 Auth Register Challenge Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register/verify": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Verify Registration Challenge Code",
+        "description": "Verify pre-consent 6-digit OTP and issue signed short-lived email verification proof.",
+        "operationId": "verify_registration_challenge_code_api_v1_auth_register_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Verify Registration Challenge Code Api V1 Auth Register Verify Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register/complete": {
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Complete Consented Registration Route",
+        "description": "Create confirmed Supabase + PostgreSQL customer account strictly after proof + consent.",
+        "operationId": "complete_consented_registration_route_api_v1_auth_register_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Complete Consented Registration Route Api V1 Auth Register Complete Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/google/start": {
+      "get": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Start Google Oauth",
+        "description": "Return Supabase Google OAuth start URL when client ID is provisioned; 423 if locked.",
+        "operationId": "start_google_oauth_api_v1_auth_google_start_get",
+        "parameters": [
+          {
+            "name": "redirect_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Redirect To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Start Google Oauth Api V1 Auth Google Start Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/consents": {
+      "get": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "List My Consents",
+        "operationId": "list_my_consents_api_v1_consents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List My Consents Api V1 Consents Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/consents/{purpose}": {
+      "put": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Update My Consent",
+        "operationId": "update_my_consent_api_v1_consents__purpose__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "purpose",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "financial_analysis",
+                "ai_advisory",
+                "insurance_suitability_matching",
+                "policy_document_intelligence",
+                "voice_calling",
+                "email_notifications",
+                "sms_notifications",
+                "whatsapp_notifications"
+              ],
+              "type": "string",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update My Consent Api V1 Consents  Purpose  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/privacy-requests": {
+      "get": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "List Privacy Requests",
+        "operationId": "list_privacy_requests_api_v1_privacy_requests_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Privacy Requests Api V1 Privacy Requests Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "identity-and-consent"
+        ],
+        "summary": "Create Privacy Request",
+        "operationId": "create_privacy_request_api_v1_privacy_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Privacy Request Api V1 Privacy Requests Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/onboarding/profile": {
+      "get": {
+        "tags": [
+          "onboarding-discovery"
+        ],
+        "summary": "Get Discovery Profile",
+        "operationId": "get_discovery_profile_api_v1_onboarding_profile_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Discovery Profile Api V1 Onboarding Profile Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "onboarding-discovery"
+        ],
+        "summary": "Upsert Discovery Profile",
+        "operationId": "upsert_discovery_profile_api_v1_onboarding_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoveryDraftUpsert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Upsert Discovery Profile Api V1 Onboarding Profile Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/onboarding/confirm": {
+      "post": {
+        "tags": [
+          "onboarding-discovery"
+        ],
+        "summary": "Confirm Discovery Snapshot",
+        "description": "F4-D Server Confirmation Gate: blocks confirmation if any pending AI extractions remain.",
+        "operationId": "confirm_discovery_snapshot_api_v1_onboarding_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Confirm Discovery Snapshot Api V1 Onboarding Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/financial-engine/runs": {
+      "get": {
+        "tags": [
+          "financial-intelligence"
+        ],
+        "summary": "List Financial Runs",
+        "operationId": "list_financial_runs_api_v1_financial_engine_runs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Financial Runs Api V1 Financial Engine Runs Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "financial-intelligence"
+        ],
+        "summary": "Create Financial Calculation Run",
+        "operationId": "create_financial_calculation_run_api_v1_financial_engine_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinancialCalculationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Financial Calculation Run Api V1 Financial Engine Runs Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/financial-engine/runs/{run_id}": {
+      "get": {
+        "tags": [
+          "financial-intelligence"
+        ],
+        "summary": "Get Financial Run",
+        "operationId": "get_financial_run_api_v1_financial_engine_runs__run_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Financial Run Api V1 Financial Engine Runs  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/financial-engine/scenarios/compare": {
+      "post": {
+        "tags": [
+          "financial-intelligence"
+        ],
+        "summary": "Compare Scenarios Endpoint",
+        "operationId": "compare_scenarios_endpoint_api_v1_financial_engine_scenarios_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioComparisonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Compare Scenarios Endpoint Api V1 Financial Engine Scenarios Compare Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/future-shield/simulate": {
+      "post": {
+        "tags": [
+          "financial-intelligence"
+        ],
+        "summary": "Simulate Futureshield Endpoint",
+        "operationId": "simulate_futureshield_endpoint_api_v1_future_shield_simulate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FutureShieldRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Simulate Futureshield Endpoint Api V1 Future Shield Simulate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/catalog/insurers": {
+      "get": {
+        "tags": [
+          "catalog-and-recommendations"
+        ],
+        "summary": "List Public Insurers",
+        "operationId": "list_public_insurers_api_v1_catalog_insurers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Public Insurers Api V1 Catalog Insurers Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/products": {
+      "get": {
+        "tags": [
+          "catalog-and-recommendations"
+        ],
+        "summary": "List Public Products",
+        "operationId": "list_public_products_api_v1_catalog_products_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Public Products Api V1 Catalog Products Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendations/evaluate": {
+      "post": {
+        "tags": [
+          "catalog-and-recommendations"
+        ],
+        "summary": "Evaluate Recommendations",
+        "description": "Run DB-backed deterministic hard filters FIRST; optional BGE rerank ONLY on eligible items.",
+        "operationId": "evaluate_recommendations_api_v1_recommendations_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecommendationEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Evaluate Recommendations Api V1 Recommendations Evaluate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/advisors": {
+      "get": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "List Verified Advisors",
+        "operationId": "list_verified_advisors_api_v1_advisors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Verified Advisors Api V1 Advisors Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/advisors/{advisor_id}/slots": {
+      "get": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "List Advisor Open Slots",
+        "operationId": "list_advisor_open_slots_api_v1_advisors__advisor_id__slots_get",
+        "parameters": [
+          {
+            "name": "advisor_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Advisor Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Advisor Open Slots Api V1 Advisors  Advisor Id  Slots Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/appointments/book": {
+      "post": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Book Appointment",
+        "description": "Execute ACID slot lock (`book_advisor_slot`) returning real 409 on race conflicts.",
+        "operationId": "book_appointment_api_v1_appointments_book_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppointmentBookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Book Appointment Api V1 Appointments Book Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/appointments": {
+      "get": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "List My Appointments",
+        "operationId": "list_my_appointments_api_v1_appointments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List My Appointments Api V1 Appointments Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Create Appointment Frontend Bridge",
+        "operationId": "create_appointment_frontend_bridge_api_v1_appointments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveAdvisorBookingPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Appointment Frontend Bridge Api V1 Appointments Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/appointments/{appointment_id}/brief": {
+      "get": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Get Advisor Consented Brief",
+        "description": "Reads consent-enforced `advisor_consented_customer_briefs` security-barrier view.",
+        "operationId": "get_advisor_consented_brief_api_v1_appointments__appointment_id__brief_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "appointment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Appointment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Advisor Consented Brief Api V1 Appointments  Appointment Id  Brief Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/advisor/onboarding": {
+      "post": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Submit Advisor Onboarding Kyc",
+        "description": "Submit advisor credentials and KYC document; stores binary in private Storage when configured.",
+        "operationId": "submit_advisor_onboarding_kyc_api_v1_advisor_onboarding_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorOnboardingPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Submit Advisor Onboarding Kyc Api V1 Advisor Onboarding Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/advisor/slots": {
+      "post": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Create Advisor Availability Slot",
+        "description": "Create non-overlapping availability slot; blocked until advisor is Admin-verified.",
+        "operationId": "create_advisor_availability_slot_api_v1_advisor_slots_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorSlotCreatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Advisor Availability Slot Api V1 Advisor Slots Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/advisor/appointments": {
+      "get": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "List Advisor Assigned Appointments",
+        "operationId": "list_advisor_assigned_appointments_api_v1_advisor_appointments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Advisor Assigned Appointments Api V1 Advisor Appointments Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/advisor/appointments/{appointment_id}/decision": {
+      "post": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Decide Advisor Appointment",
+        "operationId": "decide_advisor_appointment_api_v1_advisor_appointments__appointment_id__decision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "appointment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Appointment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorAppointmentDecisionPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Decide Advisor Appointment Api V1 Advisor Appointments  Appointment Id  Decision Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/appointments/{appointment_id}/reschedule": {
+      "patch": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Reschedule Customer Appointment",
+        "description": "Atomically reschedule appointment and swap slots in ONE PostgreSQL ACID transaction.",
+        "operationId": "reschedule_customer_appointment_api_v1_appointments__appointment_id__reschedule_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "appointment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Appointment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppointmentReschedulePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reschedule Customer Appointment Api V1 Appointments  Appointment Id  Reschedule Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/appointments/{appointment_id}/cancel": {
+      "post": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Cancel Customer Appointment",
+        "description": "Atomically cancel an active appointment and release its slot in ONE transaction.",
+        "operationId": "cancel_customer_appointment_api_v1_appointments__appointment_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "appointment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Appointment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppointmentCancelPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Cancel Customer Appointment Api V1 Appointments  Appointment Id  Cancel Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/advisor/follow-ups": {
+      "post": {
+        "tags": [
+          "advisors-and-appointments"
+        ],
+        "summary": "Create Advisor Follow Up",
+        "operationId": "create_advisor_follow_up_api_v1_advisor_follow_ups_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorFollowUpPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Advisor Follow Up Api V1 Advisor Follow Ups Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List My Notifications",
+        "operationId": "list_my_notifications_api_v1_notifications_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List My Notifications Api V1 Notifications Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/preferences": {
+      "put": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Save Notification Preferences",
+        "operationId": "save_notification_preferences_api_v1_notifications_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPreferencesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Save Notification Preferences Api V1 Notifications Preferences Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/customers/scrubbed": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List Scrubbed Customers For Ops",
+        "description": "Admin/Ops ONLY: returns PII-scrubbed customer directory without financial/PolicyLens leakage.",
+        "operationId": "list_scrubbed_customers_for_ops_api_v1_admin_customers_scrubbed_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Scrubbed Customers For Ops Api V1 Admin Customers Scrubbed Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/audit-logs": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List Admin Audit Logs",
+        "operationId": "list_admin_audit_logs_api_v1_admin_audit_logs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Admin Audit Logs Api V1 Admin Audit Logs Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/products/{product_code}/publish": {
+      "post": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Update Product Publication State",
+        "description": "Admin-only catalog lifecycle update backed by DB provenance trigger & WORM audit log.",
+        "operationId": "update_product_publication_state_api_v1_admin_products__product_code__publish_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Product Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductPublishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Product Publication State Api V1 Admin Products  Product Code  Publish Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/models": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List Model Registry",
+        "operationId": "list_model_registry_api_v1_admin_models_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Model Registry Api V1 Admin Models Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/advisors/{advisor_id}/ops-checklist": {
+      "post": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Update Advisor Ops Checklist",
+        "description": "Ops or Admin checklist review toggle ONLY; cannot alter verification_stage.",
+        "operationId": "update_advisor_ops_checklist_api_v1_admin_advisors__advisor_id__ops_checklist_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "advisor_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Advisor Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorChecklistPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Advisor Ops Checklist Api V1 Admin Advisors  Advisor Id  Ops Checklist Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/advisors/{advisor_id}/decision": {
+      "post": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Admin Decide Advisor Verification",
+        "description": "Admin-only governance decision: approve, reject, or suspend advisor with WORM audit.",
+        "operationId": "admin_decide_advisor_verification_api_v1_admin_advisors__advisor_id__decision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "advisor_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Advisor Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorVerificationDecisionPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Decide Advisor Verification Api V1 Admin Advisors  Advisor Id  Decision Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{user_id}/role": {
+      "post": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Admin Update User Role",
+        "description": "Admin-only RBAC management enforced by anti-self-demotion + PostgreSQL anti-self-lockout.",
+        "operationId": "admin_update_user_role_api_v1_admin_users__user_id__role_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRoleUpdatePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Update User Role Api V1 Admin Users  User Id  Role Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/communications/readiness": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Get Admin Communications Readiness",
+        "description": "Return honest runtime readiness and blockers across email, SMS, WhatsApp, Google, Telephony.",
+        "operationId": "get_admin_communications_readiness_api_v1_admin_communications_readiness_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "object",
+                  "title": "Response Get Admin Communications Readiness Api V1 Admin Communications Readiness Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/communications/send-test-email": {
+      "post": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Admin Send Resend Email",
+        "description": "Dispatch real transactional email via Resend API when RESEND_API_KEY is configured.",
+        "operationId": "admin_send_resend_email_api_v1_admin_communications_send_test_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestEmailDispatchPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Admin Send Resend Email Api V1 Admin Communications Send Test Email Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/privacy-requests/{request_id}/execute-deletion": {
+      "post": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "Admin Execute Dpdp Deletion",
+        "description": "Execute requested DPDP erasure atomically (cancels bookings, revokes consents, scrubs PII).",
+        "operationId": "admin_execute_dpdp_deletion_api_v1_admin_privacy_requests__request_id__execute_deletion_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Admin Execute Dpdp Deletion Api V1 Admin Privacy Requests  Request Id  Execute Deletion Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/advisors": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List Admin Advisors Queue",
+        "description": "Admin/Ops queue of all advisor onboarding & verification records.",
+        "operationId": "list_admin_advisors_queue_api_v1_admin_advisors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Admin Advisors Queue Api V1 Admin Advisors Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/products": {
+      "get": {
+        "tags": [
+          "notifications-and-ops"
+        ],
+        "summary": "List Admin Products Queue",
+        "description": "Admin/Ops catalog lifecycle view including draft, under_review, and published plans.",
+        "operationId": "list_admin_products_queue_api_v1_admin_products_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Admin Products Queue Api V1 Admin Products Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/policy-lens/documents": {
+      "get": {
+        "tags": [
+          "policylens"
+        ],
+        "summary": "List My Policy Documents",
+        "operationId": "list_my_policy_documents_api_v1_policy_lens_documents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List My Policy Documents Api V1 Policy Lens Documents Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "policylens"
+        ],
+        "summary": "Upload And Parse Policy Document",
+        "description": "Validate PDF/DOCX magic bytes & 15 MiB limit, parse clauses with provenance, and persist under RLS.",
+        "operationId": "upload_and_parse_policy_document_api_v1_policy_lens_documents_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_and_parse_policy_document_api_v1_policy_lens_documents_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Upload And Parse Policy Document Api V1 Policy Lens Documents Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/policy-lens/documents/{doc_id}": {
+      "delete": {
+        "tags": [
+          "policylens"
+        ],
+        "summary": "Delete My Policy Document",
+        "description": "Delete an owner-uploaded policy document and cascading sections/chunks under RLS.",
+        "operationId": "delete_my_policy_document_api_v1_policy_lens_documents__doc_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete My Policy Document Api V1 Policy Lens Documents  Doc Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/policy-lens/documents/{doc_id}/verify-claim": {
+      "post": {
+        "tags": [
+          "policylens"
+        ],
+        "summary": "Verify Policy Claim",
+        "description": "Verify claim strictly against extracted document chunks; escalate unresolved claims cleanly.",
+        "operationId": "verify_policy_claim_api_v1_policy_lens_documents__doc_id__verify_claim_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimVerificationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Verify Policy Claim Api V1 Policy Lens Documents  Doc Id  Verify Claim Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/ingestion/jobs": {
+      "get": {
+        "tags": [
+          "olostep-ingestion"
+        ],
+        "summary": "List Ingestion Jobs",
+        "operationId": "list_ingestion_jobs_api_v1_admin_ingestion_jobs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Ingestion Jobs Api V1 Admin Ingestion Jobs Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/ingestion/olostep-crawl": {
+      "post": {
+        "tags": [
+          "olostep-ingestion"
+        ],
+        "summary": "Run Olostep Ingestion Crawl",
+        "description": "Crawl permitted public source via Olostep, normalize, detect diffs, and stage under_review.",
+        "operationId": "run_olostep_ingestion_crawl_api_v1_admin_ingestion_olostep_crawl_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OlostepCrawlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Run Olostep Ingestion Crawl Api V1 Admin Ingestion Olostep Crawl Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/ingestion/jobs/{job_code}/review": {
+      "post": {
+        "tags": [
+          "olostep-ingestion"
+        ],
+        "summary": "Review Olostep Ingestion Job",
+        "description": "Admin-only gate: approve ONLY the exact product & version linked to this ingestion job.",
+        "operationId": "review_olostep_ingestion_job_api_v1_admin_ingestion_jobs__job_code__review_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestionReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Review Olostep Ingestion Job Api V1 Admin Ingestion Jobs  Job Code  Review Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/ingestion/jobs/{job_code}/retry": {
+      "post": {
+        "tags": [
+          "olostep-ingestion"
+        ],
+        "summary": "Retry Olostep Ingestion Job",
+        "description": "Re-crawl the source URL of an existing Olostep ingestion job.",
+        "operationId": "retry_olostep_ingestion_job_api_v1_admin_ingestion_jobs__job_code__retry_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Retry Olostep Ingestion Job Api V1 Admin Ingestion Jobs  Job Code  Retry Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/ingestion/schedule-refresh": {
+      "post": {
+        "tags": [
+          "olostep-ingestion"
+        ],
+        "summary": "Trigger Scheduled Olostep Refresh",
+        "description": "Execute scheduled Olostep crawl across permitted regulator/insurer targets.",
+        "operationId": "trigger_scheduled_olostep_refresh_api_v1_admin_ingestion_schedule_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Trigger Scheduled Olostep Refresh Api V1 Admin Ingestion Schedule Refresh Post"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automation/n8n-event": {
+      "post": {
+        "tags": [
+          "automation-webhooks"
+        ],
+        "summary": "Ingest Signed N8N Event",
+        "description": "Verify HMAC-SHA256 webhook signature, enforce idempotency, and reconcile outbox.",
+        "operationId": "ingest_signed_n8n_event_api_v1_automation_n8n_event_post",
+        "parameters": [
+          {
+            "name": "x-navisure-signature",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Navisure-Signature"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/N8nEventPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Ingest Signed N8N Event Api V1 Automation N8N Event Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/outbox/reconcile": {
+      "post": {
+        "tags": [
+          "automation-webhooks"
+        ],
+        "summary": "Reconcile Pending Outbox Events",
+        "description": "Process pending outbox items respecting quiet-hours, retry backoff, and dead-lettering.",
+        "operationId": "reconcile_pending_outbox_events_api_v1_automation_outbox_reconcile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutboxDispatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Reconcile Pending Outbox Events Api V1 Automation Outbox Reconcile Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/automation/scheduled/appointment-reminders": {
+      "post": {
+        "tags": [
+          "automation-webhooks"
+        ],
+        "summary": "Run Scheduled Appointment Reminders",
+        "description": "Scheduled n8n workflow hook queueing 24h upcoming confirmed appointment reminders cleanly.",
+        "operationId": "run_scheduled_appointment_reminders_api_v1_automation_scheduled_appointment_reminders_post",
+        "parameters": [
+          {
+            "name": "x-navisure-cron-secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Navisure-Cron-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Run Scheduled Appointment Reminders Api V1 Automation Scheduled Appointment Reminders Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/scheduled/olostep-refresh": {
+      "post": {
+        "tags": [
+          "automation-webhooks"
+        ],
+        "summary": "Run Scheduled Olostep Refresh",
+        "description": "Scheduled n8n workflow hook probing permitted insurer URLs for checksum drift.",
+        "operationId": "run_scheduled_olostep_refresh_api_v1_automation_scheduled_olostep_refresh_post",
+        "parameters": [
+          {
+            "name": "x-navisure-cron-secret",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Navisure-Cron-Secret"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Run Scheduled Olostep Refresh Api V1 Automation Scheduled Olostep Refresh Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/advisor/turn": {
+      "post": {
+        "tags": [
+          "ai-advisor"
+        ],
+        "summary": "Advisor Conversation Turn",
+        "description": "Execute Supervisor-routed AI advisor turn with consent, doc isolation, checkpoint & tool audit.",
+        "operationId": "advisor_conversation_turn_api_v1_ai_advisor_turn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdvisorTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Advisor Conversation Turn Api V1 Ai Advisor Turn Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/customer/profile": {
+      "put": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Put Customer Profile",
+        "operationId": "put_customer_profile_api_v1_customer_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerProfilePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Put Customer Profile Api V1 Customer Profile Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/customer/consents": {
+      "put": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Put Customer Consents Bulk",
+        "operationId": "put_customer_consents_bulk_api_v1_customer_consents_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerConsentsBulkPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Put Customer Consents Bulk Api V1 Customer Consents Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/customer/privacy/export": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Export Customer Privacy Bundle",
+        "operationId": "export_customer_privacy_bundle_api_v1_customer_privacy_export_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Export Customer Privacy Bundle Api V1 Customer Privacy Export Post"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/customer/privacy/deletion-request": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Create Customer Deletion Request",
+        "operationId": "create_customer_deletion_request_api_v1_customer_privacy_deletion_request_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomerDeletionPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Customer Deletion Request Api V1 Customer Privacy Deletion Request Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/discovery/profile/confirm": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Confirm Discovery From Frontend",
+        "operationId": "confirm_discovery_from_frontend_api_v1_discovery_profile_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscoveryConfirmPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Confirm Discovery From Frontend Api V1 Discovery Profile Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/products": {
+      "get": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "List Products For Frontend",
+        "description": "Frontend catalog contract endpoint (`GET /api/v1/products`) preserving honest fixture metadata.",
+        "operationId": "list_products_for_frontend_api_v1_products_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Products For Frontend Api V1 Products Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendations/{run_id}/qa": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Recommendation Plan Qa",
+        "description": "Evidence-grounded Q&A on a specific product inside a recommendation run.",
+        "operationId": "recommendation_plan_qa_api_v1_recommendations__run_id__qa_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Recommendation Plan Qa Api V1 Recommendations  Run Id  Qa Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendations/{run_id}/challenge": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Submit Recommendation Challenge",
+        "operationId": "submit_recommendation_challenge_api_v1_recommendations__run_id__challenge_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecommendationChallengePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Submit Recommendation Challenge Api V1 Recommendations  Run Id  Challenge Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/policylens/upload": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Policylens Frontend Upload",
+        "description": "Upload to Supabase Storage (`policy-documents`) when live + persist sections & chunks under RLS.",
+        "operationId": "policylens_frontend_upload_api_v1_policylens_upload_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_policylens_frontend_upload_api_v1_policylens_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Policylens Frontend Upload Api V1 Policylens Upload Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/policylens/analyses": {
+      "get": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "List Policylens Analyses",
+        "operationId": "list_policylens_analyses_api_v1_policylens_analyses_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Policylens Analyses Api V1 Policylens Analyses Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/policylens/analyses/{analysis_id}": {
+      "get": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Get Policylens Analysis",
+        "operationId": "get_policylens_analysis_api_v1_policylens_analyses__analysis_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Analysis Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Policylens Analysis Api V1 Policylens Analyses  Analysis Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/policylens/analyses/{analysis_id}/verify-claim": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Policylens Frontend Verify Claim",
+        "operationId": "policylens_frontend_verify_claim_api_v1_policylens_analyses__analysis_id__verify_claim_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Analysis Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimVerificationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Policylens Frontend Verify Claim Api V1 Policylens Analyses  Analysis Id  Verify Claim Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/policylens/compare": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Compare Two Policy Documents",
+        "operationId": "compare_two_policy_documents_api_v1_policylens_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyComparePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Compare Two Policy Documents Api V1 Policylens Compare Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/policylens/analyses/{analysis_id}/human-review": {
+      "post": {
+        "tags": [
+          "frontend-live-contracts"
+        ],
+        "summary": "Escalate Policylens Human Review",
+        "operationId": "escalate_policylens_human_review_api_v1_policylens_analyses__analysis_id__human_review_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Analysis Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyHumanReviewPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Escalate Policylens Human Review Api V1 Policylens Analyses  Analysis Id  Human Review Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AdvisorAppointmentDecisionPayload": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "confirm",
+              "decline",
+              "complete"
+            ],
+            "title": "Decision"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "AdvisorAppointmentDecisionPayload"
+      },
+      "AdvisorChecklistPayload": {
+        "properties": {
+          "checklist_reviewed": {
+            "type": "boolean",
+            "title": "Checklist Reviewed"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 15,
+            "title": "Rationale"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "checklist_reviewed",
+          "rationale"
+        ],
+        "title": "AdvisorChecklistPayload"
+      },
+      "AdvisorFollowUpPayload": {
+        "properties": {
+          "appointment_id": {
+            "type": "string",
+            "title": "Appointment Id"
+          },
+          "summary_note": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 10,
+            "title": "Summary Note"
+          },
+          "next_steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Next Steps"
+          },
+          "share_follow_up_with_customer": {
+            "type": "boolean",
+            "title": "Share Follow Up With Customer",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "appointment_id",
+          "summary_note"
+        ],
+        "title": "AdvisorFollowUpPayload"
+      },
+      "AdvisorOnboardingPayload": {
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Full Name"
+          },
+          "city_region": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "City Region"
+          },
+          "credential_reference": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 4,
+            "title": "Credential Reference"
+          },
+          "specializations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Specializations"
+          },
+          "languages": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "en",
+                "hi",
+                "te",
+                "ta",
+                "kn",
+                "ml",
+                "bn",
+                "mr",
+                "gu"
+              ]
+            },
+            "type": "array",
+            "title": "Languages",
+            "default": [
+              "en"
+            ]
+          },
+          "years_experience": {
+            "type": "integer",
+            "maximum": 70.0,
+            "minimum": 0.0,
+            "title": "Years Experience"
+          },
+          "guidance_approach": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Guidance Approach"
+          },
+          "kyc_document_name": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 3,
+            "title": "Kyc Document Name"
+          },
+          "kyc_document_b64": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kyc Document B64"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "full_name",
+          "city_region",
+          "credential_reference",
+          "specializations",
+          "years_experience",
+          "guidance_approach",
+          "kyc_document_name"
+        ],
+        "title": "AdvisorOnboardingPayload"
+      },
+      "AdvisorSlotCreatePayload": {
+        "properties": {
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Starts At"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ends At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "starts_at",
+          "ends_at"
+        ],
+        "title": "AdvisorSlotCreatePayload"
+      },
+      "AdvisorTurnRequest": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 2,
+            "title": "Message"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "hi",
+              "te",
+              "ta",
+              "kn",
+              "ml",
+              "bn",
+              "mr",
+              "gu"
+            ],
+            "title": "Locale",
+            "default": "en"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "customer_advisor",
+              "policylens"
+            ],
+            "title": "Scope",
+            "default": "customer_advisor"
+          },
+          "policy_document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Document Id"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "AdvisorTurnRequest"
+      },
+      "AdvisorVerificationDecisionPayload": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "rejected",
+              "suspended"
+            ],
+            "title": "Decision"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 15,
+            "title": "Rationale"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision",
+          "rationale"
+        ],
+        "title": "AdvisorVerificationDecisionPayload"
+      },
+      "AppointmentBookRequest": {
+        "properties": {
+          "advisor_id": {
+            "type": "string",
+            "title": "Advisor Id"
+          },
+          "slot_id": {
+            "type": "string",
+            "title": "Slot Id"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Topic",
+            "default": "Life protection planning session"
+          },
+          "preferred_language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "hi",
+              "te",
+              "ta",
+              "kn",
+              "ml",
+              "bn",
+              "mr",
+              "gu"
+            ],
+            "title": "Preferred Language",
+            "default": "en"
+          },
+          "meeting_mode": {
+            "type": "string",
+            "enum": [
+              "video_preview",
+              "phone_preview",
+              "in_person_preview",
+              "video_live",
+              "phone_live",
+              "in_person_live"
+            ],
+            "title": "Meeting Mode",
+            "default": "video_preview"
+          },
+          "customer_notes": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Customer Notes",
+            "default": ""
+          },
+          "share_financial_gap_summary": {
+            "type": "boolean",
+            "title": "Share Financial Gap Summary",
+            "default": false
+          },
+          "share_horizon_and_dependents": {
+            "type": "boolean",
+            "title": "Share Horizon And Dependents",
+            "default": false
+          },
+          "share_shortlisted_plans": {
+            "type": "boolean",
+            "title": "Share Shortlisted Plans",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "advisor_id",
+          "slot_id"
+        ],
+        "title": "AppointmentBookRequest"
+      },
+      "AppointmentCancelPayload": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "AppointmentCancelPayload"
+      },
+      "AppointmentReschedulePayload": {
+        "properties": {
+          "new_slot_id": {
+            "type": "string",
+            "title": "New Slot Id"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason",
+            "default": "Requested schedule adjustment"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "new_slot_id"
+        ],
+        "title": "AppointmentReschedulePayload"
+      },
+      "Body_policylens_frontend_upload_api_v1_policylens_upload_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_policylens_frontend_upload_api_v1_policylens_upload_post"
+      },
+      "Body_upload_and_parse_policy_document_api_v1_policy_lens_documents_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_and_parse_policy_document_api_v1_policy_lens_documents_post"
+      },
+      "ClaimVerificationRequest": {
+        "properties": {
+          "claim_text": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 5,
+            "title": "Claim Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "claim_text"
+        ],
+        "title": "ClaimVerificationRequest"
+      },
+      "ConsentUpdateRequest": {
+        "properties": {
+          "granted": {
+            "type": "boolean",
+            "title": "Granted"
+          },
+          "source_surface": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Source Surface",
+            "default": "settings_privacy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "granted"
+        ],
+        "title": "ConsentUpdateRequest"
+      },
+      "CustomerConsentItem": {
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "granted": {
+            "type": "boolean",
+            "title": "Granted"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "purpose",
+          "granted"
+        ],
+        "title": "CustomerConsentItem"
+      },
+      "CustomerConsentsBulkPayload": {
+        "properties": {
+          "platformAcknowledged": {
+            "type": "boolean",
+            "title": "Platformacknowledged",
+            "default": true
+          },
+          "consents": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerConsentItem"
+            },
+            "type": "array",
+            "title": "Consents"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "consents"
+        ],
+        "title": "CustomerConsentsBulkPayload"
+      },
+      "CustomerDeletionPayload": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "CustomerDeletionPayload"
+      },
+      "CustomerProfilePayload": {
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Fullname"
+          },
+          "preferredLocale": {
+            "type": "string",
+            "title": "Preferredlocale",
+            "default": "en"
+          },
+          "themePreference": {
+            "type": "string",
+            "title": "Themepreference",
+            "default": "system"
+          },
+          "cityBand": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cityband"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "fullName"
+        ],
+        "title": "CustomerProfilePayload"
+      },
+      "DiscoveryConfirmPayload": {
+        "properties": {
+          "record": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Record"
+          },
+          "extractions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Extractions"
+          },
+          "confirmedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmedat"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "DiscoveryConfirmPayload"
+      },
+      "DiscoveryDraftUpsert": {
+        "properties": {
+          "age_years": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 85.0,
+                "minimum": 18.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Years"
+          },
+          "occupation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occupation"
+          },
+          "employment_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "salaried",
+                  "self_employed",
+                  "business",
+                  "homemaker",
+                  "retired",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employment Status"
+          },
+          "marital_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "single",
+                  "married",
+                  "widowed",
+                  "separated",
+                  "prefer_not_to_say"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marital Status"
+          },
+          "financially_supports_dependents": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financially Supports Dependents"
+          },
+          "financial_support_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "partial",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financial Support Level"
+          },
+          "tobacco_use": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tobacco Use"
+          },
+          "annual_income": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "monthly_expenses": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "annual_premium_budget": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "completion_percent": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Completion Percent",
+            "default": 0
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Fields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DiscoveryDraftUpsert"
+      },
+      "FinancialCalculationRequest": {
+        "properties": {
+          "age_years": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 85.0,
+                "minimum": 18.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Years"
+          },
+          "retirement_age": {
+            "type": "integer",
+            "maximum": 85.0,
+            "minimum": 40.0,
+            "title": "Retirement Age",
+            "default": 60
+          },
+          "preferred_policy_duration_years": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 5.0,
+            "title": "Preferred Policy Duration Years",
+            "default": 25
+          },
+          "dependent_count": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Dependent Count",
+            "default": 0
+          },
+          "financially_supports_dependents": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Financially Supports Dependents"
+          },
+          "annual_income_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "monthly_household_expenses_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "outstanding_liabilities_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "monthly_emi_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "future_goals_target_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "liquid_eligible_assets_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "illiquid_property_assets_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "existing_individual_cover_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "existing_employer_cover_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "annual_premium_budget_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "assumption_profile": {
+            "type": "string",
+            "enum": [
+              "conservative",
+              "baseline",
+              "extended_horizon"
+            ],
+            "title": "Assumption Profile",
+            "default": "baseline"
+          },
+          "include_employer_group_cover": {
+            "type": "boolean",
+            "title": "Include Employer Group Cover",
+            "default": true
+          },
+          "acknowledges_non_health_job_loss_boundary": {
+            "type": "boolean",
+            "title": "Acknowledges Non Health Job Loss Boundary",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FinancialCalculationRequest",
+        "description": "Canonical inputs to the deterministic HLV, Needs Approach & Gap engine."
+      },
+      "FutureShieldRequest": {
+        "properties": {
+          "monthly_income_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Monthly Income Inr"
+          },
+          "monthly_expenses_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Monthly Expenses Inr"
+          },
+          "monthly_emi_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Monthly Emi Inr",
+            "default": "0"
+          },
+          "liquid_savings_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Liquid Savings Inr",
+            "default": "0"
+          },
+          "baseline_required_cover_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Baseline Required Cover Inr"
+          },
+          "existing_cover_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Existing Cover Inr",
+            "default": "0"
+          },
+          "income_shock_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 90.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Income Shock Percent"
+          },
+          "expense_increase_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 150.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Expense Increase Percent"
+          },
+          "tenure_years": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 5.0,
+            "title": "Tenure Years"
+          },
+          "proposed_cover_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500000000.0,
+                "minimum": 100000.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Proposed Cover Inr"
+          },
+          "age_years": {
+            "type": "integer",
+            "maximum": 85.0,
+            "minimum": 18.0,
+            "title": "Age Years",
+            "default": 35
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "monthly_income_inr",
+          "monthly_expenses_inr",
+          "baseline_required_cover_inr",
+          "income_shock_percent",
+          "expense_increase_percent",
+          "tenure_years",
+          "proposed_cover_inr"
+        ],
+        "title": "FutureShieldRequest"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "IngestionReviewRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve_and_publish",
+              "reject_stale"
+            ],
+            "title": "Action"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 15,
+            "title": "Rationale"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "rationale"
+        ],
+        "title": "IngestionReviewRequest"
+      },
+      "LiveAdvisorBookingPayload": {
+        "properties": {
+          "advisorId": {
+            "type": "string",
+            "title": "Advisorid"
+          },
+          "slotId": {
+            "type": "string",
+            "title": "Slotid"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Notes",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "advisorId",
+          "slotId"
+        ],
+        "title": "LiveAdvisorBookingPayload"
+      },
+      "N8nEventPayload": {
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Event Id"
+          },
+          "workflow_key": {
+            "type": "string",
+            "enum": [
+              "appointment_booked",
+              "consent_revoked",
+              "policylens_review",
+              "customer_registered",
+              "appointment_reminder",
+              "olostep_refresh",
+              "notification_dispatch",
+              "operational_alert"
+            ],
+            "title": "Workflow Key"
+          },
+          "outbox_event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbox Event Id"
+          },
+          "aggregate_type": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Aggregate Type",
+            "default": "platform_event"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Summary",
+            "default": "Automated workflow execution"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "event_id",
+          "workflow_key"
+        ],
+        "title": "N8nEventPayload"
+      },
+      "NotificationPreferencesUpdate": {
+        "properties": {
+          "emailEnabled": {
+            "type": "boolean",
+            "title": "Emailenabled",
+            "default": true
+          },
+          "inAppEnabled": {
+            "type": "boolean",
+            "title": "Inappenabled",
+            "default": true
+          },
+          "smsFallbackEnabled": {
+            "type": "boolean",
+            "title": "Smsfallbackenabled",
+            "default": false
+          },
+          "whatsappEnabled": {
+            "type": "boolean",
+            "title": "Whatsappenabled",
+            "default": false
+          },
+          "quietHoursStart": {
+            "type": "string",
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Quiethoursstart",
+            "default": "22:00"
+          },
+          "quietHoursEnd": {
+            "type": "string",
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Quiethoursend",
+            "default": "08:00"
+          },
+          "maxPerWeek": {
+            "type": "integer",
+            "maximum": 21.0,
+            "minimum": 0.0,
+            "title": "Maxperweek",
+            "default": 7
+          },
+          "optedOutAll": {
+            "type": "boolean",
+            "title": "Optedoutall",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "NotificationPreferencesUpdate"
+      },
+      "NumericFieldInput": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "known",
+              "explicit_zero",
+              "unknown",
+              "not_applicable",
+              "not_provided"
+            ],
+            "title": "Status",
+            "default": "not_provided"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "NumericFieldInput",
+        "description": "Explicit tri-state monetary/numeric input (Unknown MUST remain distinct from Explicit Zero)."
+      },
+      "OlostepCrawlRequest": {
+        "properties": {
+          "source_url": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 12,
+            "title": "Source Url"
+          },
+          "insurer_name": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 3,
+            "title": "Insurer Name",
+            "default": "IRDAI / Permitted Indian Life Insurer"
+          },
+          "product_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 140
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "pure_term",
+              "term_return_of_premium",
+              "whole_life",
+              "savings_hybrid"
+            ],
+            "title": "Category",
+            "default": "pure_term"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_url"
+        ],
+        "title": "OlostepCrawlRequest"
+      },
+      "OnboardingConfirmRequest": {
+        "properties": {
+          "pending_ai_extraction_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pending Ai Extraction Count",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "OnboardingConfirmRequest"
+      },
+      "OtpSendRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "minLength": 5,
+            "title": "Email"
+          },
+          "flow": {
+            "type": "string",
+            "enum": [
+              "signup",
+              "login"
+            ],
+            "title": "Flow",
+            "default": "login"
+          },
+          "consent_accepted": {
+            "type": "boolean",
+            "title": "Consent Accepted",
+            "default": false
+          },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "preferred_locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "hi",
+              "te",
+              "ta",
+              "kn",
+              "ml",
+              "bn",
+              "mr",
+              "gu"
+            ],
+            "title": "Preferred Locale",
+            "default": "en"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "OtpSendRequest"
+      },
+      "OtpVerifyRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "minLength": 5,
+            "title": "Email"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Token"
+          },
+          "verify_type": {
+            "type": "string",
+            "enum": [
+              "email",
+              "signup",
+              "recovery"
+            ],
+            "title": "Verify Type",
+            "default": "email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "token"
+        ],
+        "title": "OtpVerifyRequest"
+      },
+      "OutboxDispatchRequest": {
+        "properties": {
+          "max_batch": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Max Batch",
+            "default": 20
+          },
+          "simulate_downstream_failure": {
+            "type": "boolean",
+            "title": "Simulate Downstream Failure",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "OutboxDispatchRequest"
+      },
+      "PasswordLoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "minLength": 5,
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "PasswordLoginRequest"
+      },
+      "PasswordRecoveryRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "minLength": 5,
+            "title": "Email"
+          },
+          "redirect_to": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Redirect To",
+            "default": "http://localhost:3000/reset-password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "PasswordRecoveryRequest"
+      },
+      "PasswordResetCompleteRequest": {
+        "properties": {
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "New Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "new_password"
+        ],
+        "title": "PasswordResetCompleteRequest"
+      },
+      "PolicyComparePayload": {
+        "properties": {
+          "analysisIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Analysisids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "analysisIds"
+        ],
+        "title": "PolicyComparePayload"
+      },
+      "PolicyHumanReviewPayload": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 8,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "PolicyHumanReviewPayload"
+      },
+      "PrivacyRequestCreate": {
+        "properties": {
+          "request_type": {
+            "type": "string",
+            "enum": [
+              "data_export",
+              "dpdp_export",
+              "account_deletion"
+            ],
+            "title": "Request Type"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_type"
+        ],
+        "title": "PrivacyRequestCreate"
+      },
+      "ProductPublishRequest": {
+        "properties": {
+          "target_state": {
+            "type": "string",
+            "pattern": "^(published_demo|published_live|unpublished|under_review)$",
+            "title": "Target State"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 15,
+            "title": "Rationale"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target_state",
+          "rationale"
+        ],
+        "title": "ProductPublishRequest"
+      },
+      "RecommendationChallengePayload": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Category"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "category",
+          "reason"
+        ],
+        "title": "RecommendationChallengePayload"
+      },
+      "RecommendationEvaluateRequest": {
+        "properties": {
+          "age_years": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 85.0,
+                "minimum": 18.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Years"
+          },
+          "annual_income_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Income Inr"
+          },
+          "required_cover_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Cover Inr"
+          },
+          "annual_budget_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annual Budget Inr"
+          },
+          "preferred_tenure_years": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 5.0,
+            "title": "Preferred Tenure Years",
+            "default": 25
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RecommendationEvaluateRequest"
+      },
+      "ScenarioComparisonRequest": {
+        "properties": {
+          "baseline_net_required_cover_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Baseline Net Required Cover Inr"
+          },
+          "baseline_gap_inr": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Baseline Gap Inr"
+          },
+          "age_years": {
+            "type": "integer",
+            "maximum": 80.0,
+            "minimum": 18.0,
+            "title": "Age Years",
+            "default": 34
+          },
+          "annual_premium_budget_inr": {
+            "$ref": "#/components/schemas/NumericFieldInput"
+          },
+          "tenures_years": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Tenures Years"
+          },
+          "assumption_profile": {
+            "type": "string",
+            "enum": [
+              "conservative",
+              "baseline",
+              "extended_horizon"
+            ],
+            "title": "Assumption Profile",
+            "default": "baseline"
+          },
+          "coverage_focus": {
+            "type": "string",
+            "enum": [
+              "balanced_needs",
+              "gap_closing",
+              "hlv_full"
+            ],
+            "title": "Coverage Focus",
+            "default": "balanced_needs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "baseline_net_required_cover_inr",
+          "baseline_gap_inr"
+        ],
+        "title": "ScenarioComparisonRequest"
+      },
+      "TestEmailDispatchPayload": {
+        "properties": {
+          "to_email": {
+            "type": "string",
+            "maxLength": 254,
+            "minLength": 5,
+            "title": "To Email"
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 3,
+            "title": "Subject",
+            "default": "NaviSuRe Platform Operational Notification"
+          },
+          "body_text": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 5,
+            "title": "Body Text",
+            "default": "NaviSuRe transactional email provider check."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "to_email"
+        ],
+        "title": "TestEmailDispatchPayload"
+      },
+      "TokenRefreshRequest": {
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 8,
+            "title": "Refresh Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "refresh_token"
+        ],
+        "title": "TokenRefreshRequest"
+      },
+      "UserRoleUpdatePayload": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "customer",
+              "advisor",
+              "ops",
+              "admin"
+            ],
+            "title": "Role"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 15,
+            "title": "Rationale"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "rationale"
+        ],
+        "title": "UserRoleUpdatePayload"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}
