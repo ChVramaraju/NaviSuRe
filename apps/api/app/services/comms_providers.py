@@ -31,6 +31,7 @@ async def dispatch_resend_email(
     subject: str,
     html_body: str,
     text_body: str = "",
+    reply_to: str | None = None,
 ) -> CommunicationDeliveryResult:
     """Send transactional email via Resend API when provisioned; never fake success."""
     if not settings.resend_api_key.strip():
@@ -48,6 +49,9 @@ async def dispatch_resend_email(
         "subject": subject,
         "html": html_body,
     }
+    effective_reply_to = (reply_to or settings.support_email).strip()
+    if effective_reply_to:
+        payload["reply_to"] = effective_reply_to
     if text_body:
         payload["text"] = text_body
 
@@ -87,7 +91,12 @@ def evaluate_external_channel_readiness(settings: Settings) -> dict[str, dict[st
         "email_resend": {
             "enabled": bool(settings.resend_api_key.strip()),
             "from_address": settings.resend_from_email,
-            "scope": "sandbox_or_verified_domain",
+            "support_address": settings.support_email,
+            "scope": (
+                "sandbox_restricted"
+                if "resend.dev" in settings.resend_from_email.lower()
+                else "custom_domain_configured"
+            ),
         },
         "sms_otp": {
             "enabled": bool(settings.sms_provider_enabled),

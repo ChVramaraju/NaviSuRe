@@ -419,8 +419,8 @@ async def test_phase1_auth_security_otp_recovery_refresh_revocation_and_account_
                     "email": email,
                     "app_metadata": {"provider": "google"},
                     "jti": str(uuid.uuid4()),
-                    "iat": int(datetime.now(UTC).timestamp()),
-                    "exp": int((datetime.now(UTC) + timedelta(hours=1)).timestamp()),
+                    "iat": int(now.timestamp()) + 1,
+                    "exp": int((now + timedelta(hours=1)).timestamp()) + 1,
                 },
                 jwt_secret,
                 algorithm="HS256",
@@ -450,3 +450,87 @@ async def test_phase1_auth_security_otp_recovery_refresh_revocation_and_account_
 
     assert len(dispatched_subjects) == 3  # login OTP + password recovery + password updated
     psql_exec(f"DELETE FROM auth.users WHERE id = '{uid}'::uuid;")
+
+
+async def test_branded_auth_email_templates_and_custom_domain_config() -> None:
+    """Verify branded auth templates include NaviSuRe palette, mobile viewport, warning, and support contact."""
+    from app.services.auth_emails import (
+        send_auth_security_notification_email,
+        send_login_otp_email,
+        send_password_recovery_email,
+        send_registration_otp_email,
+    )
+    from app.services.comms_providers import (
+        CommunicationDeliveryResult,
+        evaluate_external_channel_readiness,
+    )
+
+    captured: list[dict[str, object]] = []
+
+    async def fake_dispatcher(**kwargs: object) -> CommunicationDeliveryResult:
+        captured.append(dict(kwargs))
+        return CommunicationDeliveryResult(
+            channel="email",
+            delivered=True,
+            status="dispatched",
+            provider="resend",
+            external_id="re_tpl_test",
+        )
+
+    custom_settings = Settings(
+        resend_api_key="re_test_key_local",
+        resend_from_email="NaviSuRe <no-reply@syntraxapp.xyz>",
+        support_email="support@syntraxapp.xyz",
+    )
+    sandbox_settings = Settings(
+        resend_api_key="re_test_key_local",
+        resend_from_email="NaviSuRe <onboarding@resend.dev>",
+    )
+
+    assert evaluate_external_channel_readiness(custom_settings)["email_resend"]["scope"] == "custom_domain_configured"
+    assert evaluate_external_channel_readiness(sandbox_settings)["email_resend"]["scope"] == "sandbox_restricted"
+
+    await send_registration_otp_email(
+        settings=custom_settings,
+        to_email="new.user@example.com",
+        full_name="Ananya Rao",
+        otp_code="482910",
+        expires_minutes=10,
+        dispatcher=fake_dispatcher,
+    )
+    await send_login_otp_email(
+        settings=custom_settings,
+        to_email="member@example.com",
+        otp_code="739104",
+        action_link="https://syntraxapp.xyz/auth/callback?token=demo",
+        expires_minutes=10,
+        dispatcher=fake_dispatcher,
+    )
+    await send_password_recovery_email(
+        settings=custom_settings,
+        to_email="member@example.com",
+        action_link="https://syntraxapp.xyz/reset-password?token=demo",
+        otp_code="918273",
+        dispatcher=fake_dispatcher,
+    )
+    await send_auth_security_notification_email(
+        settings=custom_settings,
+        to_email="member@example.com",
+        event_type="password_changed",
+        full_name="Ananya Rao",
+        dispatcher=fake_dispatcher,
+    )
+
+    assert len(captured) == 4
+    for msg in captured:
+        html_body = str(msg["html_body"])
+        assert 'name="viewport"' in html_body
+        assert "#713B4A" in html_body  # Deep Burgundy
+        assert "#F7F1EB" in html_body  # Warm Ivory
+        assert "#D8B991" in html_body  # Champagne Gold
+        assert "support@syntraxapp.xyz" in html_body
+        assert "Never share" in html_body
+        assert msg["reply_to"] == "support@syntraxapp.xyz"
+    assert "482910" in str(captured[0]["html_body"])
+    assert "739104" in str(captured[1]["html_body"])
+    assert "918273" in str(captured[2]["html_body"])

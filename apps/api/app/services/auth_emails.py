@@ -23,30 +23,39 @@ _BRAND_HEADER = (
     "</span></td></tr></table></div>"
 )
 
-_BRAND_FOOTER = (
-    '<div style="background:#EFE5DC;padding:16px 28px;border-top:1px solid #E9DCD5;'
-    'font-family:Inter,Arial,sans-serif;font-size:11px;line-height:1.5;color:#635453;">'
-    "<p style=\"margin:0 0 6px;\">This security message was sent automatically by NaviSuRe Identity Protection. "
-    "Never share verification codes or recovery links with anyone — NaviSuRe advisors will never ask for them.</p>"
-    "<p style=\"margin:0;\">NaviSuRe · Intelligent Life Insurance Needs Finder &amp; Digital Advisory Platform</p>"
-    "</div>"
-)
+
+def _brand_footer(support_email: str) -> str:
+    safe_support = html.escape(support_email.strip() or "support@syntraxapp.xyz")
+    return (
+        '<div style="background:#EFE5DC;padding:18px 28px;border-top:1px solid #E9DCD5;'
+        'font-family:Inter,Arial,sans-serif;font-size:12px;line-height:1.55;color:#635453;">'
+        '<p style="margin:0 0 8px;"><strong style="color:#463A39;">Security notice:</strong> '
+        "This automated authentication message was sent by NaviSuRe Identity Protection. "
+        "Never share one-time codes or recovery links with anyone — NaviSuRe advisors and support staff will never ask for them.</p>"
+        f'<p style="margin:0 0 6px;">Need help or didn&apos;t request this? Contact '
+        f'<a href="mailto:{safe_support}" style="color:#713B4A;text-decoration:underline;font-weight:600;">{safe_support}</a>.</p>'
+        '<p style="margin:0;color:#635453;">NaviSuRe · Intelligent Life Insurance Needs Finder &amp; Digital Advisory Platform</p>'
+        "</div>"
+    )
 
 
-def _wrap_email(title: str, inner_html: str) -> str:
+def _wrap_email(title: str, inner_html: str, *, support_email: str) -> str:
     safe_title = html.escape(title)
     return (
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1.0">'
+        '<meta name="x-apple-disable-message-reformatting">'
+        '<meta name="color-scheme" content="light">'
         f"<title>{safe_title}</title></head>"
-        '<body style="margin:0;padding:24px;background:#F7F1EB;font-family:Inter,Arial,sans-serif;color:#463A39;">'
+        '<body style="margin:0;padding:20px 12px;background:#F7F1EB;font-family:Inter,Arial,sans-serif;color:#463A39;">'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
         '<tr><td align="center">'
         '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
         'style="max-width:600px;width:100%;background:#FFFDFB;border:1px solid #8E7977;'
         'border-radius:16px;overflow:hidden;">'
         f"<tr><td>{_BRAND_HEADER}</td></tr>"
-        f'<tr><td style="padding:28px;font-size:14px;line-height:1.6;color:#463A39;">{inner_html}</td></tr>'
-        f"<tr><td>{_BRAND_FOOTER}</td></tr>"
+        f'<tr><td style="padding:26px 24px;font-size:15px;line-height:1.6;color:#463A39;word-break:break-word;">{inner_html}</td></tr>'
+        f"<tr><td>{_brand_footer(support_email)}</td></tr>"
         "</table></td></tr></table></body></html>"
     )
 
@@ -62,28 +71,32 @@ async def send_registration_otp_email(
 ) -> CommunicationDeliveryResult:
     safe_name = html.escape(full_name.strip() or "Customer")
     safe_code = html.escape(otp_code.strip())
+    support = settings.support_email.strip() or "support@syntraxapp.xyz"
     inner = (
-        f'<h1 style="margin:0 0 12px;font-family:Georgia,serif;font-size:22px;color:#713B4A;">Verify your email address</h1>'
-        f"<p style=\"margin:0 0 12px;\">Hello {safe_name},</p>"
-        "<p style=\"margin:0 0 16px;\">Use this single-use 6-digit code to confirm email ownership before reviewing "
-        "and accepting your DPDP Terms &amp; Privacy consent:</p>"
-        '<div style="margin:18px 0;padding:18px;background:#F7F1EB;border:1px solid #D8B991;border-radius:12px;text-align:center;">'
+        '<h1 style="margin:0 0 12px;font-family:Georgia,serif;font-size:22px;color:#713B4A;">Verify your email address</h1>'
+        f'<p style="margin:0 0 12px;">Hello {safe_name},</p>'
+        '<p style="margin:0 0 16px;">Enter this single-use 6-digit verification code to confirm your email ownership before '
+        "reviewing and accepting your DPDP Terms &amp; Privacy consent:</p>"
+        '<div style="margin:18px 0;padding:18px 14px;background:#F7F1EB;border:1px solid #D8B991;border-radius:12px;text-align:center;">'
         f'<span style="font-family:monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#713B4A;">{safe_code}</span>'
         "</div>"
-        f"<p style=\"margin:0 0 8px;font-size:13px;color:#635453;\">This code expires in <strong>{expires_minutes} minutes</strong>.</p>"
-        "<p style=\"margin:0;font-size:13px;color:#635453;\">No NaviSuRe account or profile is created until you explicitly "
+        f'<p style="margin:0 0 8px;font-size:13px;color:#635453;">Expires in <strong>{expires_minutes} minutes</strong> and can only be used once.</p>'
+        '<p style="margin:0;font-size:13px;color:#635453;">No NaviSuRe account or profile is created until you explicitly '
         "accept the Privacy Policy and Terms of Service on the next step.</p>"
     )
     return await (dispatcher or dispatch_resend_email)(
         settings=settings,
         to_email=to_email,
         subject="NaviSuRe — Confirm your email verification code",
-        html_body=_wrap_email("NaviSuRe Email Verification", inner),
+        html_body=_wrap_email("NaviSuRe Email Verification", inner, support_email=support),
         text_body=(
             f"Hello {full_name.strip() or 'Customer'},\n\n"
             f"Your NaviSuRe 6-digit registration code is: {otp_code}\n"
-            f"Expires in {expires_minutes} minutes. No account is created until you accept Terms & Privacy consent."
+            f"Single-use code, expires in {expires_minutes} minutes. Never share this code with anyone.\n"
+            "No account is created until you accept Terms & Privacy consent.\n"
+            f"Support: {support}"
         ),
+        reply_to=support,
     )
 
 
@@ -97,6 +110,7 @@ async def send_login_otp_email(
     dispatcher: EmailDispatcher | None = None,
 ) -> CommunicationDeliveryResult:
     safe_code = html.escape(otp_code.strip())
+    support = settings.support_email.strip() or "support@syntraxapp.xyz"
     link_block = ""
     if action_link:
         safe_link = html.escape(action_link, quote=True)
@@ -108,23 +122,25 @@ async def send_login_otp_email(
         )
     inner = (
         '<h1 style="margin:0 0 12px;font-family:Georgia,serif;font-size:22px;color:#713B4A;">Your NaviSuRe sign-in code</h1>'
-        "<p style=\"margin:0 0 14px;\">Enter this 6-digit verification code on the NaviSuRe sign-in or OTP screen:</p>"
-        '<div style="margin:18px 0;padding:18px;background:#F7F1EB;border:1px solid #D8B991;border-radius:12px;text-align:center;">'
+        '<p style="margin:0 0 14px;">Enter this 6-digit verification code on the NaviSuRe sign-in or OTP screen:</p>'
+        '<div style="margin:18px 0;padding:18px 14px;background:#F7F1EB;border:1px solid #D8B991;border-radius:12px;text-align:center;">'
         f'<span style="font-family:monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#713B4A;">{safe_code}</span>'
         "</div>"
-        f"<p style=\"margin:0;font-size:13px;color:#635453;\">Single-use code, valid for <strong>{expires_minutes} minutes</strong>.</p>"
+        f'<p style="margin:0;font-size:13px;color:#635453;">Single-use code, valid for <strong>{expires_minutes} minutes</strong>. Never share this code.</p>'
         f"{link_block}"
     )
     return await (dispatcher or dispatch_resend_email)(
         settings=settings,
         to_email=to_email,
         subject="NaviSuRe — Your 6-digit sign-in code",
-        html_body=_wrap_email("Sign in to NaviSuRe", inner),
+        html_body=_wrap_email("Sign in to NaviSuRe", inner, support_email=support),
         text_body=(
             f"Your NaviSuRe 6-digit sign-in code is: {otp_code}\n"
-            f"Valid for {expires_minutes} minutes."
-            + (f"\nSign-in link: {action_link}" if action_link else "")
+            f"Single-use code, valid for {expires_minutes} minutes. Never share this code.\n"
+            + (f"Sign-in link: {action_link}\n" if action_link else "")
+            + f"Support: {support}"
         ),
+        reply_to=support,
     )
 
 
@@ -137,6 +153,7 @@ async def send_password_recovery_email(
     dispatcher: EmailDispatcher | None = None,
 ) -> CommunicationDeliveryResult:
     safe_link = html.escape(action_link, quote=True)
+    support = settings.support_email.strip() or "support@syntraxapp.xyz"
     token_line = ""
     if otp_code:
         token_line = (
@@ -146,26 +163,28 @@ async def send_password_recovery_email(
         )
     inner = (
         '<h1 style="margin:0 0 12px;font-family:Georgia,serif;font-size:22px;color:#713B4A;">Reset your NaviSuRe password</h1>'
-        "<p style=\"margin:0 0 16px;\">We received a request to reset the password for your NaviSuRe account. "
+        '<p style="margin:0 0 16px;">We received a request to reset the password for your NaviSuRe account. '
         "Select the button below to choose a new password:</p>"
         '<p style="margin:18px 0;">'
         f'<a href="{safe_link}" style="display:inline-block;padding:12px 24px;background:#713B4A;'
         'color:#FFFDFB;text-decoration:none;border-radius:10px;font-weight:600;font-size:14px;">'
         "Reset Password</a></p>"
         f"{token_line}"
-        "<p style=\"margin:12px 0 0;font-size:13px;color:#635453;\">This recovery link expires shortly and can only be used once. "
+        '<p style="margin:12px 0 0;font-size:13px;color:#635453;">This recovery link expires shortly, can only be used once, and must not be shared. '
         "If you did not request a password reset, you can safely ignore this email.</p>"
     )
     return await (dispatcher or dispatch_resend_email)(
         settings=settings,
         to_email=to_email,
         subject="NaviSuRe — Reset your password",
-        html_body=_wrap_email("Reset your NaviSuRe password", inner),
+        html_body=_wrap_email("Reset your NaviSuRe password", inner, support_email=support),
         text_body=(
             "We received a request to reset your NaviSuRe password.\n"
             f"Reset link: {action_link}\n"
             + (f"Recovery token: {otp_code}\n" if otp_code else "")
+            + f"Never share this link. Support: {support}"
         ),
+        reply_to=support,
     )
 
 
@@ -178,6 +197,7 @@ async def send_auth_security_notification_email(
     dispatcher: EmailDispatcher | None = None,
 ) -> CommunicationDeliveryResult:
     safe_name = html.escape((full_name or "NaviSuRe Member").strip())
+    support = settings.support_email.strip() or "support@syntraxapp.xyz"
     if event_type == "account_created":
         subject = "Welcome to NaviSuRe — Account & Privacy Consent Confirmed"
         heading = "Welcome to NaviSuRe"
@@ -190,7 +210,7 @@ async def send_auth_security_notification_email(
         heading = "Password Updated"
         message = (
             f"Hello {safe_name}, the password for your NaviSuRe account was recently updated. "
-            "If you did not make this change, request an immediate password recovery and contact support."
+            f"If you did not make this change, request an immediate password recovery and contact {support}."
         )
     inner = (
         f'<h1 style="margin:0 0 12px;font-family:Georgia,serif;font-size:22px;color:#713B4A;">{html.escape(heading)}</h1>'
@@ -200,6 +220,7 @@ async def send_auth_security_notification_email(
         settings=settings,
         to_email=to_email,
         subject=subject,
-        html_body=_wrap_email(heading, inner),
-        text_body=message,
+        html_body=_wrap_email(heading, inner, support_email=support),
+        text_body=f"{message}\nSupport: {support}",
+        reply_to=support,
     )

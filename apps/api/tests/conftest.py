@@ -129,8 +129,19 @@ def pg18_test_settings() -> Iterator[tuple[Settings, str]]:
             app_env="test",
             database_url=async_url,
             database_direct_url=ci_db_url,
+            supabase_url="http://localhost:54321",
+            supabase_jwks_url="http://localhost:54321/auth/v1/.well-known/jwks.json",
+            supabase_anon_key="",
+            supabase_service_role_key="",
             supabase_jwt_secret=jwt_secret,
             google_oauth_client_id="",
+            resend_api_key="",
+            olostep_api_key="",
+            sarvam_api_key="",
+            ml_worker_url="",
+            hf_token="",
+            n8n_webhook_secret="",
+            redis_url="",
         )
         try:
             yield settings, jwt_secret
@@ -204,8 +215,19 @@ def pg18_test_settings() -> Iterator[tuple[Settings, str]]:
             app_env="test",
             database_url=f"postgresql+asyncpg://pgadmin@127.0.0.1:{API_TEST_PORT}/navisure_api_test",
             database_direct_url=f"postgresql://pgadmin@127.0.0.1:{API_TEST_PORT}/navisure_api_test",
+            supabase_url="http://localhost:54321",
+            supabase_jwks_url="http://localhost:54321/auth/v1/.well-known/jwks.json",
+            supabase_anon_key="",
+            supabase_service_role_key="",
             supabase_jwt_secret=jwt_secret,
             google_oauth_client_id="",
+            resend_api_key="",
+            olostep_api_key="",
+            sarvam_api_key="",
+            ml_worker_url="",
+            hf_token="",
+            n8n_webhook_secret="",
+            redis_url="",
         )
         yield settings, jwt_secret
     finally:

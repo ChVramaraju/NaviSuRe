@@ -63,7 +63,8 @@ class Settings(BaseSettings):
 
     olostep_api_key: str = Field(default="")
     resend_api_key: str = Field(default="")
-    resend_from_email: str = Field(default="NaviSuRe <onboarding@resend.dev>")
+    resend_from_email: str = Field(default="NaviSuRe <no-reply@syntraxapp.xyz>")
+    support_email: str = Field(default="support@syntraxapp.xyz")
 
     n8n_webhook_base_url: str = Field(default="http://127.0.0.1:55678/webhook")
     n8n_webhook_secret: str = Field(default="")
