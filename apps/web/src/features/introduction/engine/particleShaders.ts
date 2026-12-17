@@ -16,6 +16,7 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aGuidePos;
   attribute vec3 aTargetPos;
   attribute vec3 aInitialColor;
+  attribute vec3 aConnectColor;
   attribute vec3 aGuideColor;
   attribute vec3 aTargetColor;
   attribute float aSeed;
@@ -52,8 +53,8 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
   void main() {
     float slowTime = uTime * 0.75; // Exact 25% reduced speed
 
-    // Tight noise discipline keeps sculpted sphere, constellation web & 3D shield crisp without blobbing
-    float macroDriftAmp = mix(0.095, 0.045, smoothstep(0.0, 1.0, uGuide)) * (1.0 - smoothstep(0.14, 0.88, uAssemble));
+    // Ultra-tight noise discipline keeps sculpted sphere, unbroken sanctuary mandala & 3D shield razor-sharp
+    float macroDriftAmp = mix(0.048, 0.022, max(smoothstep(0.0, 1.0, uConnect), smoothstep(0.0, 1.0, uGuide))) * (1.0 - smoothstep(0.14, 0.88, uAssemble));
 
     // Cohesive stream wave staggering across zones
     float zoneDelay = aZone * 0.045 + fract(aSeed * 3.0) * 0.11;
@@ -70,10 +71,10 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
     float midFlight = sin(assembleEase * 3.14159265);
     if (assembleEase < 0.999) {
       float freePhase = 1.0 - smoothstep(0.05, 0.90, uAssemble);
-      float swirlAngle = slowTime * 0.16 * freePhase;
-      vec3 baseEmergence = rotateYVec(position, swirlAngle);
-      vec3 baseConnect = rotateYVec(aConnectPos, swirlAngle * 0.82);
-      vec3 baseGuide = rotateYVec(aGuidePos, sin(slowTime * 0.65) * 0.08 * freePhase);
+      float swirlAngle = slowTime * 0.14 * freePhase;
+      vec3 baseEmergence = rotateYVec(position, swirlAngle * 1.15);
+      vec3 baseConnect = rotateYVec(aConnectPos, swirlAngle);
+      vec3 baseGuide = rotateYVec(aGuidePos, sin(slowTime * 0.65) * 0.07 * freePhase);
 
       vec3 p12 = mix(baseEmergence, baseConnect, smoothstep(0.0, 1.0, uConnect));
       vec3 p23 = mix(p12, baseGuide, smoothstep(0.0, 1.0, uGuide));
@@ -112,28 +113,38 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPosition;
 
-    // Structural Scene 1-3 color choreography transitioning into calibrated Image 2 brand hues
-    vec3 connectGoldMix = mix(aInitialColor, mix(aInitialColor, vec3(0.847, 0.725, 0.569), 0.35), smoothstep(0.0, 1.0, uConnect));
-    vec3 stageColor = mix(connectGoldMix, aGuideColor, smoothstep(0.05, 0.85, uGuide));
+    // Structural Scene 1-3 color choreography transitioning smoothly through shaded mandala into calibrated Image 2 hues
+    vec3 connectColorMix = mix(aInitialColor, aConnectColor, smoothstep(0.05, 0.90, uConnect));
+    vec3 stageColor = mix(connectColorMix, aGuideColor, smoothstep(0.05, 0.85, uGuide));
 
     float targetLum = dot(aTargetColor, vec3(0.299, 0.587, 0.114));
     vec3 luminousTarget = aTargetColor;
     if (aZone > 1.5) {
       // Tagline + flanking rules: crisp Warm Ivory text strokes & vivid Champagne Gold flanking rules
       float isGold = step(0.10, aTargetColor.r - aTargetColor.b);
-      luminousTarget = mix(vec3(0.98, 0.96, 0.935), vec3(0.95, 0.79, 0.48), isGold);
+      luminousTarget = mix(vec3(0.969, 0.945, 0.922), vec3(0.90, 0.76, 0.56), isGold);
     } else if (aZone > 0.5) {
-      // NaviSuRe wordmark: keep warm gold paper-plane glowing while lifting dark navy letters cleanly into cobalt-sapphire
+      // NaviSuRe wordmark: harmonize blue letters smoothly across Rose Burgundy -> Champagne Gold -> Muted Plum while keeping paper-plane bright gold
       float isPlaneGold = step(0.15, aTargetColor.r - aTargetColor.b);
-      vec3 liftedLetter = max(aTargetColor * 2.4 + vec3(0.18, 0.38, 0.70), vec3(0.30, 0.56, 0.96));
-      luminousTarget = mix(liftedLetter, vec3(0.98, 0.76, 0.34), isPlaneGold);
+      float xSu = exp(-pow((aTargetPos.x - 0.14) / 0.34, 2.0));
+      float xRe = smoothstep(0.22, 0.65, aTargetPos.x) * (1.0 - xSu);
+      vec3 roseBurgundy = vec3(0.82, 0.50, 0.58);
+      vec3 champagneGold = vec3(0.91, 0.78, 0.61);
+      vec3 mutedPlum = vec3(0.72, 0.54, 0.70);
+      vec3 harmonizedLetter = mix(mix(roseBurgundy, mutedPlum, xRe), champagneGold, xSu);
+      harmonizedLetter *= (0.86 + 0.24 * clamp(targetLum * 1.6, 0.0, 1.0));
+      luminousTarget = mix(harmonizedLetter, vec3(0.95, 0.78, 0.45), isPlaneGold);
     } else {
-      // NSR emblem: preserve bright gold road/check-shield/sun-rays & cobalt-violet gradients while lifting deep family/hand/bars
-      luminousTarget = mix(
-        aTargetColor * 1.18,
-        max(aTargetColor * 2.15 + vec3(0.18, 0.34, 0.62), vec3(0.30, 0.54, 0.90)),
-        smoothstep(0.38, 0.08, targetLum)
-      );
+      // NSR emblem: remap cool cobalt/violet pixels seamlessly into Rose Burgundy / Muted Plum / Champagne Gold while keeping warm gold road, rays & check
+      float isCool = smoothstep(-0.02, 0.12, aTargetColor.b - aTargetColor.r);
+      float xRightPlum = smoothstep(0.05, 0.55, aTargetPos.x);
+      vec3 warmBurgundy = vec3(0.79, 0.47, 0.56);
+      vec3 warmPlum = vec3(0.71, 0.52, 0.68);
+      vec3 baseMetal = mix(warmBurgundy, warmPlum, xRightPlum);
+      vec3 champagneSpec = vec3(0.95, 0.87, 0.77);
+      vec3 remappedCool = mix(baseMetal * (0.68 + 0.52 * targetLum), champagneSpec, smoothstep(0.55, 0.92, targetLum));
+      vec3 warmedWarm = aTargetColor * vec3(1.06, 1.02, 0.96);
+      luminousTarget = mix(warmedWarm, remappedCool, isCool);
     }
 
     // Snap-lock energy shimmer + dynamic mid-flight blaze (25% calmed cadence)
@@ -157,12 +168,12 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
     }
     vSparkle = spark + lockPulse * 0.42;
 
-    // Crisper jewel-sized points so 2.3x particle density solidifies silhouettes cleanly
-    float zoneSize = aZone > 1.5 ? 0.46 : (aZone > 0.5 ? 0.68 : 0.86);
-    float baseSize = mix(17.5, 17.8 * zoneSize, assembleEase);
-    float flightBurst = 1.0 + midFlight * 0.28 + lockPulse * 0.16;
-    float sparkleSizeBoost = 1.0 + spark * mix(0.18, 0.08, assembleEase);
-    gl_PointSize = clamp((baseSize * flightBurst * sparkleSizeBoost * uPointScale * uPixelRatio) / max(0.75, -mvPosition.z), 1.45, 22.0);
+    // Razor-fine crystalline points so 75,000 density sculpts photo-realistic curved surfaces cleanly
+    float zoneSize = aZone > 1.5 ? 0.44 : (aZone > 0.5 ? 0.64 : 0.82);
+    float baseSize = mix(14.8, 16.5 * zoneSize, assembleEase);
+    float flightBurst = 1.0 + midFlight * 0.24 + lockPulse * 0.15;
+    float sparkleSizeBoost = 1.0 + spark * mix(0.16, 0.08, assembleEase);
+    gl_PointSize = clamp((baseSize * flightBurst * sparkleSizeBoost * uPointScale * uPixelRatio) / max(0.75, -mvPosition.z), 1.35, 20.0);
 
     float depthFade = smoothstep(-9.0, 0.5, mvPosition.z);
     float emergenceFade = mix(0.76, 1.0, assembleEase);
@@ -207,6 +218,7 @@ export const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
 
 export const CONSTELLATION_VERTEX_SHADER = /* glsl */ `
   uniform float uTime;
+  uniform float uAssemble;
   varying float vPulse;
 
   vec3 rotateYVec(vec3 p, float angle) {
@@ -217,8 +229,9 @@ export const CONSTELLATION_VERTEX_SHADER = /* glsl */ `
 
   void main() {
     float slowTime = uTime * 0.75;
-    vec3 p = rotateYVec(position, slowTime * 0.131);
-    vPulse = 0.58 + 0.42 * sin(slowTime * 2.85 + position.x * 3.4 - position.y * 2.6);
+    float freePhase = 1.0 - smoothstep(0.05, 0.90, uAssemble);
+    vec3 p = rotateYVec(position, slowTime * 0.14 * freePhase);
+    vPulse = 0.66 + 0.34 * sin(slowTime * 2.4 + position.x * 3.0 - position.y * 2.2);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;

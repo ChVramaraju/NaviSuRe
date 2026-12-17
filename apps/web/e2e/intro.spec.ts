@@ -78,7 +78,7 @@ test.describe("Stage F1.1 Cinematic Particle Intro & Image 2 Reveal", () => {
       const revealImage = page.getByTestId("brand-reveal-image");
       await expect(revealOverlay).toHaveCSS("opacity", "1", { timeout: 10_000 });
       await expect(revealOverlay).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      await expect(revealEmblem).toHaveAttribute("src", /nsr-emblem-light\.png/);
+      await expect(revealEmblem).toHaveAttribute("src", /nsr-emblem-intro\.png/);
       await expect(revealImage).toHaveAttribute("src", /navisure-wordmark-dark\.png/);
 
       const canvas = introRegion.locator("canvas");

@@ -178,10 +178,10 @@ export function BrandRevealOverlay({
           }}
         />
 
-        {/* 1. Unaltered Transparent Official NSR Shield Emblem */}
-        {/* eslint-disable-next-line @next/next/no-img-element -- Unaltered transparent RGBA derivative aligned directly over particle stage */}
+        {/* 1. Theme-Harmonized Transparent Official NSR Shield Emblem for Dark Cosmic Stage */}
+        {/* eslint-disable-next-line @next/next/no-img-element -- Theme-matched transparent RGBA emblem aligned directly over particle stage */}
         <img
-          src="/branding/nsr-emblem-light.png"
+          src="/branding/nsr-emblem-intro.png"
           data-testid="brand-reveal-emblem"
           alt=""
           width={1536}
@@ -192,13 +192,13 @@ export function BrandRevealOverlay({
             width: "auto",
             marginTop: `${-rect.heightPx * 0.04}px`,
             filter:
-              "drop-shadow(0 0 24px rgba(56, 189, 248, 0.18)) drop-shadow(0 12px 30px rgba(216, 185, 145, 0.16))",
+              "drop-shadow(0 0 26px rgba(216, 185, 145, 0.24)) drop-shadow(0 12px 32px rgba(158, 86, 106, 0.26))",
           }}
           className="relative max-w-none object-contain"
         />
 
-        {/* 2. Borderless Transparent Official NaviSuRe Wordmark + Paper Plane Dot */}
-        {/* eslint-disable-next-line @next/next/no-img-element -- Clean RGBA extracted wordmark aligned directly over dark cosmic canvas */}
+        {/* 2. Theme-Harmonized Borderless NaviSuRe Wordmark + Paper Plane Dot */}
+        {/* eslint-disable-next-line @next/next/no-img-element -- Clean RGBA wordmark harmonized to Burgundy/Plum/Champagne-Gold palette */}
         <img
           src="/branding/navisure-wordmark-dark.png"
           data-testid="brand-reveal-image"
@@ -210,7 +210,8 @@ export function BrandRevealOverlay({
             width: `${wordmarkWidthPx}px`,
             height: "auto",
             marginTop: `${rect.heightPx * 0.008}px`,
-            filter: "drop-shadow(0 0 22px rgba(96, 165, 250, 0.25))",
+            filter:
+              "drop-shadow(0 0 22px rgba(216, 185, 145, 0.24)) drop-shadow(0 6px 18px rgba(113, 59, 74, 0.30))",
           }}
           className="relative object-contain"
         />
