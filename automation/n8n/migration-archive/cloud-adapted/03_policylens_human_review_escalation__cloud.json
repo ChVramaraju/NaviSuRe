@@ -1,0 +1,72 @@
+{
+  "name": "NaviSuRe 03 - PolicyLens Human Review Escalation",
+  "nodes": [
+    {
+      "id": "policylens-escalation",
+      "name": "Insufficient Evidence Escalation",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "webhookId": "navisure-policylens-review",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/policylens-review",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "reconcile-escalation",
+      "name": "Verify HMAC and Queue Ops Triage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.NAVISURE_API_BASE_URL || 'https://api.syntraxapp.xyz') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Insufficient Evidence Escalation": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Queue Ops Triage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "meta": {
+    "navisure_source_workflow_id": "nvWfPolicy000003",
+    "navisure_source_version_id": "8bc91bf2-13cf-43dc-9bf3-20771bb39f1a",
+    "navisure_folder_category": "Compliance & PolicyLens",
+    "migration_target": "ramaraju.app.n8n.cloud"
+  }
+}

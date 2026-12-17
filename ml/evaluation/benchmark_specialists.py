@@ -7,12 +7,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-for extra in (ROOT, ROOT / "document-intelligence", ROOT / "apps" / "api"):
-    if str(extra) not in sys.path:
-        sys.path.insert(0, str(extra))
 
-from agents.supervisor import advisor_supervisor_graph  # noqa: E402
-from app.core.config import get_settings  # noqa: E402
+
+def _ensure_paths() -> None:
+    for extra in (ROOT, ROOT / "document-intelligence", ROOT / "apps" / "api"):
+        if str(extra) not in sys.path:
+            sys.path.insert(0, str(extra))
+
 
 REPORT_PATH = ROOT / "ml" / "evaluation" / "reports" / "specialists_eval_report.json"
 
@@ -27,6 +28,10 @@ SPECIALIST_CASES: list[tuple[str, str, str]] = [
 
 
 def main() -> None:
+    _ensure_paths()
+    from agents.supervisor import advisor_supervisor_graph
+    from app.core.config import get_settings
+
     cfg = get_settings()
     spec_results = []
     for msg, scope, expected in SPECIALIST_CASES:

@@ -1,0 +1,105 @@
+{
+  "updatedAt": "2026-12-13T18:40:03.159Z",
+  "createdAt": "2026-12-13T18:40:03.159Z",
+  "id": "nvWfConsent00002",
+  "name": "NaviSuRe 02 - DPDP Consent Revocation & Erasure SLA",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "consent-hook",
+      "name": "Consent Revocation Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "webhookId": "navisure-consent-revoked",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/consent-revoked",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "reconcile-consent",
+      "name": "Verify HMAC and Record DPDP Revocation Sync",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Consent Revocation Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Record DPDP Revocation Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": null,
+  "nodeGroups": [],
+  "pinData": null,
+  "versionId": "002c4389-2540-44d0-a245-6cdb2bbe783c",
+  "activeVersionId": "002c4389-2540-44d0-a245-6cdb2bbe783c",
+  "versionCounter": 2,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-12-13T18:40:03.175Z",
+      "createdAt": "2026-12-13T18:40:03.175Z",
+      "role": "workflow:owner",
+      "workflowId": "nvWfConsent00002",
+      "projectId": "MoKlZssnu8w1IPQl",
+      "project": {
+        "updatedAt": "2026-12-13T18:39:11.631Z",
+        "createdAt": "2026-12-13T18:39:11.631Z",
+        "id": "MoKlZssnu8w1IPQl",
+        "name": "Unnamed Project",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "f1cf9703-4f1b-4497-9641-05dd90a5460f"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

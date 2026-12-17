@@ -11,6 +11,7 @@ import os
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
+from typing import ClassVar
 from zoneinfo import ZoneInfo
 
 import asyncpg  # type: ignore[import-untyped]
@@ -446,8 +447,8 @@ async def _enqueue_startup_ping(_: dict[str, object]) -> None:
 class WorkerSettings:
     """ARQ Worker configuration executed via `arq automation.workers.outbox_processor.WorkerSettings`."""
 
-    functions = [dispatch_single_outbox_event, poll_pending_outbox_events]
-    cron_jobs = [cron(poll_pending_outbox_events, second={0, 30})]
+    functions: ClassVar[list[object]] = [dispatch_single_outbox_event, poll_pending_outbox_events]
+    cron_jobs: ClassVar[list[object]] = [cron(poll_pending_outbox_events, second={0, 30})]
     on_startup = _enqueue_startup_ping
     redis_settings = RedisSettings.from_dsn(os.getenv("REDIS_URL", "redis://localhost:56379/0"))
     max_tries = 3

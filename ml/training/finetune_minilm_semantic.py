@@ -11,15 +11,6 @@ from sentence_transformers import InputExample, SentenceTransformer, losses
 from torch.utils.data import DataLoader
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from ml.datasets.synthetic_domain_corpus import (  # noqa: E402
-    SEMANTIC_TEST_PAIRS,
-    SEMANTIC_TRAIN_PAIRS,
-    SEMANTIC_VAL_PAIRS,
-)
-
 MODEL_ID = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 REVISION_PIN = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 OUTPUT_DIR = ROOT / "models" / "cache" / "minilm-insurance-ft"
@@ -49,6 +40,14 @@ def _eval_pair_accuracy(
 
 
 def run_minilm_finetune(*, epochs: int = 3) -> dict[str, object]:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from ml.datasets.synthetic_domain_corpus import (
+        SEMANTIC_TEST_PAIRS,
+        SEMANTIC_TRAIN_PAIRS,
+        SEMANTIC_VAL_PAIRS,
+    )
+
     base_model = SentenceTransformer(MODEL_ID, revision=REVISION_PIN, device="cpu")
     val_before = _eval_pair_accuracy(base_model, SEMANTIC_VAL_PAIRS)
     test_before = _eval_pair_accuracy(base_model, SEMANTIC_TEST_PAIRS)

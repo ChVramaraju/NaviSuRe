@@ -12,23 +12,10 @@ from torch.optim import AdamW
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from ml.datasets.synthetic_domain_corpus import (  # noqa: E402
-    INTENT_LABELS,
-    INTENT_TEST_SAMPLES,
-    INTENT_TRAIN_SAMPLES,
-    INTENT_VAL_SAMPLES,
-)
-
 MODEL_ID = "ai4bharat/IndicBERTv2-MLM-only"
 REVISION_PIN = "8598f13fe52443bc3fc054fcd665944560145b5c"
 OUTPUT_DIR = ROOT / "models" / "cache" / "indicbert-intent-ft"
 REPORT_PATH = ROOT / "ml" / "evaluation" / "reports" / "indicbert_eval_report.json"
-
-LABEL2ID = {lbl: idx for idx, lbl in enumerate(INTENT_LABELS)}
-ID2LABEL = {idx: lbl for idx, lbl in enumerate(INTENT_LABELS)}
 
 
 @torch.no_grad()
@@ -36,10 +23,11 @@ def _eval_split(
     model: AutoModelForSequenceClassification,
     tokenizer: AutoTokenizer,
     samples: list[tuple[str, str]],
+    label2id: dict[str, int],
 ) -> dict[str, float]:
     model.eval()
     texts = [s[0] for s in samples]
-    y_true = [LABEL2ID[s[1]] for s in samples]
+    y_true = [label2id[s[1]] for s in samples]
     enc = tokenizer(texts, padding=True, truncation=True, max_length=64, return_tensors="pt")
     logits = model(**enc).logits
     y_pred = torch.argmax(logits, dim=-1).tolist()
@@ -50,21 +38,32 @@ def _eval_split(
 
 
 def run_indicbert_finetune(*, epochs: int = 18) -> dict[str, object]:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from ml.datasets.synthetic_domain_corpus import (
+        INTENT_LABELS,
+        INTENT_TEST_SAMPLES,
+        INTENT_TRAIN_SAMPLES,
+        INTENT_VAL_SAMPLES,
+    )
+
+    label2id = {lbl: idx for idx, lbl in enumerate(INTENT_LABELS)}
+    id2label = {idx: lbl for idx, lbl in enumerate(INTENT_LABELS)}
     torch.manual_seed(42)
     tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, revision=REVISION_PIN)
     model = AutoModelForSequenceClassification.from_pretrained(
         MODEL_ID,
         revision=REVISION_PIN,
         num_labels=len(INTENT_LABELS),
-        id2label=ID2LABEL,
-        label2id=LABEL2ID,
+        id2label=id2label,
+        label2id=label2id,
     )
 
-    val_before = _eval_split(model, tokenizer, INTENT_VAL_SAMPLES)
-    test_before = _eval_split(model, tokenizer, INTENT_TEST_SAMPLES)
+    val_before = _eval_split(model, tokenizer, INTENT_VAL_SAMPLES, label2id)
+    test_before = _eval_split(model, tokenizer, INTENT_TEST_SAMPLES, label2id)
 
     texts = [s[0] for s in INTENT_TRAIN_SAMPLES]
-    labels_list = [LABEL2ID[s[1]] for s in INTENT_TRAIN_SAMPLES]
+    labels_list = [label2id[s[1]] for s in INTENT_TRAIN_SAMPLES]
 
     # Phase 1: warmup classification head cleanly on CPU; Phase 2: unfreeze top 2 transformer blocks
     for param in model.base_model.parameters():
@@ -110,7 +109,7 @@ def run_indicbert_finetune(*, epochs: int = 18) -> dict[str, object]:
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
 
-        val_metrics = _eval_split(model, tokenizer, INTENT_VAL_SAMPLES)
+        val_metrics = _eval_split(model, tokenizer, INTENT_VAL_SAMPLES, label2id)
         if epoch >= 5 and val_metrics["macro_f1"] >= best_val_f1:
             best_val_f1 = val_metrics["macro_f1"]
             model.save_pretrained(str(OUTPUT_DIR))
@@ -121,8 +120,8 @@ def run_indicbert_finetune(*, epochs: int = 18) -> dict[str, object]:
         tokenizer.save_pretrained(str(OUTPUT_DIR))
 
     best_model = AutoModelForSequenceClassification.from_pretrained(str(OUTPUT_DIR), local_files_only=True)
-    val_after = _eval_split(best_model, tokenizer, INTENT_VAL_SAMPLES)
-    test_after = _eval_split(best_model, tokenizer, INTENT_TEST_SAMPLES)
+    val_after = _eval_split(best_model, tokenizer, INTENT_VAL_SAMPLES, label2id)
+    test_after = _eval_split(best_model, tokenizer, INTENT_TEST_SAMPLES, label2id)
 
     report = {
         "model_id": MODEL_ID,

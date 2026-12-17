@@ -1,0 +1,169 @@
+{
+  "updatedAt": "2026-12-13T18:40:03.228Z",
+  "createdAt": "2026-12-13T18:40:03.228Z",
+  "id": "nvWfOlostep00006",
+  "name": "NaviSuRe 06 - Olostep Product Ingestion & Freshness Refresh",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "olostep-webhook",
+      "name": "Olostep Refresh Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "webhookId": "navisure-olostep-refresh",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/olostep-refresh",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "olostep-schedule",
+      "name": "Daily Insurer Freshness Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        380
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "olostep-reconcile",
+      "name": "Verify HMAC and Record Ingestion Refresh",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "olostep-products-check",
+      "name": "Run Scheduled Olostep Freshness Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        380
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/scheduled/olostep-refresh' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Cron-Secret",
+              "value": "={{ $env.N8N_WEBHOOK_SECRET || 'navisure-local-n8n-hmac-dev-key' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Olostep Refresh Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Record Ingestion Refresh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Insurer Freshness Schedule": {
+      "main": [
+        [
+          {
+            "node": "Run Scheduled Olostep Freshness Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {
+    "node:Daily Insurer Freshness Schedule": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "meta": null,
+  "nodeGroups": [],
+  "pinData": null,
+  "versionId": "1be10bbf-6825-4dba-8f25-623a0e6d1f8e",
+  "activeVersionId": "1be10bbf-6825-4dba-8f25-623a0e6d1f8e",
+  "versionCounter": 3,
+  "triggerCount": 2,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-12-13T18:40:03.235Z",
+      "createdAt": "2026-12-13T18:40:03.235Z",
+      "role": "workflow:owner",
+      "workflowId": "nvWfOlostep00006",
+      "projectId": "MoKlZssnu8w1IPQl",
+      "project": {
+        "updatedAt": "2026-12-13T18:39:11.631Z",
+        "createdAt": "2026-12-13T18:39:11.631Z",
+        "id": "MoKlZssnu8w1IPQl",
+        "name": "Unnamed Project",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "f1cf9703-4f1b-4497-9641-05dd90a5460f"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}
