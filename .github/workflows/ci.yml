@@ -7,12 +7,15 @@ on:
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
     branches: [develop, ramaraju-backend, sanjit-frontend-deployment, nikhil-database, sanju-ml-agents-automation]
 =======
 =======
 >>>>>>> origin/ramaraju-backend
 =======
 >>>>>>> origin/sanju-ml-agents-automation
+=======
+>>>>>>> origin/sanjit-frontend-deployment
     branches:
       - develop
       - main
@@ -22,11 +25,14 @@ on:
       - sanju-ml-agents-automation
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 >>>>>>> origin/nikhil-database
 =======
 >>>>>>> origin/ramaraju-backend
 =======
 >>>>>>> origin/sanju-ml-agents-automation
+=======
+>>>>>>> origin/sanjit-frontend-deployment
 
 jobs:
   backend-and-database:
@@ -53,6 +59,7 @@ jobs:
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
       - name: Install Python backend & test dependencies
 =======
       - name: Install Python dependencies for branch scope
@@ -73,6 +80,8 @@ jobs:
 =======
 =======
 >>>>>>> origin/sanju-ml-agents-automation
+=======
+>>>>>>> origin/sanjit-frontend-deployment
       - name: Install Python dependencies for branch scope
         run: |
           if [ -f apps/api/pyproject.toml ]; then
@@ -87,16 +96,20 @@ jobs:
           fi
       - name: Run branch-scoped Python, ML, Database & Full-Stack verification
 <<<<<<< HEAD
+<<<<<<< HEAD
 >>>>>>> origin/nikhil-database
 =======
       - name: Run branch-scoped Python, ML, Database & Full-Stack verification
 >>>>>>> origin/ramaraju-backend
 =======
 >>>>>>> origin/sanju-ml-agents-automation
+=======
+>>>>>>> origin/sanjit-frontend-deployment
         env:
           CI_DATABASE_URL: postgresql://postgres:ci_local_password@127.0.0.1:5432/navisure_ci
         run: |
           if [ -f apps/api/pyproject.toml ] && [ -f agents/supervisor/__init__.py ] && [ -f database/migrations/0001_extensions_and_enums.sql ]; then
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -155,6 +168,8 @@ jobs:
 =======
 =======
 >>>>>>> origin/sanju-ml-agents-automation
+=======
+>>>>>>> origin/sanjit-frontend-deployment
             ruff check --config pyproject.toml agents automation document-intelligence ml apps/api apps/ml-worker apps/voice-service
             cd apps/api
             ruff check --config pyproject.toml app tests ../../agents ../../document-intelligence ../../ml ../../automation ../../apps/ml-worker
@@ -205,12 +220,15 @@ jobs:
           else
             echo "Frontend-only owner branch; backend/database suites run after integration on develop/main."
 <<<<<<< HEAD
+<<<<<<< HEAD
 >>>>>>> origin/nikhil-database
 =======
             echo "Frontend-only owner branch; backend/database suites run after integration on develop/main."
 >>>>>>> origin/ramaraju-backend
 =======
 >>>>>>> origin/sanju-ml-agents-automation
+=======
+>>>>>>> origin/sanjit-frontend-deployment
           fi
 
   frontend-quality:
