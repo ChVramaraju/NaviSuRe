@@ -1,0 +1,72 @@
+{
+  "name": "NaviSuRe 07 - Notification Channel Outbox Dispatch",
+  "nodes": [
+    {
+      "id": "notif-webhook",
+      "name": "Notification Dispatch Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "webhookId": "navisure-notification-dispatch",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/notification-dispatch",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "notif-reconcile",
+      "name": "Verify HMAC and Reconcile Notification Outbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($vars.NAVISURE_API_BASE_URL || 'https://api.syntraxapp.xyz') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Notification Dispatch Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Reconcile Notification Outbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "meta": {
+    "navisure_source_workflow_id": "nvWfNotif0000007",
+    "navisure_source_version_id": "953f7e56-4954-406a-8e8b-fbe62f80d7af",
+    "navisure_folder_category": "Customer & Appointments",
+    "migration_target": "ramaraju.app.n8n.cloud"
+  }
+}

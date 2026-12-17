@@ -24,7 +24,7 @@ import json
 import os
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -146,12 +146,12 @@ class SpaceQuotaLedger:
         self._lock = threading.Lock()
         self._limit = float(daily_limit)
         self._used = 0.0
-        self._day = datetime.now(timezone.utc).date()
+        self._day = datetime.now(UTC).date()
         self._exhausted_override = False
         self._reason: str | None = None
 
     def _roll_locked(self) -> None:
-        today = datetime.now(timezone.utc).date()
+        today = datetime.now(UTC).date()
         if today != self._day:
             self._day = today
             self._used = 0.0
@@ -201,7 +201,7 @@ class SpaceQuotaLedger:
 
     def _snapshot_locked(self) -> dict[str, Any]:
         rem = max(0.0, self._limit - self._used)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         reset_at = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
         return {
             "daily_limit_seconds": round(self._limit, 2),
@@ -253,7 +253,7 @@ def _set_model_state(
         st["sha256_verified"] = sha256_verified
     st["error"] = error[:300] if error else None
     if loaded and status in {"ready", "healthy"}:
-        st["last_verified_at"] = datetime.now(timezone.utc).isoformat()
+        st["last_verified_at"] = datetime.now(UTC).isoformat()
 
 
 def _init_all_models() -> None:

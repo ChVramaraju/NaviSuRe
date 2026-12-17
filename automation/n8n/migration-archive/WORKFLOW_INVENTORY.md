@@ -1,0 +1,37 @@
+# NaviSuRe — Docker n8n Workflow Inventory (Stage 1 Discovery)
+
+- **Discovery Timestamp:** 2026-12-17
+- **Source Container:** `navisure-n8n` (`n8nio/n8n:latest`, n8n CLI **`3.5.6`**, port `0.0.0.0:55678->5678/tcp`, Health: `healthy`)
+- **Database Engine & Volume:** SQLite (`/home/node/.n8n/database.sqlite`, `5,787,648` bytes + WAL) backed by Docker volume `navisure_n8n_data`
+- **Container Env Vars (`keys only`, no secret values):** `N8N_HOST=localhost`, `N8N_PORT=5678`, `WEBHOOK_URL=http://localhost:55678/`, `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`, `N8N_WEBHOOK_SECRET`, `NAVISURE_API_BASE_URL`
+- **SQLite DB Findings:**
+  - Total rows in `workflow_entity`: **8** (`isArchived=0` for all 8; `0` archived; `0` duplicates; `0` hidden/unexported DB workflows)
+  - `credentials_entity` rows: **0** (all auth handled via expression headers `$json.headers['x-navisure-signature']` and `$env.N8N_WEBHOOK_SECRET`)
+  - `folder` rows in Docker: **0**
+  - `variables` rows in Docker: **0**
+  - `execution_entity` history in Docker: **140** executions (`78` success, `62` error)
+- **Destination Account Inspected (`ramaraju.app.n8n.cloud`):**
+  - Account: `CHEKURI VENKATA RAMA RAJU` (`25211a0595@bvrit.ac.in`, Role `global:owner`)
+  - Project: `Personal` (`5DM0HxVpZ1lMoyOA`), n8n version **`3.6.6`**, Plan: **n8n Cloud Trial** (`6` days left)
+  - Existing workflows before migration: **0** persisted (`1` unsaved empty canvas draft `u3EjMuzU3Vq6rYzs`)
+  - Existing credentials before migration: **0**
+
+---
+
+## Complete Source Workflow Matrix
+
+| # | Source Workflow ID | Workflow Name | Purpose | Trigger Type & Webhook / Schedule | Nodes (Total) | Connected Apps / Targets | Credentials Required | Docker Status | Exported in Repo (`automation/n8n/workflows/`) | Destination Pre-Migration | Cloud Folder Category |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `nvWfAppt00000001` | `NaviSuRe 01 - Appointment Booking Transactional Outbox` | Reconcile booked, rescheduled, and cancelled appointment outbox events via HMAC callback | `Webhook v2` (`POST /webhook/navisure/appointment-booked`, `responseMode=lastNode`) | **2** (`Webhook`, `HTTP Request v4.2`) | ARQ Outbox Worker → FastAPI `/api/v1/automation/n8n-event` (`public.webhook_deliveries`, `public.outbox_events`) | Inbound `X-NaviSuRe-Signature` HMAC header forwarded | Active (`1`) | Yes (`01_appointment_booking_outbox.json`, nodes/conns match 100%) | Absent (`0`) | `Customer & Appointments` |
+| 2 | `nvWfConsent00002` | `NaviSuRe 02 - DPDP Consent Revocation & Erasure SLA` | Sync DPDP consent revocation & erasure execution events back to backend outbox/audit | `Webhook v2` (`POST /webhook/navisure/consent-revoked`, `responseMode=lastNode`) | **2** (`Webhook`, `HTTP Request v4.2`) | ARQ Outbox Worker → FastAPI `/api/v1/automation/n8n-event` | Inbound `X-NaviSuRe-Signature` HMAC header forwarded | Active (`1`) | Yes (`02_dpdp_consent_revocation_purge.json`, nodes/conns match 100%) | Absent (`0`) | `Compliance & PolicyLens` |
+| 3 | `nvWfPolicy000003` | `NaviSuRe 03 - PolicyLens Human Review Escalation` | Forward insufficient-evidence / low-confidence PolicyLens review escalations to Ops triage queue | `Webhook v2` (`POST /webhook/navisure/policylens-review`, `responseMode=lastNode`) | **2** (`Webhook`, `HTTP Request v4.2`) | FastAPI PolicyLens / ARQ → FastAPI `/api/v1/automation/n8n-event` | Inbound `X-NaviSuRe-Signature` HMAC header forwarded | Active (`1`) | Yes (`03_policylens_human_review_escalation.json`, nodes/conns match 100%) | Absent (`0`) | `Compliance & PolicyLens` |
+| 4 | `nvWfReg000000004` | `NaviSuRe 04 - Customer Registration & Onboarding Welcome` | Reconcile customer onboarding welcome notifications after verified registration/consent | `Webhook v2` (`POST /webhook/navisure/customer-registered`, `responseMode=lastNode`) | **2** (`Webhook`, `HTTP Request v4.2`) | ARQ Outbox Worker → FastAPI `/api/v1/automation/n8n-event` | Inbound `X-NaviSuRe-Signature` HMAC header forwarded | Active (`1`) | Yes (`04_customer_registration_welcome.json`, nodes/conns match 100%) | Absent (`0`) | `Customer & Appointments` |
+| 5 | `nvWfRemind000005` | `NaviSuRe 05 - Appointment Reminder Dispatch` | Webhook reconciliation for 24h appointment reminders + hourly cron poll triggering FastAPI reminder queueing | Dual: `Webhook v2` (`POST /webhook/navisure/appointment-reminder`) + `Schedule Trigger v1.2` (`Every 1 hour`) | **4** (`Webhook`, `Schedule Trigger`, 2x `HTTP Request v4.2`) | ARQ Outbox Worker ↔ FastAPI `/api/v1/automation/n8n-event` & `/api/v1/automation/scheduled/appointment-reminders` | Inbound `X-NaviSuRe-Signature` + **Cron HTTP Header Auth** (`X-NaviSuRe-Cron-Secret`) | Active (`1`) | Yes (`05_appointment_reminder_dispatch.json`, nodes/conns match 100%) | Absent (`0`) | `Customer & Appointments` |
+| 6 | `nvWfOlostep00006` | `NaviSuRe 06 - Olostep Product Ingestion & Freshness Refresh` | Webhook reconciliation for completed ingestion jobs + daily schedule triggering Olostep insurer URL drift check | Dual: `Webhook v2` (`POST /webhook/navisure/olostep-refresh`) + `Schedule Trigger v1.2` (`Every 1 day`) | **4** (`Webhook`, `Schedule Trigger`, 2x `HTTP Request v4.2`) | ARQ Worker / FastAPI ↔ FastAPI `/api/v1/automation/n8n-event` & `/api/v1/automation/scheduled/olostep-refresh` (calls Olostep API server-side) | Inbound `X-NaviSuRe-Signature` + **Cron HTTP Header Auth** (`X-NaviSuRe-Cron-Secret`) | Active (`1`) | Yes (`06_olostep_product_ingestion_refresh.json`, nodes/conns match 100%) | Absent (`0`) | `Operations & Ingestion` |
+| 7 | `nvWfNotif0000007` | `NaviSuRe 07 - Notification Channel Outbox Dispatch` | General/default signed outbox callback dispatcher for customer/advisor notification events | `Webhook v2` (`POST /webhook/navisure/notification-dispatch`, `responseMode=lastNode`) | **2** (`Webhook`, `HTTP Request v4.2`) | ARQ Outbox Worker → FastAPI `/api/v1/automation/n8n-event` | Inbound `X-NaviSuRe-Signature` HMAC header forwarded | Active (`1`) | Yes (`07_notification_channel_dispatch.json`, nodes/conns match 100%) | Absent (`0`) | `Customer & Appointments` |
+| 8 | `nvWfOpsAlert0008` | `NaviSuRe 08 - Operational Health & Dead-Letter Alert` | Escalate dead-lettered webhook/outbox failures & operational alerts back to backend ops audit | `Webhook v2` (`POST /webhook/navisure/operational-alert`, `responseMode=lastNode`) | **2** (`Webhook`, `HTTP Request v4.2`) | ARQ Dead-Letter / FastAPI → FastAPI `/api/v1/automation/n8n-event` | Inbound `X-NaviSuRe-Signature` HMAC header forwarded | Active (`1`) | Yes (`08_operational_health_alert.json`, nodes/conns match 100%) | Absent (`0`) | `Operations & Ingestion` |
+
+## Inventory Completeness & Anomalies Check
+- **Duplicates:** `0` duplicates in Docker `workflow_entity`; `0` in repo.
+- **Archived / Incomplete / Drafts:** `0` archived workflows in Docker (`isArchived=0`); `0` sub-workflows (`executeWorkflow` / `executeWorkflowTrigger` not used); note repo JSONs omit `"active"` (default inactive) whereas Docker DB has `"active": 1` for all 8.
+- **Error-Handling Architecture:** Downstream webhook retries (up to 3 attempts), quiet-hours deferral (`21:00-08:00 IST`), weekly caps, consent checks, and dead-letter queueing (`dead_letter`) are implemented transactionally in `automation/workers/outbox_processor.py` and `apps/api/app/api/v1/automation_webhooks.py`; n8n HTTP Request nodes propagate `HTTP 4xx/5xx` synchronously back to `dispatch_signed_n8n_webhook`.

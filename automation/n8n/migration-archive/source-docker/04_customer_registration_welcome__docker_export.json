@@ -1,0 +1,105 @@
+{
+  "updatedAt": "2026-12-13T18:40:03.198Z",
+  "createdAt": "2026-12-13T18:40:03.198Z",
+  "id": "nvWfReg000000004",
+  "name": "NaviSuRe 04 - Customer Registration & Onboarding Welcome",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "reg-webhook",
+      "name": "Customer Registration Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        260
+      ],
+      "webhookId": "navisure-customer-registered",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navisure/customer-registered",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "reg-reconcile",
+      "name": "Verify HMAC and Reconcile Welcome Outbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.NAVISURE_API_BASE_URL || 'http://host.docker.internal:58000') + '/api/v1/automation/n8n-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-NaviSuRe-Signature",
+              "value": "={{ $json.headers['x-navisure-signature'] || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Customer Registration Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and Reconcile Welcome Outbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": null,
+  "nodeGroups": [],
+  "pinData": null,
+  "versionId": "48941c8e-7106-4b42-8453-1ae44dc385db",
+  "activeVersionId": "48941c8e-7106-4b42-8453-1ae44dc385db",
+  "versionCounter": 2,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-12-13T18:40:03.209Z",
+      "createdAt": "2026-12-13T18:40:03.209Z",
+      "role": "workflow:owner",
+      "workflowId": "nvWfReg000000004",
+      "projectId": "MoKlZssnu8w1IPQl",
+      "project": {
+        "updatedAt": "2026-12-13T18:39:11.631Z",
+        "createdAt": "2026-12-13T18:39:11.631Z",
+        "id": "MoKlZssnu8w1IPQl",
+        "name": "Unnamed Project",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "f1cf9703-4f1b-4497-9641-05dd90a5460f"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}
