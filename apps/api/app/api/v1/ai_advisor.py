@@ -172,8 +172,13 @@ async def advisor_conversation_turn(
             (await db.execute(text("SELECT public.navisure_has_pgvector()"))).scalar_one()
         )
         qvec_literal: str | None = None
-        if has_pgvec:
-            embed_res = await embed_texts_via_worker(settings.ml_worker_url, [payload.message])
+        if has_pgvec and settings.effective_ml_worker_url:
+            embed_res = await embed_texts_via_worker(
+                settings.effective_ml_worker_url,
+                [payload.message],
+                hf_token=settings.hf_token,
+                mode=settings.ml_worker_mode,
+            )
             embs = embed_res.get("embeddings") if isinstance(embed_res, dict) else None
             if isinstance(embs, list) and embs and isinstance(embs[0], list) and len(embs[0]) == 384:
                 qvec_literal = "[" + ",".join(f"{float(v):.6f}" for v in embs[0]) + "]"
@@ -377,7 +382,12 @@ async def advisor_conversation_turn(
             "retrieved_chunk_count": len(policy_chunks),
         }
 
-    ml_intent = await classify_intent_via_worker(settings.ml_worker_url, payload.message)
+    ml_intent = await classify_intent_via_worker(
+        settings.effective_ml_worker_url,
+        payload.message,
+        hf_token=settings.hf_token,
+        mode=settings.ml_worker_mode,
+    )
     raw_conf = ml_intent.get("confidence", 0.0) if isinstance(ml_intent, dict) else 0.0
     ml_conf = float(raw_conf) if isinstance(raw_conf, int | float | str) else 0.0
     graph_state = advisor_supervisor_graph.invoke(

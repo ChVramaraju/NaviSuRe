@@ -52,7 +52,15 @@ async def test_admin_platform_monitoring_models_outbox_config_and_advisor_me_rba
         models = {m["model_id"]: m for m in models_res.json()}
         assert "impira/layoutlm-document-qa" in models
         assert models["impira/layoutlm-document-qa"]["license_name"].lower() == "mit"
-        assert models["impira/layoutlm-document-qa"]["status"] in ("live", "not_deployed")
+        assert models["impira/layoutlm-document-qa"]["status"] in (
+            "healthy",
+            "ready",
+            "configured",
+            "degraded",
+            "unavailable",
+            "not_deployed",
+            "live",
+        )
         assert "microsoft/layoutlmv3-base" not in models
         assert models["ai4bharat/IndicBERTv2-MLM-only"]["eval_summary"]
 

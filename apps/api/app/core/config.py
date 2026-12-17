@@ -67,7 +67,15 @@ class Settings(BaseSettings):
 
     n8n_webhook_base_url: str = Field(default="http://127.0.0.1:55678/webhook")
     n8n_webhook_secret: str = Field(default="")
-    ml_worker_url: str = Field(default="http://127.0.0.1:58002")
+    ml_worker_url: str = Field(default="")
+    hf_token: str = Field(default="")
+    ml_worker_mode: str = Field(default="auto")
+    ml_worker_health_timeout_seconds: float = Field(default=6.0)
+    ml_worker_timeout_seconds: float = Field(default=65.0)
+    ml_worker_max_retries: int = Field(default=1)
+    ml_worker_max_concurrency: int = Field(default=4)
+    ml_worker_queue_wait_seconds: float = Field(default=3.0)
+    ml_zerogpu_daily_quota_seconds: float = Field(default=300.0)
 
     google_oauth_client_id: str = Field(default="")
     google_calendar_enabled: bool = Field(default=False)
@@ -76,6 +84,28 @@ class Settings(BaseSettings):
     telephony_provider_enabled: bool = Field(default=False)
 
     financial_engine_version: str = Field(default="navisure-fin-engine-2026.1")
+
+    @property
+    def effective_ml_worker_url(self) -> str:
+        """Return configured ML worker URL; never synthesize localhost in production or when unset."""
+        raw = self.ml_worker_url.strip().rstrip("/")
+        if not raw or self.ml_worker_mode.strip().lower() == "disabled":
+            return ""
+        if self.app_env.strip().lower() in {"production", "prod", "staging"} and (
+            "://127.0.0.1" in raw or "://localhost" in raw
+        ):
+            return ""
+        return raw
+
+    @property
+    def is_hf_space_worker(self) -> bool:
+        mode = self.ml_worker_mode.strip().lower()
+        if mode == "hf_gradio":
+            return True
+        if mode == "rest":
+            return False
+        url = self.effective_ml_worker_url.lower()
+        return ".hf.space" in url or "huggingface.co/spaces" in url
 
     @property
     def cors_origin_list(self) -> list[str]:
