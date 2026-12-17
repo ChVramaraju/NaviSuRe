@@ -66,10 +66,10 @@ describe("Stage F1.1 Intro Controller, Particle Sampler & Brand Assets", () => {
     ).toBe("webgl_fallback");
   });
 
-  it("selects adaptive 14k/26k/42k particle budgets and amplifies all 3 Image 2 zones cleanly", () => {
-    expect(selectParticleBudget(390, 4)).toBe(14000);
-    expect(selectParticleBudget(1024, 4)).toBe(26000);
-    expect(selectParticleBudget(1440, 8)).toBe(42000);
+  it("selects adaptive 28k/52k/75k particle budgets and amplifies all 3 Image 2 zones cleanly", () => {
+    expect(selectParticleBudget(390, 4)).toBe(28000);
+    expect(selectParticleBudget(1024, 4)).toBe(52000);
+    expect(selectParticleBudget(1440, 8)).toBe(75000);
 
     const bakedPath = path.resolve(
       import.meta.dirname,
@@ -78,11 +78,12 @@ describe("Stage F1.1 Intro Controller, Particle Sampler & Brand Assets", () => {
     const baked = JSON.parse(fs.readFileSync(bakedPath, "utf-8")) as BakedParticleTargets;
     expect(baked.totalCount).toBe(18000);
 
-    const buffers = buildParticleGeometryBuffers(baked, 42000);
-    expect(buffers.count).toBe(42000);
-    expect(buffers.targetPositions).toHaveLength(42000 * 3);
-    expect(buffers.guideColors).toHaveLength(42000 * 3);
-    expect(buffers.targetColors).toHaveLength(42000 * 3);
+    const buffers = buildParticleGeometryBuffers(baked, 75000);
+    expect(buffers.count).toBe(75000);
+    expect(buffers.targetPositions).toHaveLength(75000 * 3);
+    expect(buffers.connectColors).toHaveLength(75000 * 3);
+    expect(buffers.guideColors).toHaveLength(75000 * 3);
+    expect(buffers.targetColors).toHaveLength(75000 * 3);
     expect(buffers.constellationEdges.length).toBeGreaterThan(0);
 
     const zoneSet = new Set(Array.from(buffers.zones));

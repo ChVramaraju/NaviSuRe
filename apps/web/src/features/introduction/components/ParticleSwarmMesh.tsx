@@ -67,6 +67,7 @@ export function ParticleSwarmMesh({
     geom.setAttribute("aGuidePos", new THREE.BufferAttribute(buffers.guidePositions, 3));
     geom.setAttribute("aTargetPos", new THREE.BufferAttribute(buffers.targetPositions, 3));
     geom.setAttribute("aInitialColor", new THREE.BufferAttribute(buffers.initialColors, 3));
+    geom.setAttribute("aConnectColor", new THREE.BufferAttribute(buffers.connectColors, 3));
     geom.setAttribute("aGuideColor", new THREE.BufferAttribute(buffers.guideColors, 3));
     geom.setAttribute("aTargetColor", new THREE.BufferAttribute(buffers.targetColors, 3));
     geom.setAttribute("aSeed", new THREE.BufferAttribute(buffers.seeds, 1));
@@ -93,7 +94,7 @@ export function ParticleSwarmMesh({
       uTargetOffsetX: { value: targetOffsetX },
       uTargetOffsetY: { value: targetOffsetY },
       uPixelRatio: { value: typeof window !== "undefined" ? Math.min(window.devicePixelRatio, 2) : 1 },
-      uPointScale: { value: particleBudget <= 15000 ? 1.06 : particleBudget <= 28000 ? 0.94 : 0.84 },
+      uPointScale: { value: particleBudget <= 30000 ? 0.90 : particleBudget <= 54000 ? 0.78 : 0.70 },
     }),
     [particleBudget, targetScale, targetOffsetX, targetOffsetY],
   );
@@ -101,8 +102,9 @@ export function ParticleSwarmMesh({
   const lineUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
+      uAssemble: { value: 0 },
       uLineOpacity: { value: 0 },
-      uColor: { value: new THREE.Color("#D8B991") },
+      uColor: { value: new THREE.Color("#E5C8A3") },
     }),
     [],
   );
@@ -193,6 +195,7 @@ export function ParticleSwarmMesh({
     const lineMat = lineMaterialRef.current;
     if (lineMat) {
       lineMat.uniforms.uTime!.value = elapsed;
+      lineMat.uniforms.uAssemble!.value = anim.assemble;
       lineMat.uniforms.uLineOpacity!.value = anim.lineOpacity;
     }
 

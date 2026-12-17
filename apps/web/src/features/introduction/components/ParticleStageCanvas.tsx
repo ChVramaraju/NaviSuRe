@@ -38,7 +38,7 @@ export default function ParticleStageCanvas({
   const [particleBudget] = useState(() =>
     typeof window !== "undefined"
       ? selectParticleBudget(window.innerWidth, navigator.hardwareConcurrency || 4)
-      : 26000,
+      : 52000,
   );
 
   const skipRequestedRef = useRef(false);
