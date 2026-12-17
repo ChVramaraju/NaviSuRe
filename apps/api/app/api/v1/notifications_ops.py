@@ -29,6 +29,12 @@ from app.services.comms_providers import (
     dispatch_resend_email,
     evaluate_external_channel_readiness,
 )
+from app.services.ml_worker_client import (
+    CANONICAL_MODEL_STATES,
+    MODEL_GPU_RESERVATION_SECONDS,
+    get_ml_runtime_snapshot,
+    probe_ml_worker_health,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _ML_MANIFEST_PATH = _REPO_ROOT / "ml" / "registry" / "model_manifest.json"
@@ -454,11 +460,34 @@ async def list_model_registry(
         .all()
     )
     manifest_by_id, evals_by_id = _load_model_manifest_and_evals()
-    ml_health = await _probe_http_json(f"{settings.ml_worker_url.rstrip('/')}/health")
+    worker_url = settings.effective_ml_worker_url
+    ml_health = (
+        await probe_ml_worker_health(
+            worker_url,
+            hf_token=settings.hf_token,
+            mode=settings.ml_worker_mode,
+            timeout_seconds=settings.ml_worker_health_timeout_seconds,
+        )
+        if worker_url
+        else None
+    )
+    runtime_snap = get_ml_runtime_snapshot()
+    quota_info = runtime_snap.get("zerogpu_quota", {})
+    model_tele_map = runtime_snap.get("models", {})
     raw_deployed = ml_health.get("deployed_commercial_models") if isinstance(ml_health, dict) else []
     deployed_live = set(str(m) for m in (raw_deployed if isinstance(raw_deployed, list) else []))
     raw_resident = ml_health.get("resident_models") if isinstance(ml_health, dict) else []
     resident_keys = set(str(k) for k in (raw_resident if isinstance(raw_resident, list) else []))
+    per_model_health = (
+        ml_health.get("model_statuses")
+        if isinstance(ml_health, dict) and isinstance(ml_health.get("model_statuses"), dict)
+        else {}
+    )
+    runtime_provider = (
+        "huggingface_zerogpu_gradio"
+        if worker_url and settings.is_hf_space_worker
+        else ("rest_ml_worker" if worker_url else "unconfigured")
+    )
 
     results: list[dict[str, object]] = []
     for r in rows:
@@ -466,30 +495,96 @@ async def list_model_registry(
         mid = str(item.get("model_id") or "")
         m_info = manifest_by_id.get(mid, {})
         ev_info = evals_by_id.get(mid, {})
+        tele = model_tele_map.get(mid, {}) if isinstance(model_tele_map, dict) else {}
+        hm_info = per_model_health.get(mid, {}) if isinstance(per_model_health, dict) else {}
+        gpu_duration = float(MODEL_GPU_RESERVATION_SECONDS.get(mid, 0.0))
 
         is_nc_blocked = mid == "microsoft/layoutlmv3-base" or m_info.get("commercial_ok") is False
-        if is_nc_blocked:
+        if is_nc_blocked or not worker_url:
             runtime_status = "not_deployed"
-        elif ml_health and mid in deployed_live:
-            runtime_status = "live"
+        elif ml_health is not None:
+            raw_st = (
+                str(hm_info.get("status") or "").lower()
+                if isinstance(hm_info, dict)
+                else (str(hm_info).lower() if isinstance(hm_info, str) else "")
+            )
+            if raw_st == "live":
+                raw_st = "healthy"
+            if raw_st in CANONICAL_MODEL_STATES:
+                runtime_status = raw_st
+            elif mid in deployed_live:
+                runtime_status = "healthy"
+            else:
+                runtime_status = "registered"
+            tele_st = str(tele.get("status") or "").lower()
+            if (
+                runtime_status == "ready"
+                and tele_st in {"degraded", "unavailable", "quota_exhausted"}
+                and tele.get("last_inference_at")
+            ):
+                runtime_status = tele_st
+            if bool(quota_info.get("exhausted")) and gpu_duration > 0.0:
+                runtime_status = "quota_exhausted"
         else:
-            runtime_status = str(item.get("status") or "not_deployed")
+            ws = str(runtime_snap.get("worker_status") or "unavailable").lower()
+            if ws == "configured" or (settings.is_hf_space_worker and not settings.hf_token.strip()):
+                runtime_status = "configured"
+            elif ws in CANONICAL_MODEL_STATES:
+                runtime_status = ws
+            else:
+                runtime_status = "unavailable"
 
         rev_pin = str(item.get("revision_pin") or "")
         if (not rev_pin or rev_pin == "unpinned-awaiting-stage-5") and m_info.get("revision_pin"):
             rev_pin = str(m_info["revision_pin"])
 
         lic = str(m_info.get("license") or item.get("license_name") or "")
+        checkpoint_prov = (
+            str(hm_info.get("checkpoint_provenance"))
+            if isinstance(hm_info, dict) and hm_info.get("checkpoint_provenance")
+            else (
+                str(tele.get("checkpoint_provenance"))
+                if tele.get("checkpoint_provenance")
+                else (
+                    "fine_tuned_synthetic_domain"
+                    if mid in {
+                        "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+                        "ai4bharat/IndicBERTv2-MLM-only",
+                    }
+                    else "pretrained"
+                )
+            )
+        )
         item["status"] = runtime_status
         item["worker_reachable"] = ml_health is not None
-        item["resident_in_memory"] = (
-            ("minilm" in resident_keys and "MiniLM" in mid)
+        item["resident_in_memory"] = bool(
+            (isinstance(hm_info, dict) and hm_info.get("loaded"))
+            or ("minilm" in resident_keys and "MiniLM" in mid)
             or ("indicbert_intent" in resident_keys and "IndicBERT" in mid)
             or ("reranker" in resident_keys and "bge-reranker" in mid)
             or ("bart_mnli" in resident_keys and "bart-large" in mid)
             or ("flan_t5" in resident_keys and "flan-t5" in mid)
             or ("layout_qa" in resident_keys and "layoutlm-document-qa" in mid)
         )
+        item["compute_tier"] = (
+            str(hm_info.get("compute_tier"))
+            if isinstance(hm_info, dict) and hm_info.get("compute_tier")
+            else ("zero_gpu" if gpu_duration > 0.0 else "cpu")
+        )
+        item["runtime_provider"] = runtime_provider
+        item["checkpoint_provenance"] = checkpoint_prov
+        item["last_healthcheck_at"] = tele.get("last_healthcheck_at")
+        item["last_inference_at"] = tele.get("last_inference_at")
+        item["last_latency_ms"] = tele.get("last_latency_ms")
+        item["last_error"] = (
+            tele.get("last_error")
+            or (
+                hm_info.get("error")
+                if isinstance(hm_info, dict) and hm_info.get("error")
+                else None
+            )
+        )
+        item["zerogpu_quota"] = quota_info
         item["revision_pin"] = rev_pin
         item["license_name"] = lic
         item["eval_summary"] = ev_info.get("summary")
@@ -1487,11 +1582,27 @@ async def get_admin_platform_status(
     redis_host = (redis_parsed.hostname if redis_parsed else None) or "127.0.0.1"
     redis_port = (redis_parsed.port if redis_parsed else None) or 56379
 
+    ml_worker_url = settings.effective_ml_worker_url
+
+    async def _probe_ml_if_configured() -> dict[str, Any] | None:
+        if not ml_worker_url:
+            await probe_ml_worker_health("")
+            return None
+        return await probe_ml_worker_health(
+            ml_worker_url,
+            hf_token=settings.hf_token,
+            mode=settings.ml_worker_mode,
+            timeout_seconds=settings.ml_worker_health_timeout_seconds,
+        )
+
     ml_health, n8n_ok, redis_ok = await asyncio.gather(
-        _probe_http_json(f"{settings.ml_worker_url.rstrip('/')}/health"),
+        _probe_ml_if_configured(),
         _probe_http_ok(n8n_health_url),
         _probe_tcp(redis_host, int(redis_port)),
     )
+    runtime_snap = get_ml_runtime_snapshot()
+    quota_info = runtime_snap.get("zerogpu_quota", {})
+    ml_worker_status = str(runtime_snap.get("worker_status") or "not_deployed")
 
     channel_readiness = evaluate_external_channel_readiness(settings)
     gemini_ok = bool(settings.gemini_api_key.strip())
@@ -1500,7 +1611,7 @@ async def get_admin_platform_status(
     sarvam_ok = bool(settings.sarvam_api_key.strip())
     voice_pstn_locked = bool(cfg_row["voice_calling_locked"]) if cfg_row else True
     wa_locked = bool(cfg_row["whatsapp_otp_and_alerts_locked"]) if cfg_row else True
-    ml_live = ml_health is not None and ml_health.get("status") == "ok"
+    ml_live = ml_health is not None and str(ml_health.get("status") or "").lower() in {"ok", "healthy", "degraded", "ready"}
 
     services = [
         {
@@ -1542,15 +1653,20 @@ async def get_admin_platform_status(
             "serviceId": "svc-hf-worker",
             "name": "ML Inference Worker (6 Mandatory Hugging Face Models)",
             "layer": "ai_ml",
-            "readinessState": "verified_live" if ml_live else "not_connected",
+            "readinessState": (
+                "verified_live"
+                if ml_live and not bool(quota_info.get("exhausted"))
+                else "not_connected"
+            ),
             "detail": (
-                f"{len(deployed_models_list)} commercially licensed models live on {settings.ml_worker_url} "
-                "(including MIT impira/layoutlm-document-qa); microsoft/layoutlmv3-base remains strictly blocked (HTTP 403, cc-by-nc-sa-4.0)."
+                f"{len(deployed_models_list)} commercially licensed models active on {ml_worker_url} "
+                f"(ZeroGPU remaining: {quota_info.get('remaining_seconds', 300)}s / {quota_info.get('daily_limit_seconds', 300)}s); "
+                "microsoft/layoutlmv3-base remains strictly blocked (HTTP 403, cc-by-nc-sa-4.0)."
                 if ml_live and isinstance(deployed_models_list := (ml_health or {}).get("deployed_commercial_models"), list)
                 else (
-                    f"ML worker live on {settings.ml_worker_url} with commercial models cleared."
-                    if ml_live
-                    else f"ML Inference Worker unreachable at {settings.ml_worker_url}."
+                    f"ML worker {ml_worker_status} at {ml_worker_url} (ZeroGPU remaining: {quota_info.get('remaining_seconds', 300)}s)."
+                    if ml_worker_url
+                    else "ML Inference Worker not configured (ML_WORKER_URL unset; Railway Free/Trial 1 GB limit prevents local PyTorch hosting)."
                 )
             ),
             "stageOwner": "sanju-ml-agents-automation",
@@ -1635,6 +1751,13 @@ async def get_admin_platform_status(
         "database_connected": True,
         "pgvector_ready": bool(counts_row["pgvector_ready"]),
         "ml_worker_reachable": ml_live,
+        "ml_worker_status": ml_worker_status,
+        "ml_worker_provider": (
+            "huggingface_zerogpu_gradio"
+            if ml_worker_url and settings.is_hf_space_worker
+            else ("rest_ml_worker" if ml_worker_url else "unconfigured")
+        ),
+        "zerogpu_quota": quota_info,
         "n8n_reachable": n8n_ok,
         "redis_reachable": redis_ok,
         "olostep_configured": olostep_ok,

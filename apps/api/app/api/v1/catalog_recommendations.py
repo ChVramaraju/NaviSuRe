@@ -218,9 +218,11 @@ async def evaluate_recommendations(
             for c in final_ranked
         ]
         rerank_telemetry = await rerank_passages_via_worker(
-            settings.ml_worker_url,
+            settings.effective_ml_worker_url,
             f"Term life protection cover {payload.required_cover_inr} INR tenure {payload.preferred_tenure_years} years",
             passages,
+            hf_token=settings.hf_token,
+            mode=settings.ml_worker_mode,
         )
         raw_ranked = rerank_telemetry.get("ranked") if isinstance(rerank_telemetry, dict) else None
         if isinstance(raw_ranked, list):

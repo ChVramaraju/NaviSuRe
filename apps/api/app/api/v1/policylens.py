@@ -108,7 +108,12 @@ async def upload_and_parse_policy_document(
     doc_id = str(doc_row["id"])
 
     ml_summaries, layout_qa_res = await enhance_parsed_policy_sections_via_worker(
-        settings.ml_worker_url, parsed.mime_type, raw_bytes, list(parsed.sections)
+        settings.effective_ml_worker_url,
+        parsed.mime_type,
+        raw_bytes,
+        list(parsed.sections),
+        hf_token=settings.hf_token,
+        mode=settings.ml_worker_mode,
     )
     section_id_by_idx: dict[int, str] = {}
     for sec in parsed.sections:
@@ -153,9 +158,12 @@ async def upload_and_parse_policy_document(
 
     embed_res = (
         await embed_texts_via_worker(
-            settings.ml_worker_url, [ch.chunk_text for ch in parsed.chunks]
+            settings.effective_ml_worker_url,
+            [ch.chunk_text for ch in parsed.chunks],
+            hf_token=settings.hf_token,
+            mode=settings.ml_worker_mode,
         )
-        if parsed.chunks
+        if parsed.chunks and settings.effective_ml_worker_url
         else None
     )
     embeddings = (
@@ -330,7 +338,11 @@ async def verify_policy_claim(
 
     premise_text = " | ".join(outcome.supporting_quotes or [c[0] for c in chunks[:2]])
     ml_nli = await verify_claim_nli_via_worker(
-        settings.ml_worker_url, premise_text, payload.claim_text
+        settings.effective_ml_worker_url,
+        premise_text,
+        payload.claim_text,
+        hf_token=settings.hf_token,
+        mode=settings.ml_worker_mode,
     )
 
     db_verdict = (

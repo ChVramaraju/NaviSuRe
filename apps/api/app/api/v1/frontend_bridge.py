@@ -1130,7 +1130,12 @@ async def policylens_frontend_upload(
     doc_id = str(doc_row["id"])
 
     ml_summaries, layout_qa_res = await enhance_parsed_policy_sections_via_worker(
-        settings.ml_worker_url, parsed.mime_type, raw_bytes, list(parsed.sections)
+        settings.effective_ml_worker_url,
+        parsed.mime_type,
+        raw_bytes,
+        list(parsed.sections),
+        hf_token=settings.hf_token,
+        mode=settings.ml_worker_mode,
     )
     sec_ids: dict[int, str] = {}
     for sec in parsed.sections:
@@ -1176,9 +1181,12 @@ async def policylens_frontend_upload(
 
     embed_res = (
         await embed_texts_via_worker(
-            settings.ml_worker_url, [ch.chunk_text for ch in parsed.chunks]
+            settings.effective_ml_worker_url,
+            [ch.chunk_text for ch in parsed.chunks],
+            hf_token=settings.hf_token,
+            mode=settings.ml_worker_mode,
         )
-        if parsed.chunks
+        if parsed.chunks and settings.effective_ml_worker_url
         else None
     )
     embeddings = (
