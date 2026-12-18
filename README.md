@@ -94,12 +94,12 @@ flowchart LR
 | Subsystem | Location | Production & Code Reality | Key Guarantees |
 |---|---|---|---|
 | **Web Frontend** | [`apps/web`](apps/web/README.md), [`packages/*`](packages) | Next.js 16, React 19, **66** App Router pages (`+2` route handlers), **9** locales (`en`, `hi`, `te`, `ta`, `kn`, `ml`, `bn`, `mr`, `gu`) | `ADR-001` Burgundy/Ivory/Champagne Gold Light & Dark tokens, WCAG 2.2 AA, live/mock bridge isolation |
-| **FastAPI Core** | [`apps/api`](apps/api/README.md) | **110** OpenAPI paths / **116** HTTP operations across **13** modular v1 routers, Pydantic v2, `mypy` strict (`40` files, `0` errors) | Deterministic `Decimal` financial math, pre-ML hard rules, `5s` JWT leeway, Redis + in-memory rate limits |
-| **Database & RLS** | [`database/`](database/README.md) | PostgreSQL 18 (`pgvector 384-d`, `btree_gist`), **14** migrations (`0001..0014`), **53** forced-RLS tables, **100** policies | Dual `ENABLE` + `FORCE ROW LEVEL SECURITY`, anti-escalation triggers, atomic booking RPC, WORM audit |
+| **FastAPI Core** | [`apps/api`](apps/api/README.md) | **110** OpenAPI paths / **116** HTTP operations across **13** modular v1 routers, Pydantic v2, `mypy` (`strict = false`, `40` files, `0` errors) | Deterministic `Decimal` financial math, pre-ML hard rules, `5s` JWT leeway, Redis + in-memory rate limits |
+| **Database & RLS** | [`database/`](database/README.md) | PostgreSQL 18 (`pgvector 384-d`, `btree_gist`), **17** migrations (`0001..0017`), **53** forced-RLS tables, **100+** policies | Dual `ENABLE` + `FORCE ROW LEVEL SECURITY`, anti-escalation triggers, atomic booking RPC, WORM audit |
 | **ML & ZeroGPU** | [`ml/`](ml/README.md), [`apps/ml-worker/`](apps/ml-worker/README.md) | **6** commercial models hosted on private HF Space (`chvramaraju/navisure-ml-worker`), `300s/day` quota ledger | Strictly blocks non-commercial `microsoft/layoutlmv3-base` (`cc-by-nc-sa-4.0`) in favor of `impira/layoutlm-document-qa` (`MIT`) |
 | **LangGraph & OCR** | [`agents/`](agents/README.md), [`document-intelligence/`](document-intelligence/README.md) | 1 Supervisor + **6** bounded specialists; PyMuPDF + RapidOCR chunker (`6/6` routing accuracy, `injection_blocked: true`) | Zero ungrounded financial arithmetic inside LLM prompts; automatic prompt-injection blocking & fallback |
 | **Multilingual Voice** | `apps/api/app/services/voice_providers/`, [`apps/voice-service/`](apps/voice-service/README.md) | Real-time 9-language STT -> Intent/Turn -> TTS across Customer, Discovery, PolicyLens & Advisor assistants | Sarvam AI primary (`saaras:v3`/`bulbul:v3`) + Gemini fallback; telephony PSTN cleanly locked at `HTTP 423` |
-| **Outbox & n8n** | [`automation/`](automation/README.md) | Redis + ARQ transactional outbox + **8** imported n8n Cloud workflows with HMAC-SHA256 webhooks | Enforces `21:00–08:00 IST` quiet hours, weekly frequency caps, DPDP revocation purge, idempotency |
+| **Outbox & n8n** | [`automation/`](automation/README.md) | Redis + ARQ transactional outbox + **8** workflow JSON templates with HMAC-SHA256 webhooks (cloud activation requires live credentials) | Enforces `21:00–08:00 IST` quiet hours, weekly frequency caps, DPDP revocation purge, idempotency |
 
 ---
 
@@ -244,7 +244,7 @@ sequenceDiagram
 
 <div align="center">
 <img src="automation/n8n/migration-archive/evidence/02_n8n_cloud_overview_all_8.png" alt="All 8 NaviSuRe Workflows on n8n Cloud" width="88%" />
-<br/><sub><i>All 8 production-ready workflows migrated cleanly to <b>n8n Cloud</b> (<code>ramaraju.app.n8n.cloud</code>) under 3 organized folders; archived with HMAC signatures and ARQ outbox safeguards.</i></sub>
+<br/><sub><i>8 workflow templates exported for <b>n8n Cloud</b> (<code>ramaraju.app.n8n.cloud</code>) under 3 organized folders; require live credentials and activation before production scheduling.</i></sub>
 </div>
 
 | # | Workflow Name | Folder / Trigger | Key Policy & Outbox Guardrail |
@@ -266,9 +266,9 @@ sequenceDiagram
 |---|---|---|
 | [`main`](https://github.com/ChVramaraju/NaviSuRe/tree/main) | Verified Release Branch | Complete integrated platform + flagship documentation & deliverables |
 | [`develop`](https://github.com/ChVramaraju/NaviSuRe/tree/develop) | Integration Branch | Active PR integration target before `main` releases |
-| [`sanjit-frontend-deployment`](https://github.com/ChVramaraju/NaviSuRe/tree/sanjit-frontend-deployment) | **Sanjit** — Frontend & Vercel | `apps/web/`, `packages/*`, `docs/design/` |
+| [`sanjeeth-frontend-deployment`](https://github.com/ChVramaraju/NaviSuRe/tree/sanjeeth-frontend-deployment) | **Sanjeeth** — Frontend & Vercel | `apps/web/`, `packages/*`, `docs/design/` |
 | [`ramaraju-backend`](https://github.com/ChVramaraju/NaviSuRe/tree/ramaraju-backend) | **Ramaraju** — Backend & Engine | `apps/api/`, auth/security, financial engine, rules engine, API tests |
-| [`nikhil-database`](https://github.com/ChVramaraju/NaviSuRe/tree/nikhil-database) | **Nikhil** — Database & RLS | `database/`, `supabase/`, migrations `0001..0014`, seeds, rollbacks, RLS checks |
+| [`nikhil-database`](https://github.com/ChVramaraju/NaviSuRe/tree/nikhil-database) | **Nikhil** — Database & RLS | `database/`, `supabase/`, migrations `0001..0017`, seeds, rollbacks, RLS checks |
 | [`sanju-ml-agents-automation`](https://github.com/ChVramaraju/NaviSuRe/tree/sanju-ml-agents-automation) | **Sanju** — ML, Agents & Automation | `ml/`, `agents/`, `document-intelligence/`, `apps/ml-worker/`, `apps/voice-service/`, `automation/`, `docs/final-deliverables/` |
 
 ---

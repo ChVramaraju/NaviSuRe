@@ -8,7 +8,7 @@ on:
       - develop
       - main
       - ramaraju-backend
-      - sanjit-frontend-deployment
+      - sanjeeth-frontend-deployment
       - nikhil-database
       - sanju-ml-agents-automation
 
