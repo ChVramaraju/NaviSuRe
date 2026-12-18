@@ -295,7 +295,11 @@ export const liveRecommendationRunSchema = z.object({
       uncertaintyNotices: z.array(z.string()),
       tradeOffSummary: z.string().min(1),
       aiPlainLanguageNarrative: z.string().nullable(),
-      aiNarrativeOrigin: z.enum(["live_verified_llm", "paused_ai_consent_revoked"]),
+      aiNarrativeOrigin: z.enum([
+        "live_verified_llm",
+        "deterministic_only",
+        "paused_ai_consent_revoked",
+      ]),
       underwritingNotice: z.literal("Subject to Insurer Medical & Financial Underwriting"),
       factors: z.array(
         z.object({
@@ -331,6 +335,11 @@ export const livePlanQaResponseSchema = z.object({
   status: z.enum(["answered_with_evidence", "unknown_requires_review", "paused_consent_required"]),
   citations: z.array(evidenceMetadataSchema),
   underwritingCaveat: z.string().min(1),
-  dataOrigin: z.literal("live_verified_llm"),
+  dataOrigin: z.enum([
+    "live_verified_llm",
+    "deterministic_grounded_fallback",
+    "synthetic_demo",
+    "paused_consent_required",
+  ]),
   createdAt: z.string().min(1),
 });

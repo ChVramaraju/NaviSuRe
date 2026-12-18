@@ -197,16 +197,21 @@ export function TopBarPopovers({
             <p className="mt-1 text-[11px] text-muted-foreground">
               Email: {effectivePrefs.emailEnabled ? (serviceMode === "live" ? "On" : "On (Mock)") : "Off"} · WhatsApp:{" "}
               {effectivePrefs.whatsappProviderSupported ? "On" : "Off (Compliance Locked)"} · Browser Voice:{" "}
-              {serviceMode === "live" ? "Sarvam/Gemini Ready" : voiceStatus.providerConfigured ? "Connected" : "Preview"}
+              {voiceStatus.providerConfigured ? "Configured" : serviceMode === "live" ? "Unavailable" : "Preview"}
             </p>
             <ul className="mt-3 space-y-2">
-              {(notificationItems.length > 0 ? notificationItems.slice(0, 3) : syntheticActivity.slice(0, 2).map((act) => ({
-                notificationId: act.id,
-                title: act.title,
-                summary: act.summary,
-                read: true,
-                deepLinkHref: "/notifications",
-              }))).map((item) => (
+              {(notificationItems.length > 0
+                ? notificationItems.slice(0, 3)
+                : serviceMode === "live"
+                  ? []
+                  : syntheticActivity.slice(0, 2).map((act) => ({
+                      notificationId: act.id,
+                      title: act.title,
+                      summary: act.summary,
+                      read: true,
+                      deepLinkHref: "/notifications",
+                    }))
+              ).map((item) => (
                 <li
                   key={item.notificationId}
                   className="rounded-xl border border-border bg-surface/90 p-2.5 text-[11px]"

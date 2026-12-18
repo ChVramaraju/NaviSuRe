@@ -136,15 +136,6 @@ export async function persistBrowserLiveSessionTokens(tokens: {
   refreshToken?: string | null;
 }): Promise<void> {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, tokens.accessToken);
-    if (tokens.refreshToken) {
-      window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, tokens.refreshToken);
-    }
-  } catch {
-    // Ignore restricted storage
-  }
-
   const supabase = createSupabaseBrowserClient();
   if (supabase && tokens.accessToken && tokens.refreshToken) {
     try {
@@ -152,9 +143,25 @@ export async function persistBrowserLiveSessionTokens(tokens: {
         access_token: tokens.accessToken,
         refresh_token: tokens.refreshToken,
       });
+      // Avoid duplicating refresh_token in localStorage when Supabase SSR session manages it
+      try {
+        window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+      } catch {
+        // Ignore restricted storage
+      }
+      return;
     } catch {
-      // Token stays cached cleanly for Bearer calls
+      // Fall through to localStorage fallback only if Supabase setSession fails
     }
+  }
+
+  try {
+    window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, tokens.accessToken);
+    if (tokens.refreshToken) {
+      window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, tokens.refreshToken);
+    }
+  } catch {
+    // Ignore restricted storage
   }
 }
 

@@ -33,12 +33,27 @@ export async function proxy(request: NextRequest) {
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const { pathname, search } = request.nextUrl;
   if (!supabaseUrl || !supabaseAnonKey) {
+    if (isProtectedRoute(pathname)) {
+      return new NextResponse(
+        "Authentication service is not configured. Protected routes fail closed.",
+        {
+          status: 503,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+        },
+      );
+    }
     return NextResponse.next();
   }
 
+  // Always overwrite with server-verified pathname so layouts can safely exempt /advisor/onboarding
+  // without trusting any client-supplied header.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-navisure-pathname", pathname);
+
   let response = NextResponse.next({
-    request: { headers: request.headers },
+    request: { headers: requestHeaders },
   });
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
@@ -51,7 +66,7 @@ export async function proxy(request: NextRequest) {
           request.cookies.set(name, value);
         }
         response = NextResponse.next({
-          request: { headers: request.headers },
+          request: { headers: requestHeaders },
         });
         for (const { name, value, options } of cookiesToSet) {
           response.cookies.set(name, value, options);
@@ -65,8 +80,6 @@ export async function proxy(request: NextRequest) {
     error: authError,
   } = await supabase.auth.getUser();
   const effectiveUser = authError ? null : user;
-
-  const { pathname, search } = request.nextUrl;
 
   if (!effectiveUser && pathname === "/" && request.nextUrl.searchParams.get("landing") !== "1") {
     return NextResponse.redirect(new URL("/login", request.url));

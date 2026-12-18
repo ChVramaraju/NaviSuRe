@@ -177,6 +177,13 @@ export interface AdvisorPortalProfile extends AdvisorDirectoryEntry {
   availabilitySummaryNote: string;
 }
 
+export type AdvisorAiDataOrigin =
+  | "simulated_local_preview"
+  | "live_verified_llm"
+  | "deterministic_grounded_fallback"
+  | "guardrail"
+  | "unknown_provider";
+
 export interface AdvisorAiMessage {
   messageId: string;
   role: "user" | "assistant";
@@ -184,7 +191,7 @@ export interface AdvisorAiMessage {
   scopedAppointmentId: string | null;
   createdAt: string;
   inputMode: "text" | "voice";
-  dataOrigin: "simulated_local_preview" | "live_verified_llm";
+  dataOrigin: AdvisorAiDataOrigin;
 }
 
 export interface AdvisorVoiceSessionLog {

@@ -215,6 +215,7 @@ export interface EnrichedRecommendationCandidate {
   aiNarrativeOrigin:
     | "mock_local_preview_template"
     | "live_verified_llm"
+    | "deterministic_only"
     | "paused_ai_consent_revoked";
   underwritingNotice: "Subject to Insurer Medical & Financial Underwriting";
 }
@@ -245,7 +246,12 @@ export interface RecommendationQaTurn {
   status: "answered_with_evidence" | "unknown_requires_review" | "paused_consent_required";
   citations: EvidenceSourceMetadata[];
   underwritingCaveat: string;
-  dataOrigin: "mock_local_preview_template" | "live_verified_llm";
+  dataOrigin:
+    | "mock_local_preview_template"
+    | "live_verified_llm"
+    | "deterministic_grounded_fallback"
+    | "synthetic_demo"
+    | "paused_consent_required";
   createdAt: string;
 }
 

@@ -428,10 +428,16 @@ export const recommendationService = {
                 (p) => p.productId === String(c.product_code ?? ""),
               );
               if (!matchedProd) return null;
+              const backendScore =
+                typeof c.composite_fit_score === "number" && Number.isFinite(c.composite_fit_score)
+                  ? Math.max(0, Math.min(100, c.composite_fit_score))
+                  : typeof c.match_score === "number" && Number.isFinite(c.match_score)
+                    ? Math.max(0, Math.min(100, c.match_score))
+                    : 0;
               return {
                 product: matchedProd,
                 rank: Number(c.rank_position ?? idx + 1),
-                compositeFitScore: Math.max(60, 95 - idx * 5),
+                compositeFitScore: backendScore,
                 suitabilitySummary: String(c.suitability_summary ?? "Passed deterministic rules."),
                 whyRecommended: sanitizeDiscoveryList(
                   Array.isArray(c.why_recommended) ? c.why_recommended.map(String) : [],
@@ -447,7 +453,7 @@ export const recommendationService = {
                 tradeOffSummary: String(c.suitability_summary ?? "Deterministic suitability fit."),
                 aiPlainLanguageNarrative: null,
                 aiNarrativeOrigin: guards.aiAdvisoryGranted
-                  ? "live_verified_llm"
+                  ? "deterministic_only"
                   : "paused_ai_consent_revoked",
                 underwritingNotice: "Subject to Insurer Medical & Financial Underwriting",
                 factors: [],

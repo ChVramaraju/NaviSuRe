@@ -1760,7 +1760,42 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
                 dataOrigin: "live_verified",
               }))
             : state.ingestionJobs,
-        lastActionNotice: "Synchronized live governance queues from FastAPI.",
+        lastActionNotice:
+          [
+            scrubbed,
+            logs,
+            models,
+            jobs,
+            advisorsLive,
+            productsLive,
+            insurersLive,
+            rulesLive,
+            policylensReviewsLive,
+            privacyReqs,
+            platformStatus,
+            outboxLive,
+            platformConfigLive,
+          ].some((v) => v === null)
+            ? "Partially synchronized live governance queues (one or more feeds unavailable)."
+            : "Synchronized live governance queues from FastAPI.",
+        lastError:
+          [
+            scrubbed,
+            logs,
+            models,
+            jobs,
+            advisorsLive,
+            productsLive,
+            insurersLive,
+            rulesLive,
+            policylensReviewsLive,
+            privacyReqs,
+            platformStatus,
+            outboxLive,
+            platformConfigLive,
+          ].every((v) => v === null)
+            ? "Unable to load live governance queues from FastAPI."
+            : null,
       }));
       } catch {
         // Keep non-blocking notice cleanly
@@ -1772,29 +1807,31 @@ export const useAdminPortalStore = create<AdminPortalState>((set, get) => ({
     return _adminHydrateInFlight;
   },
 
-  resetAdminPortalState: () =>
+  resetAdminPortalState: () => {
+    const live = getServiceMode() === "live";
     set({
       personaMode: "platform_admin",
-      advisors: buildInitialAdminAdvisors(),
-      customers: buildInitialScrubbedCustomers(),
-      insurers: buildInitialAdminInsurers(),
-      products: buildInitialAdminProducts(),
-      rules: buildInitialEligibilityRules(),
-      appointments: buildInitialAppointmentOversight(),
-      policyLensReviews: buildInitialPolicyLensReviews(),
-      recommendationAudits: buildInitialRecommendationAudits(),
-      feedbackItems: buildInitialFeedbackItems(),
-      ingestionJobs: buildInitialIngestionJobs(),
-      models: buildInitialModelOpsEntries(),
-      services: buildInitialServiceNodes(),
-      consentTemplates: buildInitialConsentTemplates(),
-      outboxQueue: buildInitialOutboxQueue(),
-      auditLogs: buildInitialAuditLogs(),
-      operators: buildInitialRbacOperators(),
+      advisors: live ? [] : buildInitialAdminAdvisors(),
+      customers: live ? [] : buildInitialScrubbedCustomers(),
+      insurers: live ? [] : buildInitialAdminInsurers(),
+      products: live ? [] : buildInitialAdminProducts(),
+      rules: live ? [] : buildInitialEligibilityRules(),
+      appointments: live ? [] : buildInitialAppointmentOversight(),
+      policyLensReviews: live ? [] : buildInitialPolicyLensReviews(),
+      recommendationAudits: live ? [] : buildInitialRecommendationAudits(),
+      feedbackItems: live ? [] : buildInitialFeedbackItems(),
+      ingestionJobs: live ? [] : buildInitialIngestionJobs(),
+      models: live ? [] : buildInitialModelOpsEntries(),
+      services: live ? [] : buildInitialServiceNodes(),
+      consentTemplates: live ? [] : buildInitialConsentTemplates(),
+      outboxQueue: live ? [] : buildInitialOutboxQueue(),
+      auditLogs: live ? [] : buildInitialAuditLogs(),
+      operators: live ? [] : buildInitialRbacOperators(),
       privacyRequests: [],
       channelReadiness: {},
       platformConfig: { ...INITIAL_PLATFORM_CONFIG },
       lastError: null,
       lastActionNotice: null,
-    }),
+    });
+  },
 }));

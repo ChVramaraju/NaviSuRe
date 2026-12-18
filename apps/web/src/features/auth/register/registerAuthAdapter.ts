@@ -114,7 +114,7 @@ export async function requestRegistrationVerification(
     };
   }
 
-  if (!isSupabaseConfigured() || getServiceMode() === "mock") {
+  if (getServiceMode() === "mock") {
     return {
       ok: true,
       mode: "local_preview",
@@ -122,6 +122,15 @@ export async function requestRegistrationVerification(
       cooldownSeconds: 45,
       message:
         "Local Registration Preview is active (NEXT_PUBLIC_SERVICE_MODE=mock). No verification code was sent and no account was created.",
+    };
+  }
+
+  if (!isSupabaseConfigured()) {
+    return {
+      ok: false,
+      code: "provider_unavailable",
+      message:
+        "Authentication provider is not configured for live mode. Registration cannot proceed until Supabase credentials are set.",
     };
   }
 

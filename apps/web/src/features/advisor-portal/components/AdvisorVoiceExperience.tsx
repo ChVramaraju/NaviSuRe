@@ -91,6 +91,7 @@ export function AdvisorVoiceExperience({ serviceMode }: AdvisorVoiceExperiencePr
           assistantReply: res.assistantReply,
           inputMode: "voice",
           scopedAppointmentId: res.scopedAppointmentId || selectedAppt?.appointmentId || null,
+          providerUsed: res.providerUsed,
         });
         recordVoiceSession({
           transcript: textToRun,

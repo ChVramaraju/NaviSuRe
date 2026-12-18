@@ -144,6 +144,7 @@ interface AdvisorPortalState {
     assistantReply: string;
     inputMode: "text" | "voice";
     scopedAppointmentId: string | null;
+    providerUsed?: string | null;
   }) => void;
   recordVoiceSession: (params: {
     transcript: string;
@@ -177,43 +178,51 @@ function assertAuthorizedAdvisorOrMock(
   }
 }
 
+const isLiveAdvisorInit = getServiceMode() === "live";
+
 export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
   personaMode: "verified_advisor",
   liveSessionRole: null,
   liveAdvisorId: null,
-  activeAdvisorId: VERIFIED_DEMO_ADVISOR_ID,
-  advisorProfilesById: buildInitialAdvisorProfiles(),
-  onboardingDraftsById: buildInitialOnboardingDrafts(),
-  slotsByAdvisor: generateInitialSyntheticSlots(),
-  appointments: buildInitialAdvisorAppointments([], VERIFIED_DEMO_ADVISOR_ID),
-  followUps: [...SYNTHETIC_ADVISOR_FOLLOW_UPS],
-  communications: [...SYNTHETIC_ADVISOR_COMMUNICATIONS],
-  assistanceItems: [...SYNTHETIC_APPLICATION_ASSISTANCE],
-  notifications: [...SYNTHETIC_ADVISOR_NOTIFICATIONS],
-  selectedCustomerBriefApptId: "syn-adv-appt-101",
-  aiMessages: [
-    {
-      messageId: "syn-ai-welcome",
-      role: "assistant",
-      content:
-        "Simulated Advisor AI (Local Preview): Select any consented appointment to review shared protection context, prepare structured consultation questions, and enforce PolicyLens/financial boundaries.",
-      scopedAppointmentId: "syn-adv-appt-101",
-      createdAt: "2026-12-13T09:00:00+05:30",
-      inputMode: "text",
-      dataOrigin: "simulated_local_preview",
-    },
-  ],
-  voiceLogs: [
-    {
-      sessionId: "syn-voice-log-01",
-      transcript: "Prepare non-sales consultation points for Aarav pure term tenure walkthrough.",
-      assistantSummary:
-        "Prepared neutral 25 vs 30 year term comparison talking points grounded strictly in consented brief.",
-      scopedCustomerLabel: "Aarav S. (Synthetic Customer Fixture)",
-      startedAt: "2026-12-13T09:40:00+05:30",
-      mode: "text_fallback_preview",
-    },
-  ],
+  activeAdvisorId: isLiveAdvisorInit ? "" : VERIFIED_DEMO_ADVISOR_ID,
+  advisorProfilesById: isLiveAdvisorInit ? {} : buildInitialAdvisorProfiles(),
+  onboardingDraftsById: isLiveAdvisorInit ? {} : buildInitialOnboardingDrafts(),
+  slotsByAdvisor: isLiveAdvisorInit ? {} : generateInitialSyntheticSlots(),
+  appointments: isLiveAdvisorInit
+    ? []
+    : buildInitialAdvisorAppointments([], VERIFIED_DEMO_ADVISOR_ID),
+  followUps: isLiveAdvisorInit ? [] : [...SYNTHETIC_ADVISOR_FOLLOW_UPS],
+  communications: isLiveAdvisorInit ? [] : [...SYNTHETIC_ADVISOR_COMMUNICATIONS],
+  assistanceItems: isLiveAdvisorInit ? [] : [...SYNTHETIC_APPLICATION_ASSISTANCE],
+  notifications: isLiveAdvisorInit ? [] : [...SYNTHETIC_ADVISOR_NOTIFICATIONS],
+  selectedCustomerBriefApptId: isLiveAdvisorInit ? null : "syn-adv-appt-101",
+  aiMessages: isLiveAdvisorInit
+    ? []
+    : [
+        {
+          messageId: "syn-ai-welcome",
+          role: "assistant",
+          content:
+            "Simulated Advisor AI (Local Preview): Select any consented appointment to review shared protection context, prepare structured consultation questions, and enforce PolicyLens/financial boundaries.",
+          scopedAppointmentId: "syn-adv-appt-101",
+          createdAt: "2026-12-13T09:00:00+05:30",
+          inputMode: "text",
+          dataOrigin: "simulated_local_preview",
+        },
+      ],
+  voiceLogs: isLiveAdvisorInit
+    ? []
+    : [
+        {
+          sessionId: "syn-voice-log-01",
+          transcript: "Prepare non-sales consultation points for Aarav pure term tenure walkthrough.",
+          assistantSummary:
+            "Prepared neutral 25 vs 30 year term comparison talking points grounded strictly in consented brief.",
+          scopedCustomerLabel: "Aarav S. (Synthetic Customer Fixture)",
+          startedAt: "2026-12-13T09:40:00+05:30",
+          mode: "text_fallback_preview",
+        },
+      ],
   simulateNext409Conflict: false,
   lastError: null,
   lastActionNotice: null,
@@ -1121,6 +1130,19 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
 
   appendLiveAdvisorAiTurn: (params) =>
     set((state) => {
+      const rawProv = String(params.providerUsed ?? "").trim().toLowerCase();
+      let resolvedOrigin: AdvisorAiMessage["dataOrigin"] = "unknown_provider";
+      if (rawProv.startsWith("gemini:")) {
+        resolvedOrigin = "live_verified_llm";
+      } else if (rawProv === "guardrail" || rawProv.includes("injection_guard")) {
+        resolvedOrigin = "guardrail";
+      } else if (
+        rawProv.includes("deterministic") ||
+        rawProv.includes("fallback") ||
+        rawProv === "multilingual_language_resolver"
+      ) {
+        resolvedOrigin = "deterministic_grounded_fallback";
+      }
       const userMsg: AdvisorAiMessage = {
         messageId: `live-adv-u-${Date.now()}`,
         role: "user",
@@ -1128,7 +1150,7 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
         scopedAppointmentId: params.scopedAppointmentId,
         createdAt: new Date().toISOString(),
         inputMode: params.inputMode,
-        dataOrigin: "live_verified_llm",
+        dataOrigin: resolvedOrigin,
       };
       const assistantMsg: AdvisorAiMessage = {
         messageId: `live-adv-a-${Date.now() + 1}`,
@@ -1137,7 +1159,7 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
         scopedAppointmentId: params.scopedAppointmentId,
         createdAt: new Date().toISOString(),
         inputMode: params.inputMode,
-        dataOrigin: "live_verified_llm",
+        dataOrigin: resolvedOrigin,
       };
       return {
         aiMessages: [...state.aiMessages, userMsg, assistantMsg],
@@ -1335,6 +1357,12 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
               }))
             : state.notifications;
 
+        const missingFeeds = [
+          meData === null ? "advisor_profile" : null,
+          rows === null ? "appointments" : null,
+          liveNotifs === null ? "notifications" : null,
+        ].filter((v): v is string => v !== null);
+        const allFailed = missingFeeds.length === 3;
         return {
           activeAdvisorId: resolvedAdvId,
           advisorProfilesById: nextProfiles,
@@ -1342,29 +1370,41 @@ export const useAdvisorPortalStore = create<AdvisorPortalState>((set, get) => ({
           appointments: mappedAppointments,
           followUps: mappedFollowUps,
           notifications: mappedNotifs,
-          lastActionNotice: "Synchronized live advisor workspace from FastAPI.",
+          lastError: allFailed
+            ? "Unable to synchronize live advisor workspace from FastAPI (all feeds failed)."
+            : null,
+          lastActionNotice: allFailed
+            ? null
+            : missingFeeds.length > 0
+              ? `Partially synchronized live advisor workspace (unavailable: ${missingFeeds.join(", ")}).`
+              : "Synchronized live advisor workspace from FastAPI.",
         };
       });
     } catch {
-      // Leave current state cleanly
+      set({
+        lastError: "Unable to synchronize live advisor workspace from FastAPI. Showing no synthetic fallback data.",
+        lastActionNotice: null,
+      });
     }
   },
 
-  resetPortalPreviewState: () =>
+  resetPortalPreviewState: () => {
+    const live = getServiceMode() === "live";
     set({
       personaMode: "verified_advisor",
-      activeAdvisorId: VERIFIED_DEMO_ADVISOR_ID,
-      advisorProfilesById: buildInitialAdvisorProfiles(),
-      onboardingDraftsById: buildInitialOnboardingDrafts(),
-      slotsByAdvisor: generateInitialSyntheticSlots(),
-      appointments: buildInitialAdvisorAppointments([], VERIFIED_DEMO_ADVISOR_ID),
-      followUps: [...SYNTHETIC_ADVISOR_FOLLOW_UPS],
-      communications: [...SYNTHETIC_ADVISOR_COMMUNICATIONS],
-      assistanceItems: [...SYNTHETIC_APPLICATION_ASSISTANCE],
-      notifications: [...SYNTHETIC_ADVISOR_NOTIFICATIONS],
-      selectedCustomerBriefApptId: "syn-adv-appt-101",
+      activeAdvisorId: live ? "" : VERIFIED_DEMO_ADVISOR_ID,
+      advisorProfilesById: live ? {} : buildInitialAdvisorProfiles(),
+      onboardingDraftsById: live ? {} : buildInitialOnboardingDrafts(),
+      slotsByAdvisor: live ? {} : generateInitialSyntheticSlots(),
+      appointments: live ? [] : buildInitialAdvisorAppointments([], VERIFIED_DEMO_ADVISOR_ID),
+      followUps: live ? [] : [...SYNTHETIC_ADVISOR_FOLLOW_UPS],
+      communications: live ? [] : [...SYNTHETIC_ADVISOR_COMMUNICATIONS],
+      assistanceItems: live ? [] : [...SYNTHETIC_APPLICATION_ASSISTANCE],
+      notifications: live ? [] : [...SYNTHETIC_ADVISOR_NOTIFICATIONS],
+      selectedCustomerBriefApptId: live ? null : "syn-adv-appt-101",
       simulateNext409Conflict: false,
       lastError: null,
       lastActionNotice: null,
-    }),
+    });
+  },
 }));

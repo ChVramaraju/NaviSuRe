@@ -93,6 +93,7 @@ export function AdvisorAiExperience({ serviceMode }: AdvisorAiExperienceProps = 
           assistantReply: res.assistantReply,
           inputMode: mode,
           scopedAppointmentId: res.scopedAppointmentId || selectedAppt?.appointmentId || null,
+          providerUsed: res.providerUsed,
         });
         if (mode === "text") setPrompt("");
         if (mode === "voice" || voiceSession.autoSpeak) {
