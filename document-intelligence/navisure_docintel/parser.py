@@ -6,6 +6,7 @@ import hashlib
 import io
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Literal
@@ -65,6 +66,27 @@ class ParsedPolicyDocument:
     conflicts_detected: list[str]
     missing_information: list[str]
     used_ocr: bool = False
+    ocr_failed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionChunkMatch:
+    chunk_text: str
+    page_number: int | None
+    section_ref: str | None
+    doc_label: str | None
+    score: float
+    matched_terms: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionRetrievalOutcome:
+    question: str
+    selected_chunks: list[QuestionChunkMatch]
+    best_score: float
+    has_direct_match: bool
+    is_empty_extraction: bool
+    coverage_status: Literal["evidence_found", "no_direct_evidence", "empty_document"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,19 +106,26 @@ def _get_rapid_ocr() -> Any:
     return RapidOCR()
 
 
-def _ocr_pdf_page(fitz_page: Any) -> str:
-    """Render scanned PDF page to PNG bytes and extract text using RapidOCR."""
+def _ocr_pdf_page_with_status(fitz_page: Any) -> tuple[str, str | None]:
+    """Render scanned PDF page to PNG bytes and extract text using RapidOCR with failure status."""
     try:
         pix = fitz_page.get_pixmap(dpi=180)
         png_bytes = pix.tobytes("png")
         ocr = _get_rapid_ocr()
         result, _ = ocr(png_bytes)
         if not result:
-            return ""
+            return "", None
         lines = [str(item[1]).strip() for item in result if len(item) >= 2 and str(item[1]).strip()]
-        return "\n".join(lines).strip()
-    except Exception:  # noqa: BLE001
-        return ""
+        return "\n".join(lines).strip(), None
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning("RapidOCR failed on PDF page: %s", type(exc).__name__)
+        return "", f"{type(exc).__name__}"
+
+
+def _ocr_pdf_page(fitz_page: Any) -> str:
+    """Render scanned PDF page to PNG bytes and extract text using RapidOCR."""
+    text_out, _err = _ocr_pdf_page_with_status(fitz_page)
+    return text_out
 
 
 def _classify_category(text_block: str) -> SectionCategory:
@@ -139,7 +168,7 @@ def _validate_upload_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> 
         )
 
 
-def _chunk_text(text_val: str, max_chars: int = 550) -> list[str]:
+def _chunk_text(text_val: str, max_chars: int = 550, overlap_chars: int = 80) -> list[str]:
     clean = re.sub(r"\s+", " ", text_val).strip()
     if not clean:
         return []
@@ -150,13 +179,27 @@ def _chunk_text(text_val: str, max_chars: int = 550) -> list[str]:
     cur: list[str] = []
     cur_len = 0
     for w in words:
-        if cur and cur_len + len(w) + 1 > max_chars:
+        added_len = len(w) + (1 if cur else 0)
+        if cur and cur_len + added_len > max_chars:
             chunks.append(" ".join(cur))
-            cur = [w]
-            cur_len = len(w)
+            if overlap_chars > 0:
+                overlap_words: list[str] = []
+                overlap_len = 0
+                for prev_w in reversed(cur):
+                    step = len(prev_w) + (1 if overlap_words else 0)
+                    if overlap_len + step > overlap_chars:
+                        break
+                    overlap_words.append(prev_w)
+                    overlap_len += step
+                overlap_words.reverse()
+                cur = [*overlap_words, w]
+                cur_len = sum(len(x) for x in cur) + max(0, len(cur) - 1)
+            else:
+                cur = [w]
+                cur_len = len(w)
         else:
             cur.append(w)
-            cur_len += len(w) + (1 if cur else 0)
+            cur_len += added_len
     if cur:
         chunks.append(" ".join(cur))
     return chunks
@@ -235,6 +278,8 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
     # tuple: (page_no, heading, text, confidence_override, bbox_summary)
     raw_segments: list[tuple[int | None, str, str, float | None, str | None]] = []
     used_ocr = False
+    ocr_failed = False
+    ocr_error_pages: list[str] = []
 
     if mime_type == "application/pdf":
         reader = PdfReader(io.BytesIO(raw_bytes))
@@ -260,12 +305,15 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
                 if len(txt) >= 25:
                     raw_segments.append((p_idx, f"Page {p_idx} Clause Extract", txt, None, bbox_str))
                 else:
-                    ocr_txt = _ocr_pdf_page(fitz_page)
+                    ocr_txt, ocr_err = _ocr_pdf_page_with_status(fitz_page)
                     if ocr_txt:
                         used_ocr = True
                         raw_segments.append(
                             (p_idx, f"Page {p_idx} OCR Extract", ocr_txt, 0.74, f"ocr_p{p_idx}")
                         )
+                    elif ocr_err:
+                        ocr_failed = True
+                        ocr_error_pages.append(f"p.{p_idx} ({ocr_err})")
         finally:
             fitz_doc.close()
     else:
@@ -326,6 +374,10 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
 
     missing_info: list[str] = []
     categories_seen = {s.category for s in sections}
+    if ocr_failed:
+        missing_info.append(
+            f"OCR engine error on scanned page(s) {', '.join(ocr_error_pages[:6])}; verify scan quality or upload selectable-text PDF."
+        )
     if not sections:
         missing_info.append(
             "OCR and PDF parser recovered zero machine-readable clauses — requires manual document verification."
@@ -351,6 +403,7 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
         conflicts_detected=[],
         missing_information=missing_info,
         used_ocr=used_ocr,
+        ocr_failed=ocr_failed,
     )
 
 
@@ -436,4 +489,290 @@ def verify_claim_against_chunks(
         supporting_quotes=quotes,
         page_refs=refs,
         requires_human_review=True,
+    )
+
+
+_QA_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "about",
+        "after",
+        "also",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "can",
+        "clause",
+        "clauses",
+        "cover",
+        "covered",
+        "do",
+        "does",
+        "document",
+        "explain",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "how",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "my",
+        "no",
+        "of",
+        "on",
+        "or",
+        "policy",
+        "policyholder",
+        "please",
+        "provide",
+        "should",
+        "so",
+        "tell",
+        "that",
+        "the",
+        "their",
+        "there",
+        "these",
+        "this",
+        "to",
+        "under",
+        "up",
+        "us",
+        "was",
+        "we",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "would",
+        "you",
+        "your",
+    }
+)
+
+_CONCEPT_SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("free", "freelook", "free-look", "cooling", "cancel", "cancellation", "return", "refund"),
+    ("grace", "renewal", "late", "overdue", "due", "lapse", "unpaid"),
+    ("revival", "revive", "reinstate", "reinstatement", "lapsed"),
+    ("surrender", "paid-up", "paidup", "exit", "discontinue", "terminate", "termination"),
+    ("waiting", "suicide", "months", "12", "exclusion", "excluded", "प्रतीक्षा", "बहिष्कार"),
+    ("death", "nominee", "beneficiary", "sum", "assured", "lump", "benefit", "मृत्यु", "दावा"),
+    ("hospital", "hospitalization", "medical", "illness", "health", "surgery"),
+    ("job", "layoff", "redundancy", "unemployment", "resign", "resignation", "employer", "group", "portable", "portability"),
+    ("rider", "accidental", "critical", "disability", "waiver", "add-on"),
+    ("tax", "gst", "80c", "10d", "deduction", "taxes"),
+    ("maturity", "survival", "bonus", "guaranteed"),
+    ("loan", "borrowing", "pledge"),
+)
+
+_SYNONYM_LOOKUP: dict[str, frozenset[str]] = {}
+for _grp in _CONCEPT_SYNONYM_GROUPS:
+    _grp_set = frozenset(_grp)
+    for _term in _grp:
+        _SYNONYM_LOOKUP[_term] = _SYNONYM_LOOKUP.get(_term, frozenset()) | _grp_set
+
+
+def _normalize_qa_token(tok: str) -> str:
+    if tok.isascii() and len(tok) > 4:
+        for suf in ("ations", "ation", "ments", "ment", "ness", "ing", "ed", "es"):
+            if tok.endswith(suf) and len(tok) - len(suf) >= 3:
+                return tok[: -len(suf)]
+        if tok.endswith("s") and len(tok) > 4 and not tok.endswith("ss"):
+            return tok[:-1]
+    return tok
+
+
+def tokenize_multilingual_query(text_val: str, *, include_synonyms: bool = False) -> set[str]:
+    """Extract Unicode tokens (Latin + Indic scripts + numbers) with optional concept synonyms."""
+    raw_tokens = re.findall(r"[^\W_]{2,}", text_val.lower(), flags=re.UNICODE)
+    base: set[str] = set()
+    for tok in raw_tokens:
+        if tok in _QA_STOPWORDS:
+            continue
+        base.add(tok)
+        norm = _normalize_qa_token(tok)
+        if norm and norm not in _QA_STOPWORDS:
+            base.add(norm)
+    if not include_synonyms:
+        return base
+    expanded = set(base)
+    for tok in list(base):
+        expanded.update(_SYNONYM_LOOKUP.get(tok, ()))
+    return expanded
+
+
+_GENERIC_INSURANCE_TERMS: frozenset[str] = frozenset(
+    {
+        "term",
+        "life",
+        "insurance",
+        "plan",
+        "india",
+        "indian",
+        "payable",
+        "pay",
+        "paid",
+        "amount",
+        "period",
+        "year",
+        "years",
+        "contract",
+        "assured",
+    }
+)
+
+
+def select_relevant_chunks_for_question(
+    question: str,
+    chunks: Sequence[
+        tuple[str, int | None, str | None] | tuple[str, int | None, str | None, str | None]
+    ],
+    *,
+    top_k: int = 6,
+    preserve_input_rank: bool = False,
+) -> QuestionRetrievalOutcome:
+    """Rank extracted document chunks for conversational Q&A (supports paraphrases, tables & Indic scripts)."""
+    if not chunks:
+        return QuestionRetrievalOutcome(
+            question=question,
+            selected_chunks=[],
+            best_score=0.0,
+            has_direct_match=False,
+            is_empty_extraction=True,
+            coverage_status="empty_document",
+        )
+
+    direct_tokens = tokenize_multilingual_query(question, include_synonyms=False)
+    expanded_tokens = tokenize_multilingual_query(question, include_synonyms=True)
+    synonym_only = expanded_tokens - direct_tokens
+    q_clean = re.sub(r"\s+", " ", question.lower()).strip()
+
+    key_phrases = [
+        p
+        for p in (
+            "free look",
+            "free-look",
+            "grace period",
+            "waiting period",
+            "suicide clause",
+            "surrender value",
+            "sum assured",
+            "death benefit",
+            "maturity benefit",
+            "critical illness",
+            "accidental death",
+            "paid up",
+            "paid-up",
+            "active employment",
+            "sponsoring employer",
+            "job loss",
+            "section 80c",
+        )
+        if p in q_clean
+    ]
+
+    scored: list[tuple[float, int, QuestionChunkMatch]] = []
+    any_direct_or_syn_hit = False
+    any_specific_hit = False
+    specific_direct = direct_tokens - _GENERIC_INSURANCE_TERMS
+    specific_syn = synonym_only - _GENERIC_INSURANCE_TERMS
+
+    for idx, ch_tuple in enumerate(chunks):
+        if len(ch_tuple) == 4:
+            chunk_txt, pg, sref, doc_label = ch_tuple
+        else:
+            chunk_txt, pg, sref = ch_tuple
+            doc_label = None
+
+        ch_lower = chunk_txt.lower()
+        ch_tokens = tokenize_multilingual_query(chunk_txt, include_synonyms=False)
+        direct_hits = direct_tokens & ch_tokens
+        syn_hits = synonym_only & ch_tokens
+
+        phrase_bonus = sum(0.45 for p in key_phrases if p in ch_lower)
+        spec_hits = (specific_direct & ch_tokens) | (specific_syn & ch_tokens)
+        direct_ratio = len(direct_hits) / max(1, len(direct_tokens)) if direct_tokens else 0.0
+        syn_ratio = len(syn_hits) / max(1, len(expanded_tokens)) if expanded_tokens else 0.0
+        rank_bonus = (0.18 / (idx + 1.0)) if preserve_input_rank else 0.0
+
+        total_score = (direct_ratio * 1.0) + (syn_ratio * 0.45) + phrase_bonus + rank_bonus
+        matched_list = tuple(sorted(direct_hits | syn_hits))
+        if direct_hits or syn_hits or phrase_bonus > 0:
+            any_direct_or_syn_hit = True
+        if spec_hits or phrase_bonus > 0 or len(direct_hits) >= 2:
+            any_specific_hit = True
+
+        scored.append(
+            (
+                total_score,
+                idx,
+                QuestionChunkMatch(
+                    chunk_text=chunk_txt,
+                    page_number=pg,
+                    section_ref=sref,
+                    doc_label=doc_label,
+                    score=round(total_score, 4),
+                    matched_terms=matched_list,
+                ),
+            )
+        )
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+
+    # In multi-document comparison, ensure fair representation across distinct doc labels
+    distinct_docs = [d for d in dict.fromkeys(m.doc_label for _, _, m in scored) if d is not None]
+    if len(distinct_docs) > 1 and top_k >= len(distinct_docs):
+        per_doc_quota = max(1, top_k // len(distinct_docs))
+        picked: list[QuestionChunkMatch] = []
+        seen_indices: set[int] = set()
+        for d_lbl in distinct_docs:
+            count = 0
+            for _, orig_idx, m in scored:
+                if m.doc_label == d_lbl and orig_idx not in seen_indices:
+                    picked.append(m)
+                    seen_indices.add(orig_idx)
+                    count += 1
+                    if count >= per_doc_quota:
+                        break
+        for _, orig_idx, m in scored:
+            if len(picked) >= top_k:
+                break
+            if orig_idx not in seen_indices:
+                picked.append(m)
+                seen_indices.add(orig_idx)
+        selected = picked[:top_k]
+    else:
+        selected = [m for _, _, m in scored[:top_k]]
+
+    best_score = selected[0].score if selected else 0.0
+    # Prevent multi-word off-topic questions from matching solely via 1 generic umbrella word ("term", "india", etc.)
+    if len(direct_tokens) >= 2 and specific_direct:
+        has_direct = any_specific_hit
+    else:
+        has_direct = any_direct_or_syn_hit
+    if not direct_tokens and chunks:
+        # E.g. pure non-Latin / very short query where vector ranking selected top semantic chunks
+        has_direct = preserve_input_rank
+
+    return QuestionRetrievalOutcome(
+        question=question,
+        selected_chunks=selected,
+        best_score=best_score,
+        has_direct_match=has_direct,
+        is_empty_extraction=False,
+        coverage_status="evidence_found" if has_direct else "no_direct_evidence",
     )

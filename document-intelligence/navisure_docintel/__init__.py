@@ -9,8 +9,12 @@ from navisure_docintel.parser import (
     ExtractedChunk,
     ExtractedSection,
     ParsedPolicyDocument,
+    QuestionChunkMatch,
+    QuestionRetrievalOutcome,
     extract_pdf_layout_words_boxes,
     parse_policy_bytes,
+    select_relevant_chunks_for_question,
+    tokenize_multilingual_query,
     verify_claim_against_chunks,
 )
 
@@ -23,7 +27,11 @@ __all__ = [
     "ExtractedChunk",
     "ExtractedSection",
     "ParsedPolicyDocument",
+    "QuestionChunkMatch",
+    "QuestionRetrievalOutcome",
     "extract_pdf_layout_words_boxes",
     "parse_policy_bytes",
+    "select_relevant_chunks_for_question",
+    "tokenize_multilingual_query",
     "verify_claim_against_chunks",
 ]

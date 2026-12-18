@@ -22,6 +22,8 @@ class AdvisorGraphState(TypedDict, total=False):
     scope: Literal["customer_advisor", "policylens"]
     policy_document_id: str | None
     policy_chunks: list[tuple[str, int | None, str | None]]
+    retrieval_method: str
+    doc_extraction_status: str | None
     financial_summary: str | None
     eligible_products_summary: list[str] | None
     conversation_history: list[tuple[str, str]]
@@ -84,11 +86,15 @@ def _specialist_node(state: AdvisorGraphState) -> AdvisorGraphState:
     out = run_specialist_tool(
         specialist=specialist,
         user_message=state.get("user_message", ""),
+        scope=state.get("scope", "customer_advisor"),
         policy_chunks=state.get("policy_chunks"),
         financial_summary=state.get("financial_summary"),
         eligible_products_summary=state.get("eligible_products_summary"),
+        retrieval_method=str(state.get("retrieval_method") or "none"),
+        doc_extraction_status=state.get("doc_extraction_status"),
     )
     return {
+        "selected_specialist": out.specialist,
         "tool_name": out.tool_name,
         "grounded_facts": out.grounded_facts,
         "safety_warnings": out.safety_warnings,

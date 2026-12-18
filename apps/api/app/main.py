@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1 import (
     advisors_bookings,
@@ -83,6 +84,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ai_advisor.router, prefix=api_prefix)
     app.include_router(ai_voice.router, prefix=api_prefix)
     app.include_router(frontend_bridge.router, prefix=api_prefix)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def db_error_handler(_request: Request, _exc: SQLAlchemyError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Database service is temporarily unavailable."},
+        )
+
+    @app.exception_handler(ConnectionError)
+    @app.exception_handler(TimeoutError)
+    async def network_os_error_handler(_request: Request, _exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Database or upstream service connection unavailable."},
+        )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
