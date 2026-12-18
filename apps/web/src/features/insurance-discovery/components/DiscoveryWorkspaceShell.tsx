@@ -262,6 +262,7 @@ export function DiscoveryWorkspaceShell({
                 <li key={item.href}>
                   <Link
                     href={item.href}
+                    prefetch={false}
                     data-testid={item.testId}
                     aria-current={isCurrent ? "page" : undefined}
                     title={itemLabel}

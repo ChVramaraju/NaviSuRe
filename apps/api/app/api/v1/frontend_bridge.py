@@ -911,8 +911,16 @@ async def recommendation_plan_qa(
                 text(
                     """
                     SELECT p.product_code, p.product_name, ins.display_name AS insurer_name,
-                           pv.source_url, pv.product_version, pv.checksum,
-                           pv.key_benefits, pv.key_exclusions
+                           pv.id AS pv_id, pv.source_url, pv.product_version, pv.checksum,
+                           pv.uin, pv.product_type, pv.min_entry_age, pv.max_entry_age,
+                           pv.min_sum_assured_inr, pv.max_sum_assured_inr,
+                           pv.min_tenure_years, pv.max_tenure_years,
+                           pv.indicative_annual_premium_inr,
+                           pv.death_benefit_summary, pv.maturity_benefit_summary, pv.survival_benefit_summary,
+                           pv.conditions_summary, pv.surrender_provisions, pv.loan_provisions,
+                           pv.grace_period_summary, pv.revival_conditions, pv.tax_information,
+                           pv.rider_eligibility_summary, pv.premium_notes,
+                           pv.key_benefits, pv.key_exclusions, pv.limitations
                     FROM public.insurance_products p
                     JOIN public.insurers ins ON ins.id = p.insurer_id
                     JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
@@ -926,18 +934,119 @@ async def recommendation_plan_qa(
         .mappings()
         .first()
     )
-    clean_benefits = _sanitize_list(prod["key_benefits"] or []) if prod else []
-    clean_exclusions = _sanitize_list(prod["key_exclusions"] or []) if prod else []
-    summary_lines = (
-        [
-            (
-                f"{prod['product_name']} ({prod['insurer_name']}) benefits: {', '.join(clean_benefits)}. "
-                f"Exclusions: {', '.join(clean_exclusions)}."
+    latest_calc = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT net_required_cover_inr, protection_gap_inr, engine_version
+                    FROM public.financial_calculation_runs
+                    ORDER BY created_at DESC LIMIT 1
+                    """
+                )
             )
-        ]
-        if prod
+        )
+        .mappings()
+        .first()
+    )
+    fin_summary = (
+        f"Customer F3 run ({latest_calc['engine_version']}): net_required_cover={latest_calc['net_required_cover_inr']} INR, protection_gap={latest_calc['protection_gap_inr']} INR."
+        if latest_calc
         else None
     )
+
+    clean_benefits = _sanitize_list(prod["key_benefits"] or []) if prod else []
+    clean_exclusions = _sanitize_list(prod["key_exclusions"] or []) if prod else []
+    clean_limits = _sanitize_list(prod["limitations"] or []) if prod else []
+
+    summary_lines: list[str] | None = None
+    if prod:
+        pname = f"{prod['product_name']} ({prod['insurer_name']})"
+        summary_lines = [
+            f"{pname} eligibility & term parameters: Entry age {prod['min_entry_age']}–{prod['max_entry_age']} yrs, "
+            f"Sum Assured INR {prod['min_sum_assured_inr']}–{prod['max_sum_assured_inr']}, "
+            f"Policy Term {prod['min_tenure_years']}–{prod['max_tenure_years']} yrs"
+            + (f", UIN {prod['uin']}." if prod.get("uin") else "."),
+        ]
+        if clean_benefits or prod.get("death_benefit_summary"):
+            summary_lines.append(
+                f"{pname} death & key benefits: "
+                + (_sanitize_str(prod.get("death_benefit_summary")) or "")
+                + (" " + "; ".join(clean_benefits) if clean_benefits else "")
+            )
+        if clean_exclusions:
+            summary_lines.append(
+                f"{pname} key exclusions & suicide/waiting rules: {'; '.join(clean_exclusions)}."
+            )
+        if prod.get("surrender_provisions") or prod.get("loan_provisions"):
+            summary_lines.append(
+                f"{pname} surrender & loan rules: "
+                + (_sanitize_str(prod.get("surrender_provisions")) or "See brochure.")
+                + (f" Loan: {_sanitize_str(prod.get('loan_provisions'))}" if prod.get("loan_provisions") else "")
+            )
+        if prod.get("grace_period_summary") or prod.get("revival_conditions") or prod.get("conditions_summary"):
+            summary_lines.append(
+                f"{pname} grace period, revival & free-look/conditions: "
+                + " ".join(
+                    p
+                    for p in (
+                        _sanitize_str(prod.get("grace_period_summary")),
+                        _sanitize_str(prod.get("revival_conditions")),
+                        _sanitize_str(prod.get("conditions_summary")),
+                    )
+                    if p
+                )
+            )
+        if prod.get("rider_eligibility_summary") or prod.get("tax_information"):
+            summary_lines.append(
+                f"{pname} riders & tax provisions: "
+                + " ".join(
+                    p
+                    for p in (
+                        _sanitize_str(prod.get("rider_eligibility_summary")),
+                        _sanitize_str(prod.get("tax_information")),
+                    )
+                    if p
+                )
+            )
+        if clean_limits or prod.get("indicative_annual_premium_inr") is None:
+            prem_note = (
+                "Indicative annual premium is unverified (verified insurer quote required)."
+                if prod.get("indicative_annual_premium_inr") is None
+                else f"Indicative annual premium INR {prod['indicative_annual_premium_inr']}."
+            )
+            summary_lines.append(
+                f"{pname} unverified disclosures & limitations (CSR / Solvency / Quote): {prem_note} "
+                + ("; ".join(clean_limits) if clean_limits else "")
+            )
+
+        ev_rows = (
+            (
+                await db.execute(
+                    text(
+                        """
+                        SELECT field_key, extracted_value_text, supporting_text, page_number, section_ref
+                        FROM public.product_extraction_evidence
+                        WHERE product_version_id = CAST(:pvid AS uuid)
+                          AND verification_status = 'verified'
+                        ORDER BY page_number ASC NULLS LAST
+                        LIMIT 8
+                        """
+                    ),
+                    {"pvid": str(prod["pv_id"])},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        for ev in ev_rows:
+            if ev.get("supporting_text"):
+                summary_lines.append(
+                    f"{pname} verified evidence ({ev['field_key']}, "
+                    f"{ev.get('section_ref') or 'brochure'}, p.{ev.get('page_number') or '?'}): "
+                    f"{_sanitize_str(ev['supporting_text'])}"
+                )
+
     from agents.supervisor import advisor_supervisor_graph
 
     res = advisor_supervisor_graph.invoke(
@@ -945,6 +1054,7 @@ async def recommendation_plan_qa(
             "user_message": question,
             "locale": "en",
             "scope": "customer_advisor",
+            "financial_summary": fin_summary,
             "eligible_products_summary": summary_lines,
             "gemini_api_key": settings.gemini_api_key,
             "gemini_model": settings.gemini_model,
@@ -970,7 +1080,11 @@ async def recommendation_plan_qa(
         "productId": product_id,
         "question": question,
         "answer": res["assistant_reply"],
-        "status": "answered_with_evidence" if citations else "unknown_requires_review",
+        "status": (
+            "unknown_requires_review"
+            if (not citations or bool(res.get("requires_human_review")))
+            else "answered_with_evidence"
+        ),
         "citations": citations,
         "underwritingCaveat": "Subject to Insurer Medical & Financial Underwriting",
         "dataOrigin": "live_verified_llm",
@@ -1118,7 +1232,7 @@ async def policylens_frontend_upload(
                     "spath": storage_path,
                     "cksum": parsed.checksum,
                     "pver": parsed.parser_version,
-                    "ext_status": "completed" if parsed.sections else "requires_review",
+                    "ext_status": "completed" if (parsed.sections and not parsed.ocr_failed) else "requires_review",
                     "conflicts": parsed.conflicts_detected,
                     "missing": parsed.missing_information,
                 },
@@ -1251,6 +1365,7 @@ async def policylens_frontend_upload(
         "jobId": f"job-{doc_code}",
         "analysisId": doc_id,
         "extractionStatus": doc_row["extraction_status"],
+        "ocrFailed": parsed.ocr_failed,
         "layoutQaUsed": bool(layout_qa_res),
         "flanT5Summarized": bool(ml_summaries),
         "dataOrigin": "live_verified",
@@ -1267,16 +1382,119 @@ async def list_policylens_analyses(
         (
             await db.execute(
                 text(
-                    "SELECT id FROM public.policy_documents ORDER BY created_at DESC LIMIT 30"
+                    """
+                    SELECT id, file_name, extraction_status::text AS extraction_status,
+                           publisher, source_url, document_version, retrieval_timestamp,
+                           checksum, parser_version, conflicts_detected, missing_information
+                    FROM public.policy_documents
+                    ORDER BY created_at DESC
+                    LIMIT 30
+                    """
                 )
             )
         )
         .mappings()
         .all()
     )
+    if not docs:
+        return []
+
+    doc_ids = [str(d["id"]) for d in docs]
+    sec_rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT document_id::text AS document_id, section_name, category,
+                           verbatim_wording, plain_language_summary, page_number,
+                           section_ref, parser_version, extraction_confidence, review_status
+                    FROM public.policy_document_sections
+                    WHERE document_id::text = ANY(:dids)
+                    ORDER BY section_index
+                    """
+                ),
+                {"dids": doc_ids},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    claim_rows = (
+        (
+            await db.execute(
+                text(
+                    """
+                    SELECT document_id::text AS document_id, id, claim_text,
+                           verdict::text AS verdict, verbatim_policy_excerpt,
+                           ai_explanation, requires_human_review
+                    FROM public.policy_claim_verifications
+                    WHERE document_id::text = ANY(:dids)
+                    ORDER BY created_at DESC
+                    """
+                ),
+                {"dids": doc_ids},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    secs_by_doc: dict[str, list[Any]] = {}
+    for s in sec_rows:
+        secs_by_doc.setdefault(str(s["document_id"]), []).append(s)
+    claims_by_doc: dict[str, list[Any]] = {}
+    for c in claim_rows:
+        claims_by_doc.setdefault(str(c["document_id"]), []).append(c)
+
     items: list[dict[str, object]] = []
-    for d in docs:
-        items.append(await get_policylens_analysis(str(d["id"]), principal, db))
+    for doc in docs:
+        did = str(doc["id"])
+        items.append(
+            {
+                "analysisId": did,
+                "fileName": doc["file_name"],
+                "extractionStatus": doc["extraction_status"],
+                "sections": [
+                    {
+                        "sectionName": s["section_name"],
+                        "category": s["category"],
+                        "verbatimWording": s["verbatim_wording"],
+                        "plainLanguageSummary": s["plain_language_summary"],
+                        "citation": {
+                            "publisher": doc["publisher"],
+                            "sourceUrl": doc["source_url"],
+                            "documentTitle": doc["file_name"],
+                            "productVersion": doc["document_version"],
+                            "retrievalTimestamp": doc["retrieval_timestamp"].isoformat(),
+                            "checksum": doc["checksum"],
+                            "pageNumber": s["page_number"],
+                            "sectionRef": s["section_ref"],
+                            "parserOrOcrVersion": s["parser_version"],
+                            "extractionConfidence": float(s["extraction_confidence"])
+                            if s["extraction_confidence"] is not None
+                            else None,
+                            "reviewStatus": "verified"
+                            if s["review_status"] == "verified"
+                            else "requires_human_review",
+                        },
+                    }
+                    for s in secs_by_doc.get(did, [])
+                ],
+                "conflictsDetected": list(doc["conflicts_detected"]),
+                "missingInformation": list(doc["missing_information"]),
+                "claims": [
+                    {
+                        "claimId": str(c["id"]),
+                        "claimText": c["claim_text"],
+                        "verdict": c["verdict"],
+                        "verbatimPolicyExcerpt": c["verbatim_policy_excerpt"],
+                        "aiExplanation": c["ai_explanation"],
+                        "requiresHumanReview": bool(c["requires_human_review"]),
+                    }
+                    for c in claims_by_doc.get(did, [])
+                ],
+                "dataOrigin": "live_verified",
+            }
+        )
     return items
 
 

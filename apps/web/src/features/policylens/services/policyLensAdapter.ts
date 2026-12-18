@@ -435,7 +435,11 @@ export const policyLensService = {
             method: "POST",
             body: JSON.stringify(metadataCheck.data),
           };
-      const payload = await apiFetchJson<unknown>({ baseUrl }, "/api/v1/policylens/upload", fetchInit);
+      const payload = await apiFetchJson<unknown>(
+        { baseUrl, timeoutMs: 60_000 },
+        "/api/v1/policylens/upload",
+        fetchInit,
+      );
       const parsed = livePolicyUploadResponseSchema.safeParse(payload);
       if (!parsed.success) {
         return {
@@ -524,7 +528,7 @@ export const policyLensService = {
 
     try {
       const payload = await apiFetchJson<unknown>(
-        { baseUrl },
+        { baseUrl, timeoutMs: 60_000 },
         `/api/v1/policylens/analyses/${encodeURIComponent(params.analysis.analysisId)}/verify-claim`,
         {
           method: "POST",

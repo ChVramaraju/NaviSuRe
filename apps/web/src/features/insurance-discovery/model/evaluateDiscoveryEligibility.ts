@@ -983,7 +983,10 @@ export function buildMockRecommendationQaTurn(params: {
     qLower.includes("hospital") ||
     qLower.includes("medical bill") ||
     qLower.includes("job loss") ||
-    qLower.includes("layoff")
+    qLower.includes("lose my job") ||
+    qLower.includes("lose job") ||
+    qLower.includes("layoff") ||
+    qLower.includes("unemploy")
   ) {
     return {
       turnId: baseId,
@@ -998,12 +1001,17 @@ export function buildMockRecommendationQaTurn(params: {
     };
   }
 
-  if (qLower.includes("exclusion") || qLower.includes("suicide") || qLower.includes("waiting")) {
+  if (
+    qLower.includes("rider") ||
+    qLower.includes("accidental") ||
+    qLower.includes("critical illness") ||
+    qLower.includes("waiver")
+  ) {
     return {
       turnId: baseId,
       productId: product.productId,
       question,
-      answer: `Documented waiting & exclusions: ${product.overlay.waitingPeriodSummary} Key notes: ${product.overlay.exclusionsToNote.join("; ")}.`,
+      answer: `Documented rider options for ${product.productName}: ${product.overlay.riderOptionsSummary}. Availability remains ${STANDARD_UNDERWRITING_CAVEAT}`,
       status: "answered_with_evidence",
       citations: [product.evidence],
       underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
@@ -1012,15 +1020,35 @@ export function buildMockRecommendationQaTurn(params: {
     };
   }
 
-  if (qLower.includes("surrender") || qLower.includes("refund") || qLower.includes("maturity")) {
+  if (qLower.includes("exclusion") || qLower.includes("suicide") || qLower.includes("waiting")) {
+    return {
+      turnId: baseId,
+      productId: product.productId,
+      question,
+      answer: `Documented waiting & exclusions for ${product.productName}: ${product.overlay.waitingPeriodSummary} Key notes: ${product.overlay.exclusionsToNote.join("; ")}.`,
+      status: "answered_with_evidence",
+      citations: [product.evidence],
+      underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
+      dataOrigin: "mock_local_preview_template",
+      createdAt,
+    };
+  }
+
+  if (
+    qLower.includes("surrender") ||
+    qLower.includes("refund") ||
+    qLower.includes("maturity") ||
+    qLower.includes("paid-up") ||
+    qLower.includes("paid up")
+  ) {
     const hasNote = product.overlay.surrenderOrPaidUpNote !== null;
     return {
       turnId: baseId,
       productId: product.productId,
       question,
       answer: hasNote
-        ? `Documented surrender / paid-up rule: ${product.overlay.surrenderOrPaidUpNote}`
-        : "Unknown / Requires Human Review — surrender or paid-up rules are not verified in the synthetic registry for this plan.",
+        ? `Documented surrender / paid-up rule for ${product.productName}: ${product.overlay.surrenderOrPaidUpNote}`
+        : `Unknown / Requires Human Review — surrender or paid-up rules for ${product.productName} are not verified in the synthetic registry.`,
       status: hasNote ? "answered_with_evidence" : "unknown_requires_review",
       citations: [product.evidence],
       underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
@@ -1036,7 +1064,7 @@ export function buildMockRecommendationQaTurn(params: {
         productId: product.productId,
         question,
         answer:
-          "Unknown / Requires Human Review — the claim settlement ratio for this synthetic plan is not populated in the mock registry. Verify latest IRDAI disclosures.",
+          `Unknown / Requires Human Review — the claim settlement ratio for ${product.productName} is not populated in the mock registry. Verify latest IRDAI disclosures.`,
         status: "unknown_requires_review",
         citations: [product.evidence],
         underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
@@ -1048,7 +1076,7 @@ export function buildMockRecommendationQaTurn(params: {
       turnId: baseId,
       productId: product.productId,
       question,
-      answer: `Synthetic claim settlement reference: ${product.overlay.claimSettlementRatioPercent}%${product.overlay.solvencyRatioNote ? `; Solvency note: ${product.overlay.solvencyRatioNote}` : " (solvency ratio unverified)"}.`,
+      answer: `Synthetic claim settlement reference for ${product.productName}: ${product.overlay.claimSettlementRatioPercent}%${product.overlay.solvencyRatioNote ? `; Solvency note: ${product.overlay.solvencyRatioNote}` : " (solvency ratio unverified)"}.`,
       status: "answered_with_evidence",
       citations: [product.evidence],
       underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
@@ -1057,12 +1085,71 @@ export function buildMockRecommendationQaTurn(params: {
     };
   }
 
-  if (qLower.includes("age") || qLower.includes("tenure") || qLower.includes("cover")) {
+  if (qLower.includes("premium") || qLower.includes("cost") || qLower.includes("price")) {
+    const prem = product.overlay.indicativeAnnualPremiumInr;
+    if (prem === null) {
+      return {
+        turnId: baseId,
+        productId: product.productId,
+        question,
+        answer:
+          `Unknown / Requires Human Review — indicative annual premium for ${product.productName} is marked unverified in the synthetic registry.`,
+        status: "unknown_requires_review",
+        citations: [product.evidence],
+        underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
+        dataOrigin: "mock_local_preview_template",
+        createdAt,
+      };
+    }
     return {
       turnId: baseId,
       productId: product.productId,
       question,
-      answer: `Documented eligibility parameters: Entry age ${product.minEntryAge}–${product.maxEntryAge} yrs, Sum Assured ${formatInrCompact(product.minSumAssuredInr)}–${formatInrCompact(product.maxSumAssuredInr)}, Policy Term ${product.minTenureYears}–${product.maxTenureYears} yrs.`,
+      answer: `Indicative annual premium reference for ${product.productName}: ${formatInrCompact(prem)}/yr (synthetic demo tier, NOT a live underwriting quote). Assumptions: ${product.overlay.ruleAssumptions[0] ?? "Standard non-smoker term benchmark"}.`,
+      status: "answered_with_evidence",
+      citations: [product.evidence],
+      underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
+      dataOrigin: "mock_local_preview_template",
+      createdAt,
+    };
+  }
+
+  if (
+    qLower.includes("why") ||
+    qLower.includes("fit") ||
+    qLower.includes("recommend") ||
+    qLower.includes("suit")
+  ) {
+    return {
+      turnId: baseId,
+      productId: product.productId,
+      question,
+      answer: `${product.productName} (${product.category.replace(/_/g, " ")}) — ${product.overlay.suitabilityTagline}. Fit rationale: ${product.overlay.recommendedCustomerFitNote}`,
+      status: "answered_with_evidence",
+      citations: [product.evidence],
+      underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
+      dataOrigin: "mock_local_preview_template",
+      createdAt,
+    };
+  }
+
+  if (
+    qLower.includes("entry age") ||
+    qLower.includes("age limit") ||
+    qLower.includes("tenure") ||
+    qLower.includes("policy term") ||
+    qLower.includes("cover range") ||
+    qLower.includes("coverage limit") ||
+    qLower.includes("max cover") ||
+    qLower.includes("min cover") ||
+    qLower.includes("sum assured") ||
+    qLower.includes("death benefit")
+  ) {
+    return {
+      turnId: baseId,
+      productId: product.productId,
+      question,
+      answer: `Documented eligibility parameters for ${product.productName}: Entry age ${product.minEntryAge}–${product.maxEntryAge} yrs, Sum Assured ${formatInrCompact(product.minSumAssuredInr)}–${formatInrCompact(product.maxSumAssuredInr)}, Policy Term ${product.minTenureYears}–${product.maxTenureYears} yrs.`,
       status: "answered_with_evidence",
       citations: [product.evidence],
       underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,
@@ -1076,7 +1163,7 @@ export function buildMockRecommendationQaTurn(params: {
     productId: product.productId,
     question,
     answer:
-      "Unknown / Requires Human Review — the question goes beyond the verified synthetic policy clauses for this plan. Escalate to an advisor or inspect the full policy wording.",
+      `Unknown / Requires Human Review — the question about ${product.productName} goes beyond the verified synthetic policy clauses for this plan. Escalate to an advisor or inspect the full policy wording.`,
     status: "unknown_requires_review",
     citations: [product.evidence],
     underwritingCaveat: STANDARD_UNDERWRITING_CAVEAT,

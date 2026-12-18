@@ -260,7 +260,11 @@ async def test_stage2_and_stage3_evidence_governance_and_admin_rbac(
         )
         assert ai_pl_res.status_code == 200, ai_pl_res.text
         assert ai_pl_res.json()["retrieved_chunk_count"] >= 1
-        assert ai_pl_res.json()["retrieval_method"] in ("pgvector_cosine", "chunk_order_fallback")
+        assert ai_pl_res.json()["retrieval_method"] in (
+            "pgvector_cosine",
+            "lexical_full_doc_fallback",
+            "hybrid_pgvector_and_lexical",
+        )
 
         # Isolate shared session test fixture state for subsequent integration tests
         cleanup_res = psql_exec(

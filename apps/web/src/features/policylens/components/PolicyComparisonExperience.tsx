@@ -9,6 +9,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ConversationalAssistantPanel } from "@/features/ai-assistant/components/ConversationalAssistantPanel";
 import { generatePolicyLensAiReply } from "@/features/ai-assistant/services/policyLensAiEngine";
 import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
+import { useAiAssistantStore } from "@/features/ai-assistant/store/useAiAssistantStore";
 import { DiscoveryHeroBanner } from "@/features/insurance-discovery/components/DiscoveryHeroBanner";
 import { useHydratedDiscoveryContext } from "@/features/insurance-discovery/hooks/useHydratedDiscoveryContext";
 import { getLiveApiBaseUrl } from "@/services/live-adapter";
@@ -98,6 +99,18 @@ export function PolicyComparisonExperience({
   const rightDoc = analyses.find((a) => a.analysisId === effectiveRightId) ?? null;
 
   const liveConvIdRef = useRef<string | null>(null);
+  const setActivePolicyLensDocId = useAiAssistantStore((s) => s.setActivePolicyLensDocId);
+  const compareThreadKey =
+    effectiveLeftId && effectiveRightId
+      ? `compare:${effectiveLeftId}:${effectiveRightId}`
+      : effectiveLeftId
+        ? `compare:${effectiveLeftId}`
+        : null;
+
+  useEffect(() => {
+    liveConvIdRef.current = null;
+    setActivePolicyLensDocId(compareThreadKey);
+  }, [compareThreadKey, setActivePolicyLensDocId]);
 
   const handleCompareAiTurn = async (
     question: string,
@@ -320,6 +333,7 @@ export function PolicyComparisonExperience({
           </div>
 
           <ConversationalAssistantPanel
+            key={compareThreadKey ?? "compare-empty"}
             persona="policylens_ai"
             title="Ask PolicyLens AI About These Document Differences"
             subtitle="Inspect wording differences, portability limitations, cancellation/GST terms, and missing disclosures across these two selected documents."

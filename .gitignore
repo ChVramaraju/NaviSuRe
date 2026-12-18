@@ -44,3 +44,5 @@ models/cache/
 *.pth
 *.onnx
 *.safetensors
+
+*.egg-info/

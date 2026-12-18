@@ -197,23 +197,26 @@ async def test_zerogpu_quota_exhaustion_and_cold_start_retry() -> None:
         kwargs.pop("trust_env", None)
         return real_async_client(**kwargs)  # type: ignore[arg-type]
 
-    with patch("app.services.ml_worker_client.httpx.AsyncClient", side_effect=_patched_client):
-        # 1. Cold-start 503 retries once and succeeds (uses 8s of 12s)
-        nli_ok = await verify_claim_nli_via_worker("http://ml-worker:58002", "Premise text here.", "Claim text here.")
-        assert nli_ok is not None and calls["nli"] == 2
+    try:
+        with patch("app.services.ml_worker_client.httpx.AsyncClient", side_effect=_patched_client):
+            # 1. Cold-start 503 retries once and succeeds (uses 8s of 12s)
+            nli_ok = await verify_claim_nli_via_worker("http://ml-worker:58002", "Premise text here.", "Claim text here.")
+            assert nli_ok is not None and calls["nli"] == 2
 
-        # 2. Second GPU call needs 10s, only 4s left -> blocked cleanly with None (no fake inference!)
-        flan_blocked = await summarize_clause_via_worker("http://ml-worker:58002", "Long synthetic clause for summary test.")
-        assert flan_blocked is None
+            # 2. Second GPU call needs 10s, only 4s left -> blocked cleanly with None (no fake inference!)
+            flan_blocked = await summarize_clause_via_worker("http://ml-worker:58002", "Long synthetic clause for summary test.")
+            assert flan_blocked is None
 
-        # 3. CPU-resident MiniLM (`0s` GPU cost) STILL works even after ZeroGPU quota exhausted!
-        cpu_emb = await embed_texts_via_worker("http://ml-worker:58002", ["CPU model unaffected by GPU quota"])
-        assert cpu_emb is not None and cpu_emb["dimension"] == 384
+            # 3. CPU-resident MiniLM (`0s` GPU cost) STILL works even after ZeroGPU quota exhausted!
+            cpu_emb = await embed_texts_via_worker("http://ml-worker:58002", ["CPU model unaffected by GPU quota"])
+            assert cpu_emb is not None and cpu_emb["dimension"] == 384
 
-    snap = get_ml_runtime_snapshot()
-    assert snap["zerogpu_quota"]["exhausted"] is True
-    assert snap["models"]["google/flan-t5-base"]["status"] == "quota_exhausted"
-    assert snap["models"]["sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"]["status"] == "healthy"
+        snap = get_ml_runtime_snapshot()
+        assert snap["zerogpu_quota"]["exhausted"] is True
+        assert snap["models"]["google/flan-t5-base"]["status"] == "quota_exhausted"
+        assert snap["models"]["sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"]["status"] == "healthy"
+    finally:
+        reset_ml_runtime_ledger_for_tests(300.0)
 
 
 async def test_admin_models_and_monitoring_expose_nine_states_without_localhost_leak(

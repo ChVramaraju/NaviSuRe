@@ -15,13 +15,18 @@ from agents.supervisor import advisor_supervisor_graph
 from app.core.config import Settings, get_settings
 from app.core.deps import get_current_principal, get_rls_session, require_roles
 from app.core.security import AuthenticatedPrincipal
-from app.services.ml_worker_client import classify_intent_via_worker, embed_texts_via_worker
+from app.services.ml_worker_client import (
+    classify_intent_via_worker,
+    embed_texts_via_worker,
+    rerank_passages_via_worker,
+)
 from app.services.multilingual_voice_intel import (
     extract_onboarding_turn_structured,
     get_localized_message,
     resolve_conversation_language,
     synthesize_isolated_advisor_reply,
 )
+from navisure_docintel import select_relevant_chunks_for_question
 
 router = APIRouter(prefix="/ai", tags=["ai-advisor"])
 
@@ -95,7 +100,11 @@ async def advisor_conversation_turn(
         existing_conv = (
             await db.execute(
                 text(
-                    "SELECT id, locale::text AS locale FROM public.ai_conversations WHERE id = CAST(:cid AS uuid)"
+                    """
+                    SELECT id, persona, policy_document_id::text AS policy_document_id, locale::text AS locale
+                    FROM public.ai_conversations
+                    WHERE id = CAST(:cid AS uuid)
+                    """
                 ),
                 {"cid": conv_id},
             )
@@ -104,6 +113,21 @@ async def advisor_conversation_turn(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Conversation not found or not accessible.",
+            )
+        if payload.scope == "policylens":
+            if (
+                existing_conv.get("persona") != "policylens_ai"
+                or str(existing_conv.get("policy_document_id") or "")
+                != str(payload.policy_document_id or "")
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Conversation does not belong to the active PolicyLens document.",
+                )
+        elif existing_conv.get("policy_document_id") is not None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="PolicyLens conversation cannot be reused in customer advisor scope.",
             )
         prev_conv_locale = str(existing_conv["locale"]) if existing_conv.get("locale") else None
 
@@ -121,6 +145,7 @@ async def advisor_conversation_turn(
 
     policy_chunks: list[tuple[str, int | None, str | None]] = []
     retrieval_method = "none"
+    primary_extraction_status: str | None = None
     if payload.scope == "policylens":
         if not payload.policy_document_id:
             raise HTTPException(
@@ -143,11 +168,15 @@ async def advisor_conversation_turn(
         doc_ids_to_check = [payload.policy_document_id]
         if payload.secondary_policy_document_id and payload.secondary_policy_document_id != payload.policy_document_id:
             doc_ids_to_check.append(payload.secondary_policy_document_id)
-        for did in doc_ids_to_check:
+        doc_names_by_id: dict[str, str] = {}
+        for idx_d, did in enumerate(doc_ids_to_check):
             try:
                 doc_meta = (
                     await db.execute(
-                        text("SELECT id FROM public.policy_documents WHERE id = CAST(:did AS uuid)"),
+                        text(
+                            "SELECT id, file_name, extraction_status::text AS extraction_status "
+                            "FROM public.policy_documents WHERE id = CAST(:did AS uuid)"
+                        ),
                         {"did": did},
                     )
                 ).mappings().first()
@@ -161,13 +190,11 @@ async def advisor_conversation_turn(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Policy document not found or not accessible under your account.",
                 )
+            doc_names_by_id[did] = str(doc_meta["file_name"])
+            if idx_d == 0:
+                primary_extraction_status = str(doc_meta["extraction_status"])
 
-        did2 = (
-            payload.secondary_policy_document_id
-            if payload.secondary_policy_document_id
-            and payload.secondary_policy_document_id != payload.policy_document_id
-            else None
-        )
+        did2 = doc_ids_to_check[1] if len(doc_ids_to_check) > 1 else None
         has_pgvec = bool(
             (await db.execute(text("SELECT public.navisure_has_pgvector()"))).scalar_one()
         )
@@ -183,61 +210,125 @@ async def advisor_conversation_turn(
             if isinstance(embs, list) and embs and isinstance(embs[0], list) and len(embs[0]) == 384:
                 qvec_literal = "[" + ",".join(f"{float(v):.6f}" for v in embs[0]) + "]"
 
-        doc_filter_sql = (
-            "document_id IN (CAST(:did AS uuid), CAST(:did2 AS uuid))"
-            if did2 is not None
-            else "document_id = CAST(:did AS uuid)"
-        )
-        base_params: dict[str, object] = {"did": payload.policy_document_id}
-        if did2 is not None:
-            base_params["did2"] = did2
+        per_doc_limit = 10 if did2 is not None else 16
+        tagged_candidates: list[tuple[str, int | None, str | None, str | None]] = []
+        used_vector = False
+        used_lexical = False
 
-        if qvec_literal is not None:
-            doc_rows = (
-                (
-                    await db.execute(
-                        text(
-                            f"""
-                            SELECT chunk_text, page_number, section_ref
-                            FROM public.evidence_chunks
-                            WHERE {doc_filter_sql}
-                            ORDER BY
-                              CASE
-                                WHEN embedding IS NOT NULL THEN (embedding <=> CAST(:qvec AS vector(384)))
-                                ELSE 2.0
-                              END ASC,
-                              chunk_index ASC
-                            LIMIT 16
-                            """
-                        ),
-                        {**base_params, "qvec": qvec_literal},
+        for cur_did in doc_ids_to_check:
+            cur_name = doc_names_by_id.get(cur_did)
+            vec_rows: list[Any] = []
+            if qvec_literal is not None:
+                raw_vec_rows = (
+                    (
+                        await db.execute(
+                            text(
+                                """
+                                SELECT chunk_text, page_number, section_ref,
+                                       (embedding IS NOT NULL) AS has_emb
+                                FROM public.evidence_chunks
+                                WHERE document_id = CAST(:did AS uuid)
+                                ORDER BY
+                                  CASE
+                                    WHEN embedding IS NOT NULL THEN (embedding <=> CAST(:qvec AS vector(384)))
+                                    ELSE 2.0
+                                  END ASC,
+                                  chunk_index ASC
+                                LIMIT :lim
+                                """
+                            ),
+                            {"did": cur_did, "qvec": qvec_literal, "lim": per_doc_limit},
+                        )
                     )
+                    .mappings()
+                    .all()
                 )
-                .mappings()
-                .all()
-            )
+                if raw_vec_rows and any(bool(r["has_emb"]) for r in raw_vec_rows):
+                    vec_rows = list(raw_vec_rows)
+                    used_vector = True
+
+            if vec_rows:
+                for r in vec_rows:
+                    tagged_candidates.append(
+                        (str(r["chunk_text"]), r["page_number"], r["section_ref"], cur_name)
+                    )
+            else:
+                all_doc_rows = (
+                    (
+                        await db.execute(
+                            text(
+                                """
+                                SELECT chunk_text, page_number, section_ref
+                                FROM public.evidence_chunks
+                                WHERE document_id = CAST(:did AS uuid)
+                                ORDER BY chunk_index ASC
+                                LIMIT 400
+                                """
+                            ),
+                            {"did": cur_did},
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if all_doc_rows:
+                    used_lexical = True
+                    doc_tagged = [
+                        (str(r["chunk_text"]), r["page_number"], r["section_ref"], cur_name)
+                        for r in all_doc_rows
+                    ]
+                    lex_outcome = select_relevant_chunks_for_question(
+                        payload.message,
+                        doc_tagged,
+                        top_k=per_doc_limit,
+                        preserve_input_rank=False,
+                    )
+                    for m in lex_outcome.selected_chunks:
+                        tagged_candidates.append(
+                            (m.chunk_text, m.page_number, m.section_ref, m.doc_label)
+                        )
+
+        if used_vector and used_lexical:
+            retrieval_method = "hybrid_pgvector_and_lexical"
+        elif used_vector:
             retrieval_method = "pgvector_cosine"
+        elif tagged_candidates:
+            retrieval_method = "lexical_full_doc_fallback"
         else:
-            doc_rows = (
-                (
-                    await db.execute(
-                        text(
-                            f"""
-                            SELECT chunk_text, page_number, section_ref
-                            FROM public.evidence_chunks
-                            WHERE {doc_filter_sql}
-                            ORDER BY document_id ASC, chunk_index ASC
-                            LIMIT 24
-                            """
-                        ),
-                        base_params,
-                    )
-                )
-                .mappings()
-                .all()
+            retrieval_method = "empty_document"
+
+        if settings.effective_ml_worker_url and len(tagged_candidates) >= 2:
+            rerank_res = await rerank_passages_via_worker(
+                settings.effective_ml_worker_url,
+                payload.message,
+                [c[0] for c in tagged_candidates],
+                hf_token=settings.hf_token,
+                mode=settings.ml_worker_mode,
             )
-            retrieval_method = "chunk_order_fallback"
-        policy_chunks = [(r["chunk_text"], r["page_number"], r["section_ref"]) for r in doc_rows]
+            ranked_items = rerank_res.get("ranked") if isinstance(rerank_res, dict) else None
+            if isinstance(ranked_items, list) and ranked_items:
+                reranked_idx = [
+                    int(item["index"])
+                    for item in ranked_items
+                    if isinstance(item, dict)
+                    and isinstance(item.get("index"), int)
+                    and 0 <= int(item["index"]) < len(tagged_candidates)
+                ]
+                seen_r = set(reranked_idx)
+                ordered_indices = reranked_idx + [
+                    i for i in range(len(tagged_candidates)) if i not in seen_r
+                ]
+                tagged_candidates = [tagged_candidates[i] for i in ordered_indices]
+                retrieval_method = f"{retrieval_method}+bge_rerank"
+
+        policy_chunks = [
+            (
+                txt,
+                pg,
+                f"{d_name} · {sref}" if (did2 is not None and d_name and sref) else (sref or d_name),
+            )
+            for txt, pg, sref, d_name in tagged_candidates
+        ]
 
     latest_calc = (
         (
@@ -269,12 +360,15 @@ async def advisor_conversation_turn(
                     """
                     SELECT p.product_code, p.product_name, ins.display_name AS insurer_name,
                            p.category::text AS category, p.data_origin::text AS data_origin,
-                           pv.min_entry_age, pv.max_entry_age, pv.max_sum_assured_inr
+                           pv.min_entry_age, pv.max_entry_age, pv.max_sum_assured_inr,
+                           pv.min_tenure_years, pv.max_tenure_years,
+                           pv.death_benefit_summary, pv.grace_period_summary,
+                           pv.surrender_provisions, pv.key_exclusions
                     FROM public.insurance_products p
                     JOIN public.insurers ins ON ins.id = p.insurer_id
                     JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
-                    ORDER BY p.is_synthetic_fixture DESC, p.product_name ASC
-                    LIMIT 6
+                    ORDER BY p.is_synthetic_fixture ASC, p.product_name ASC
+                    LIMIT 8
                     """
                 )
             )
@@ -283,8 +377,19 @@ async def advisor_conversation_turn(
         .all()
     )
     eligible_products_summary = [
-        f"{r['product_name']} ({r['insurer_name']}, {r['category']}, origin={r['data_origin']}, "
-        f"age {r['min_entry_age']}-{r['max_entry_age']}, max cover INR {r['max_sum_assured_inr']})"
+        (
+            f"{r['product_name']} ({r['insurer_name']}, {r['category']}, origin={r['data_origin']}, "
+            f"age {r['min_entry_age']}-{r['max_entry_age']}, tenure {r['min_tenure_years']}-{r['max_tenure_years']} yrs, "
+            f"max cover INR {r['max_sum_assured_inr']}). "
+            + (f"Death benefit: {r['death_benefit_summary']}. " if r.get("death_benefit_summary") else "")
+            + (f"Grace period: {r['grace_period_summary']}. " if r.get("grace_period_summary") else "")
+            + (f"Surrender: {r['surrender_provisions']}. " if r.get("surrender_provisions") else "")
+            + (
+                f"Exclusions: {', '.join(list(r['key_exclusions'])[:3])}."
+                if r.get("key_exclusions")
+                else ""
+            )
+        ).strip()
         for r in product_rows
     ] or None
 
@@ -397,6 +502,8 @@ async def advisor_conversation_turn(
             "scope": payload.scope,
             "policy_document_id": payload.policy_document_id,
             "policy_chunks": policy_chunks,
+            "retrieval_method": retrieval_method,
+            "doc_extraction_status": primary_extraction_status,
             "financial_summary": fin_summary,
             "eligible_products_summary": eligible_products_summary,
             "conversation_history": conversation_history,
@@ -490,6 +597,7 @@ async def advisor_conversation_turn(
         "assistant_reply": graph_state["assistant_reply"],
         "ml_intent": ml_intent,
         "retrieval_method": retrieval_method,
+        "retrieval_degraded": retrieval_method in {"lexical_full_doc_fallback", "empty_document"},
         "retrieved_chunk_count": len(policy_chunks),
     }
 
