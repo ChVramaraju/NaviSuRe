@@ -8,7 +8,9 @@ remains blocked from commercial serving (`HTTP 403`), replaced by MIT-licensed
 from __future__ import annotations
 
 import gc
+import hmac
 import os
+import threading
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -16,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 from huggingface_hub import snapshot_download
 from pydantic import BaseModel, ConfigDict, Field
 from sentence_transformers import SentenceTransformer
@@ -36,20 +38,22 @@ INDICBERT_FT = CACHE_DIR / "indicbert-intent-ft"
 _PRELOADED_OK = False
 _MAX_RESIDENT_MODELS = max(1, int(os.getenv("ML_MAX_RESIDENT_MODELS", "2")))
 _MODEL_LRU: OrderedDict[str, Any] = OrderedDict()
+_MODEL_LOCK = threading.RLock()
 
 
 def _get_or_load_bounded(key: str, loader: Callable[[], Any]) -> Any:
-    if key in _MODEL_LRU:
-        _MODEL_LRU.move_to_end(key)
-        return _MODEL_LRU[key]
-    while len(_MODEL_LRU) >= _MAX_RESIDENT_MODELS:
-        evicted_key, evicted_val = _MODEL_LRU.popitem(last=False)
-        del evicted_val
-        del evicted_key
-        gc.collect()
-    instance = loader()
-    _MODEL_LRU[key] = instance
-    return instance
+    with _MODEL_LOCK:
+        if key in _MODEL_LRU:
+            _MODEL_LRU.move_to_end(key)
+            return _MODEL_LRU[key]
+        while len(_MODEL_LRU) >= _MAX_RESIDENT_MODELS:
+            evicted_key, evicted_val = _MODEL_LRU.popitem(last=False)
+            del evicted_val
+            del evicted_key
+            gc.collect()
+        instance = loader()
+        _MODEL_LRU[key] = instance
+        return instance
 
 
 @asynccontextmanager
@@ -225,7 +229,35 @@ def ml_health() -> dict[str, object]:
     }
 
 
-@app.post("/v1/embed")
+def _require_ml_worker_auth(
+    authorization: str | None = Header(default=None),
+) -> None:
+    """Enforce bearer authentication on `/v1/*` inference endpoints.
+
+    Always verifies when `ML_WORKER_API_KEY` (or `HF_TOKEN`) is configured.
+    In non-dev environments (`APP_ENV` not in development/dev/test/local), fails
+    closed (`HTTP 503`) if no worker key is configured.
+    """
+    expected = (os.getenv("ML_WORKER_API_KEY", "").strip() or os.getenv("HF_TOKEN", "").strip())
+    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    if not expected:
+        if app_env not in {"development", "dev", "test", "local"}:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ML worker authentication secret is not configured.",
+            )
+        return
+    provided = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        provided = authorization[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized ML worker request.",
+        )
+
+
+@app.post("/v1/embed", dependencies=[Depends(_require_ml_worker_auth)])
 def embed_endpoint(payload: EmbedRequest) -> dict[str, object]:
     model = _load_minilm()
     vecs = model.encode(payload.texts, normalize_embeddings=True)
@@ -237,7 +269,7 @@ def embed_endpoint(payload: EmbedRequest) -> dict[str, object]:
     }
 
 
-@app.post("/v1/rerank")
+@app.post("/v1/rerank", dependencies=[Depends(_require_ml_worker_auth)])
 def rerank_endpoint(payload: RerankRequest) -> dict[str, object]:
     tok, mdl = _load_reranker()
     pairs = [[payload.query, p] for p in payload.passages]
@@ -252,7 +284,7 @@ def rerank_endpoint(payload: RerankRequest) -> dict[str, object]:
     return {"model_id": "BAAI/bge-reranker-base", "ranked": ranked}
 
 
-@app.post("/v1/verify-claim-nli")
+@app.post("/v1/verify-claim-nli", dependencies=[Depends(_require_ml_worker_auth)])
 def nli_endpoint(payload: NliRequest) -> dict[str, object]:
     tok, mdl = _load_bart_mnli()
     with torch.no_grad():
@@ -278,7 +310,7 @@ def nli_endpoint(payload: NliRequest) -> dict[str, object]:
     }
 
 
-@app.post("/v1/summarize")
+@app.post("/v1/summarize", dependencies=[Depends(_require_ml_worker_auth)])
 def summarize_endpoint(payload: SummarizeRequest) -> dict[str, object]:
     tok, mdl = _load_flan_t5()
     prompt = f"Summarize this life insurance clause concisely without adding outside facts: {payload.clause_text}"
@@ -289,7 +321,7 @@ def summarize_endpoint(payload: SummarizeRequest) -> dict[str, object]:
     return {"model_id": "google/flan-t5-base", "summary": summary}
 
 
-@app.post("/v1/classify-intent")
+@app.post("/v1/classify-intent", dependencies=[Depends(_require_ml_worker_auth)])
 def classify_intent_endpoint(payload: IntentRequest) -> dict[str, object]:
     tok, mdl = _load_indicbert_intent()
     with torch.no_grad():
@@ -307,7 +339,7 @@ def classify_intent_endpoint(payload: IntentRequest) -> dict[str, object]:
     }
 
 
-@app.post("/v1/layout-parse")
+@app.post("/v1/layout-parse", dependencies=[Depends(_require_ml_worker_auth)])
 def commercial_layout_qa_endpoint(payload: LayoutParseRequest) -> dict[str, object]:
     """Run MIT-licensed `impira/layoutlm-document-qa` 2D bounding-box QA; never bypass layoutlmv3 NC block."""
     if payload.model_id == "microsoft/layoutlmv3-base":

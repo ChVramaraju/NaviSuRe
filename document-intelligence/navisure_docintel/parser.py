@@ -6,6 +6,8 @@ import hashlib
 import io
 import logging
 import re
+import unicodedata
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -14,10 +16,16 @@ from typing import Any, Literal
 import pymupdf
 from docx import Document as DocxDocument
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 PARSER_VERSION = "navisure-docintel-2026.2"
 PARSER_OCR_VERSION = "navisure-docintel-2026.2-ocr"
 MAX_FILE_BYTES = 15 * 1024 * 1024  # 15 MiB limit matching Storage bucket & shared schema
+MAX_DOCX_ENTRIES = 256
+MAX_DOCX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024  # 50 MiB total decompressed cap
+MAX_DOCX_COMPRESSION_RATIO = 100.0
+MAX_PDF_PAGES = 200
+_NESTED_ARCHIVE_EXTS = (".zip", ".docx", ".xlsx", ".pptx", ".gz", ".tar", ".rar", ".7z")
 ALLOWED_MIME_TYPES = (
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -146,6 +154,34 @@ def _classify_category(text_block: str) -> SectionCategory:
     return "other"
 
 
+def _validate_docx_archive(raw_bytes: bytes) -> None:
+    """Reject malformed DOCX archives, zip bombs, path traversal, and nested archives."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_DOCX_ENTRIES:
+                raise ValueError("DOCX archive exceeds maximum allowed entry count.")
+            total_uncompressed = 0
+            for info in infos:
+                name = info.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in name.split("/") or "\x00" in name:
+                    raise ValueError("Unsafe path detected inside DOCX archive.")
+                if any(name.lower().endswith(ext) for ext in _NESTED_ARCHIVE_EXTS):
+                    raise ValueError("Nested archives are not permitted inside DOCX uploads.")
+                # Reject Unix symlinks inside zip entries
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    raise ValueError("Symbolic links are not permitted inside DOCX archive.")
+                total_uncompressed += max(0, info.file_size)
+                if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                    raise ValueError("DOCX decompressed content exceeds safe memory limit.")
+                if info.compress_size > 0 and (info.file_size / info.compress_size) > MAX_DOCX_COMPRESSION_RATIO:
+                    raise ValueError("DOCX archive compression ratio exceeds safe limit.")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Uploaded DOCX file is malformed or corrupted.") from exc
+    except zipfile.LargeZipFile as exc:
+        raise ValueError("Uploaded DOCX archive is too large to process safely.") from exc
+
+
 def _validate_upload_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> None:
     if not raw_bytes:
         raise ValueError("Uploaded policy document is empty.")
@@ -159,13 +195,12 @@ def _validate_upload_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> 
 
     if mime_type == "application/pdf" and not raw_bytes.startswith(b"%PDF"):
         raise ValueError("Invalid PDF signature: uploaded bytes do not match PDF magic header.")
-    if (
-        mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        and not raw_bytes.startswith(b"PK\x03\x04")
-    ):
-        raise ValueError(
-            "Invalid DOCX archive signature: uploaded bytes do not match DOCX zip header."
-        )
+    if mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+        if not raw_bytes.startswith(b"PK\x03\x04"):
+            raise ValueError(
+                "Invalid DOCX archive signature: uploaded bytes do not match DOCX zip header."
+            )
+        _validate_docx_archive(raw_bytes)
 
 
 def _chunk_text(text_val: str, max_chars: int = 550, overlap_chars: int = 80) -> list[str]:
@@ -282,17 +317,34 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
     ocr_error_pages: list[str] = []
 
     if mime_type == "application/pdf":
-        reader = PdfReader(io.BytesIO(raw_bytes))
-        fitz_doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
         try:
+            reader = PdfReader(io.BytesIO(raw_bytes))
+            if getattr(reader, "is_encrypted", False):
+                raise ValueError("Encrypted or password-protected PDFs are not supported; upload an unlocked PDF.")
+            fitz_doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
+        except ValueError:
+            raise
+        except (PdfReadError, pymupdf.FileDataError, RuntimeError, OSError) as exc:
+            raise ValueError("Uploaded PDF file is malformed or corrupted.") from exc
+        try:
+            if getattr(fitz_doc, "is_encrypted", False):
+                raise ValueError("Encrypted or password-protected PDFs are not supported; upload an unlocked PDF.")
             page_count = max(len(reader.pages), len(fitz_doc))
+            if page_count > MAX_PDF_PAGES:
+                raise ValueError(f"PDF exceeds maximum supported limit of {MAX_PDF_PAGES} pages.")
             for p_idx in range(1, page_count + 1):
                 pypdf_txt = (reader.pages[p_idx - 1].extract_text() or "").strip() if p_idx <= len(reader.pages) else ""
-                fitz_page = fitz_doc[p_idx - 1]
-                blocks = fitz_page.get_text("blocks") or []
-                fitz_txt = "\n".join(str(b[4]).strip() for b in blocks if len(b) >= 5 and str(b[4]).strip()).strip()
-                txt = fitz_txt if len(fitz_txt) >= len(pypdf_txt) else pypdf_txt
-                table_md = _extract_pdf_page_tables(fitz_page)
+                if p_idx <= len(fitz_doc):
+                    fitz_page = fitz_doc[p_idx - 1]
+                    blocks = fitz_page.get_text("blocks") or []
+                    fitz_txt = "\n".join(str(b[4]).strip() for b in blocks if len(b) >= 5 and str(b[4]).strip()).strip()
+                    txt = fitz_txt if len(fitz_txt) >= len(pypdf_txt) else pypdf_txt
+                    table_md = _extract_pdf_page_tables(fitz_page)
+                else:
+                    fitz_page = None
+                    blocks = []
+                    txt = pypdf_txt
+                    table_md = ""
                 if table_md and table_md not in txt:
                     txt = f"{txt}\n\n{table_md}".strip() if txt else table_md
                 bbox_str: str | None = None
@@ -304,7 +356,7 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
                     bbox_str = f"p{p_idx}:[{x0},{y0},{x1},{y1}]"
                 if len(txt) >= 25:
                     raw_segments.append((p_idx, f"Page {p_idx} Clause Extract", txt, None, bbox_str))
-                else:
+                elif fitz_page is not None:
                     ocr_txt, ocr_err = _ocr_pdf_page_with_status(fitz_page)
                     if ocr_txt:
                         used_ocr = True
@@ -317,7 +369,10 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
         finally:
             fitz_doc.close()
     else:
-        docx_doc = DocxDocument(io.BytesIO(raw_bytes))
+        try:
+            docx_doc = DocxDocument(io.BytesIO(raw_bytes))
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError("Uploaded DOCX file is malformed or could not be parsed.") from exc
         paras = [p.text.strip() for p in docx_doc.paragraphs if p.text.strip()]
         table_rows: list[str] = []
         for t_idx, table in enumerate(docx_doc.tables, start=1):
@@ -407,15 +462,126 @@ def parse_policy_bytes(file_name: str, mime_type: str, raw_bytes: bytes) -> Pars
     )
 
 
+_NEGATION_OR_UNCONDITIONAL_CLAIM_MARKERS: tuple[str, ...] = (
+    "no waiting period",
+    "without waiting period",
+    "without any waiting period",
+    "zero waiting period",
+    "no initial waiting",
+    "immediately covered",
+    "covered immediately",
+    "cover immediately",
+    "covered from day one",
+    "covered from day 1",
+    "payable immediately",
+    "covered unconditionally",
+    "unconditional coverage",
+    "not excluded",
+    "no exclusions",
+    "excludes no",
+    "always covers",
+    "covers job loss",
+    "कोई प्रतीक्षा अवधि नहीं",
+    "प्रतीक्षा अवधि नहीं",
+    "तुरंत कवर",
+)
+
+_EXCLUSION_OR_WAITING_CLAUSE_MARKERS: tuple[str, ...] = (
+    "excluded",
+    "not covered",
+    "shall not pay",
+    "waiting period",
+    "exclusion",
+    "प्रतीक्षा अवधि",
+    "बहिष्कृत",
+    "बहिष्कार",
+    "మినహాయింపు",
+    "காத்திருப்பு",
+)
+
+_CLAIM_DIGIT_TRANS = str.maketrans(
+    "०१२३४५६७८९"
+    "০১২৩৪৫৬৭৮৯"
+    "૦૧૨૩૪૫૬૭૮૯"
+    "௦௧௨௩௪௫௬௭௮௯"
+    "౦౧౨౩౪౫౬౭౮౯"
+    "೦೧೨೩೪೫೬೭೮೯"
+    "൦൧൨൩൪൫൬൭൮൯",
+    "0123456789" * 7,
+)
+
+_DURATION_UNIT_CANON: dict[str, str] = {
+    "day": "day",
+    "days": "day",
+    "दिन": "day",
+    "month": "month",
+    "months": "month",
+    "महीना": "month",
+    "महीने": "month",
+    "महिने": "month",
+    "மாதங்கள்": "month",
+    "year": "year",
+    "years": "year",
+    "yr": "year",
+    "yrs": "year",
+    "साल": "year",
+    "वर्ष": "year",
+}
+
+
+def _extract_unit_numbers(text_val: str) -> dict[str, set[float]]:
+    """Extract numeric quantities grouped by normalized unit (day/month/year/percent)."""
+    norm = unicodedata.normalize("NFC", text_val).lower().translate(_CLAIM_DIGIT_TRANS)
+    out: dict[str, set[float]] = {}
+    for m in re.finditer(
+        r"(\d[\d,]*(?:\.\d+)?)\s*(days?|months?|years?|yrs?|%|percent\b|दिन|महीना|महीने|महिने|மாதங்கள்|साल|वर्ष)",
+        norm,
+    ):
+        try:
+            val = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        raw_unit = m.group(2)
+        if raw_unit in ("%", "percent"):
+            canon = "percent"
+        else:
+            canon = _DURATION_UNIT_CANON.get(raw_unit, raw_unit)
+        out.setdefault(canon, set()).add(val)
+    return out
+
+
+def _extract_unicode_words(text_val: str) -> list[str]:
+    """Split text into words while preserving Unicode combining marks (Indic matras/viramas)."""
+    norm = unicodedata.normalize("NFC", text_val).lower()
+    words: list[str] = []
+    cur: list[str] = []
+    for ch in norm:
+        cat = unicodedata.category(ch)
+        if cat[0] in ("L", "M", "N"):
+            cur.append(ch)
+        else:
+            if cur:
+                words.append("".join(cur))
+                cur = []
+    if cur:
+        words.append("".join(cur))
+    return words
+
+
 def verify_claim_against_chunks(
     claim_text: str,
     chunks: list[tuple[str, int | None, str | None]],
 ) -> ClaimVerificationOutcome:
-    """Verify a customer policy question strictly against verbatim chunks."""
+    """Verify a customer policy claim against verbatim chunks across Latin & Indic scripts.
+
+    Distinguishes factual descriptions of exclusions/waiting periods (supported when
+    wording aligns) from contradictory unconditional-coverage claims.
+    """
+    claim_words = _extract_unicode_words(claim_text)
     tokens = {
         tok
-        for tok in re.findall(r"[a-z0-9]{3,}", claim_text.lower())
-        if tok not in {"does", "this", "policy", "cover", "what", "when", "with", "that", "have"}
+        for tok in claim_words
+        if len(tok) >= 2 and tok not in _QA_STOPWORDS
     }
     if not tokens or not chunks:
         return ClaimVerificationOutcome(
@@ -429,7 +595,9 @@ def verify_claim_against_chunks(
 
     scored: list[tuple[float, str, int | None, str | None]] = []
     for chunk_txt, pg, sref in chunks:
-        ch_tokens = set(re.findall(r"[a-z0-9]{3,}", chunk_txt.lower()))
+        ch_tokens = {
+            tok for tok in _extract_unicode_words(chunk_txt) if len(tok) >= 2 and tok not in _QA_STOPWORDS
+        }
         overlap = len(tokens.intersection(ch_tokens)) / max(1, len(tokens))
         if overlap > 0:
             scored.append((overlap, chunk_txt, pg, sref))
@@ -451,29 +619,62 @@ def verify_claim_against_chunks(
     top_quote = scored[0][1]
     quotes = [item[1] for item in scored[:2]]
     refs = [item[3] or f"p.{item[2]}" for item in scored[:2] if item[2] or item[3]]
-    low_q = top_quote.lower()
+    low_q = unicodedata.normalize("NFC", top_quote).lower()
+    low_claim = unicodedata.normalize("NFC", claim_text).lower()
 
-    if any(ex in low_q for ex in ("excluded", "not covered", "shall not pay", "waiting period")):
+    clause_has_restriction = any(ex in low_q for ex in _EXCLUSION_OR_WAITING_CLAUSE_MARKERS)
+    claim_denies_restriction = any(neg in low_claim for neg in _NEGATION_OR_UNCONDITIONAL_CLAIM_MARKERS)
+
+    if clause_has_restriction and claim_denies_restriction:
         return ClaimVerificationOutcome(
             claim_text=claim_text,
             verdict="contradicted",
             explanation=(
-                "Policy exclusion or waiting-period condition located in the verbatim excerpt; "
-                "claim cannot be treated as unconditionally covered without human verification."
+                "Claim asserts unconditional coverage or absence of a waiting period/exclusion, "
+                "which conflicts with the cited verbatim restriction clause."
             ),
             supporting_quotes=quotes,
             page_refs=refs,
             requires_human_review=True,
         )
 
+    # Compare material numeric durations/percentages when both claim and top clause state the same unit
+    claim_nums = _extract_unit_numbers(claim_text)
+    clause_nums = _extract_unit_numbers(top_quote)
+    for unit_key, c_vals in claim_nums.items():
+        ev_vals = clause_nums.get(unit_key)
+        if ev_vals:
+            mismatch = any(
+                not any(abs(cv - ev) <= max(0.01, ev * 0.005) for ev in ev_vals)
+                for cv in c_vals
+            )
+            if mismatch:
+                return ClaimVerificationOutcome(
+                    claim_text=claim_text,
+                    verdict="contradicted",
+                    explanation=(
+                        f"Numeric mismatch detected for '{unit_key}': claim states "
+                        f"{sorted(c_vals)} while cited policy clause states {sorted(ev_vals)}."
+                    ),
+                    supporting_quotes=quotes,
+                    page_refs=refs,
+                    requires_human_review=True,
+                )
+
     if scored[0][0] >= 0.50:
+        explanation = (
+            "Supported by verbatim extracted policy clause (including any stated waiting-period or "
+            "exclusion conditions). AI explanation is advisory only; policy terms govern."
+            if clause_has_restriction
+            else (
+                "Supported by verbatim extracted policy clauses cited below. "
+                "AI explanation is advisory only; policy terms govern."
+            )
+        )
         return ClaimVerificationOutcome(
             claim_text=claim_text,
             verdict="supported",
-            explanation=(
-                "Supported by verbatim extracted policy clauses cited below. "
-                "AI explanation is advisory only; policy terms govern."
-            ),
+            explanation=explanation,
             supporting_quotes=quotes,
             page_refs=refs,
             requires_human_review=False,
@@ -561,6 +762,30 @@ _QA_STOPWORDS: frozenset[str] = frozenset(
         "would",
         "you",
         "your",
+        # High-frequency Indic function words / stopwords
+        "है",
+        "हैं",
+        "का",
+        "की",
+        "के",
+        "क्या",
+        "में",
+        "और",
+        "से",
+        "को",
+        "यह",
+        "पर",
+        "మరియు",
+        "ఏమిటి",
+        "ఎలా",
+        "ఉంది",
+        "மற்றும்",
+        "என்ன",
+        "ആണ്",
+        "എന്താണ്",
+        "এবং",
+        "কি",
+        "আছে",
     }
 )
 
@@ -569,7 +794,7 @@ _CONCEPT_SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
     ("grace", "renewal", "late", "overdue", "due", "lapse", "unpaid"),
     ("revival", "revive", "reinstate", "reinstatement", "lapsed"),
     ("surrender", "paid-up", "paidup", "exit", "discontinue", "terminate", "termination"),
-    ("waiting", "suicide", "months", "12", "exclusion", "excluded", "प्रतीक्षा", "बहिष्कार"),
+    ("waiting", "suicide", "exclusion", "excluded", "प्रतीक्षा", "बहिष्कार", "మినహాయింపు", "காத்திருப்பு"),
     ("death", "nominee", "beneficiary", "sum", "assured", "lump", "benefit", "मृत्यु", "दावा"),
     ("hospital", "hospitalization", "medical", "illness", "health", "surgery"),
     ("job", "layoff", "redundancy", "unemployment", "resign", "resignation", "employer", "group", "portable", "portability"),
@@ -597,8 +822,8 @@ def _normalize_qa_token(tok: str) -> str:
 
 
 def tokenize_multilingual_query(text_val: str, *, include_synonyms: bool = False) -> set[str]:
-    """Extract Unicode tokens (Latin + Indic scripts + numbers) with optional concept synonyms."""
-    raw_tokens = re.findall(r"[^\W_]{2,}", text_val.lower(), flags=re.UNICODE)
+    """Extract Unicode tokens preserving Indic combining marks (matras/viramas)."""
+    raw_tokens = [tok for tok in _extract_unicode_words(text_val) if len(tok) >= 2]
     base: set[str] = set()
     for tok in raw_tokens:
         if tok in _QA_STOPWORDS:

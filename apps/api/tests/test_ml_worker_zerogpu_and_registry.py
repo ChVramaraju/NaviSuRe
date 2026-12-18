@@ -224,60 +224,84 @@ async def test_admin_models_and_monitoring_expose_nine_states_without_localhost_
 ) -> None:
     reset_ml_runtime_ledger_for_tests(300.0)
     base_settings, jwt_secret = pg18_test_settings
-    # Simulate production with unset ML_WORKER_URL -> must NEVER leak 127.0.0.1:58002
-    prod_settings = base_settings.model_copy(update={"app_env": "production", "ml_worker_url": ""})
+    # Simulate production with valid non-default secrets and unset ML_WORKER_URL
+    # -> passes F-04 fail-closed startup check unpatched and must NEVER leak 127.0.0.1:58002
+    prod_db_url = base_settings.database_url.replace(
+        "navisure_local_dev_only", "Strong-Prod-Test-Pw-987654"
+    )
+    prod_settings = base_settings.model_copy(
+        update={
+            "app_env": "production",
+            "database_url": prod_db_url,
+            "n8n_webhook_secret": "ci-prod-test-n8n-webhook-secret-32c",
+            "verification_proof_secret": "ci-prod-test-verification-proof-key-32c",
+            "ml_worker_url": "",
+        }
+    )
     app = create_app(prod_settings)
     admin_id = psql_exec("SELECT md5('navisure:syn-admin-01')::uuid;").stdout.strip()
     admin_headers = {"Authorization": f"Bearer {mint_test_jwt(admin_id, jwt_secret)}"}
 
+    # Route runtime queries to the local ephemeral CI DB engine without mocking secret validation
+    from app.core.database import get_async_engine
+
+    ci_engine = get_async_engine(base_settings)
+
     transport = httpx.ASGITransport(app=app)
     try:
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            st_res = await client.get("/api/v1/admin/platform/status", headers=admin_headers)
-            assert st_res.status_code == 200
-            st_json = st_res.json()
-            svc_map = {s["serviceId"]: s for s in st_json["services"]}
-            assert "127.0.0.1:58002" not in svc_map["svc-hf-worker"]["detail"]
-            assert st_json["ml_worker_status"] == "not_deployed"
+        with patch("app.core.database.get_async_engine", return_value=ci_engine):
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                st_res = await client.get("/api/v1/admin/platform/status", headers=admin_headers)
+                assert st_res.status_code == 200
+                st_json = st_res.json()
+                svc_map = {s["serviceId"]: s for s in st_json["services"]}
+                assert "127.0.0.1:58002" not in svc_map["svc-hf-worker"]["detail"]
+                assert st_json["ml_worker_status"] == "not_deployed"
 
-            models_res = await client.get("/api/v1/admin/models", headers=admin_headers)
-            assert models_res.status_code == 200
-            for row in models_res.json():
-                assert row["status"] in CANONICAL_MODEL_STATES
-                assert row["status"] == "not_deployed"
+                models_res = await client.get("/api/v1/admin/models", headers=admin_headers)
+                assert models_res.status_code == 200
+                for row in models_res.json():
+                    assert row["status"] in CANONICAL_MODEL_STATES
+                    assert row["status"] == "not_deployed"
 
-        # Verify all 9 canonical lifecycle states map cleanly when worker reports mixed states
-        space_settings = base_settings.model_copy(
-            update={"app_env": "production", "ml_worker_url": "https://chvramaraju-navisure-ml-worker.hf.space"}
-        )
-        app_space = create_app(space_settings)
-        mixed_health = {
-            "status": "ok",
-            "worker_status": "degraded",
-            "deployed_commercial_models": ["BAAI/bge-reranker-base"],
-            "resident_models": ["minilm"],
-            "model_statuses": {
-                "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {"status": "healthy", "compute_tier": "cpu", "loaded": True},
-                "ai4bharat/IndicBERTv2-MLM-only": {"status": "loading", "compute_tier": "cpu", "loaded": False},
-                "BAAI/bge-reranker-base": {"status": "ready", "compute_tier": "zero_gpu", "loaded": True},
-                "facebook/bart-large-mnli": {"status": "degraded", "compute_tier": "zero_gpu", "loaded": False, "error": "warmup pending"},
-                "google/flan-t5-base": {"status": "unavailable", "compute_tier": "zero_gpu", "loaded": False},
-                "impira/layoutlm-document-qa": {"status": "registered", "compute_tier": "zero_gpu", "loaded": False},
-            },
-            "zerogpu_quota": {"daily_limit_seconds": 300.0, "used_seconds": 25.0, "remaining_seconds": 275.0, "exhausted": False},
-        }
-        with patch("app.api.v1.notifications_ops.probe_ml_worker_health", return_value=mixed_health):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app_space), base_url="http://testserver"
-            ) as client:
-                res2 = await client.get("/api/v1/admin/models", headers=admin_headers)
-                assert res2.status_code == 200
-                by_id = {m["model_id"]: m["status"] for m in res2.json()}
-                assert by_id["sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"] == "healthy"
-                assert by_id["ai4bharat/IndicBERTv2-MLM-only"] == "loading"
-                assert by_id["BAAI/bge-reranker-base"] == "ready"
-                assert by_id["facebook/bart-large-mnli"] == "degraded"
-                assert by_id["google/flan-t5-base"] == "unavailable"
-                assert by_id["impira/layoutlm-document-qa"] == "registered"
+            # Verify all 9 canonical lifecycle states map cleanly when worker reports mixed states
+            space_settings = base_settings.model_copy(
+                update={
+                    "app_env": "production",
+                    "database_url": prod_db_url,
+                    "n8n_webhook_secret": "ci-prod-test-n8n-webhook-secret-32c",
+                    "verification_proof_secret": "ci-prod-test-verification-proof-key-32c",
+                    "ml_worker_url": "https://chvramaraju-navisure-ml-worker.hf.space",
+                }
+            )
+            app_space = create_app(space_settings)
+            mixed_health = {
+                "status": "ok",
+                "worker_status": "degraded",
+                "deployed_commercial_models": ["BAAI/bge-reranker-base"],
+                "resident_models": ["minilm"],
+                "model_statuses": {
+                    "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {"status": "healthy", "compute_tier": "cpu", "loaded": True},
+                    "ai4bharat/IndicBERTv2-MLM-only": {"status": "loading", "compute_tier": "cpu", "loaded": False},
+                    "BAAI/bge-reranker-base": {"status": "ready", "compute_tier": "zero_gpu", "loaded": True},
+                    "facebook/bart-large-mnli": {"status": "degraded", "compute_tier": "zero_gpu", "loaded": False, "error": "warmup pending"},
+                    "google/flan-t5-base": {"status": "unavailable", "compute_tier": "zero_gpu", "loaded": False},
+                    "impira/layoutlm-document-qa": {"status": "registered", "compute_tier": "zero_gpu", "loaded": False},
+                },
+                "zerogpu_quota": {"daily_limit_seconds": 300.0, "used_seconds": 25.0, "remaining_seconds": 275.0, "exhausted": False},
+            }
+            with patch("app.api.v1.notifications_ops.probe_ml_worker_health", return_value=mixed_health):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app_space), base_url="http://testserver"
+                ) as client:
+                    res2 = await client.get("/api/v1/admin/models", headers=admin_headers)
+                    assert res2.status_code == 200
+                    by_id = {m["model_id"]: m["status"] for m in res2.json()}
+                    assert by_id["sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"] == "healthy"
+                    assert by_id["ai4bharat/IndicBERTv2-MLM-only"] == "loading"
+                    assert by_id["BAAI/bge-reranker-base"] == "ready"
+                    assert by_id["facebook/bart-large-mnli"] == "degraded"
+                    assert by_id["google/flan-t5-base"] == "unavailable"
+                    assert by_id["impira/layoutlm-document-qa"] == "registered"
     finally:
         await dispose_all_engines()

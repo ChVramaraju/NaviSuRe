@@ -56,7 +56,13 @@ class OutboxDispatchRequest(BaseModel):
 
 
 def _effective_webhook_secret(settings: Settings) -> str:
-    return settings.n8n_webhook_secret.strip() or _DEV_FALLBACK_HMAC_SECRET
+    configured = settings.n8n_webhook_secret.strip()
+    if settings.is_non_dev_env and (not configured or configured == _DEV_FALLBACK_HMAC_SECRET):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook signing secret is not configured.",
+        )
+    return configured or _DEV_FALLBACK_HMAC_SECRET
 
 
 @router.post("/n8n-event")
@@ -141,8 +147,14 @@ async def reconcile_pending_outbox_events(
     payload: OutboxDispatchRequest,
     _admin_or_ops: Annotated[AuthenticatedPrincipal, Depends(require_roles("admin", "ops"))],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
-    """Process pending outbox items respecting quiet-hours, retry backoff, and dead-lettering."""
+    """Process pending outbox items respecting quiet-hours, consent prefs, retry backoff, and dead-lettering."""
+    if payload.simulate_downstream_failure and settings.is_non_dev_env:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="simulate_downstream_failure is disabled outside development/test environments.",
+        )
     rows = (
         (
             await db.execute(
@@ -191,10 +203,46 @@ async def reconcile_pending_outbox_events(
                     deferred += 1
                 continue
 
+            channel_name = str(r["channel"])
+            prefs_row = None
+            if r["recipient_user_id"]:
+                prefs_row = (
+                    (
+                        await svc_db.execute(
+                            text(
+                                """
+                                SELECT email_enabled, in_app_enabled, sms_fallback_enabled, whatsapp_enabled, opted_out_all
+                                FROM public.notification_preferences
+                                WHERE user_id = CAST(:uid AS uuid)
+                                """
+                            ),
+                            {"uid": str(r["recipient_user_id"])},
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+            is_urgent_txn = channel_name in ("in_app", "email") and str(
+                r["template_key"] or ""
+            ).startswith(("consent_", "privacy_", "dpdp_", "appointment_"))
+            # Fail closed on missing preferences for non-urgent/optional channels.
+            channel_consented = bool(is_urgent_txn)
+            opted_out = False
+            if prefs_row is not None:
+                opted_out = bool(prefs_row["opted_out_all"])
+                if channel_name == "email":
+                    channel_consented = bool(prefs_row["email_enabled"])
+                elif channel_name == "in_app":
+                    channel_consented = bool(prefs_row["in_app_enabled"])
+                elif channel_name == "sms":
+                    channel_consented = bool(prefs_row["sms_fallback_enabled"])
+                elif channel_name == "whatsapp":
+                    channel_consented = bool(prefs_row["whatsapp_enabled"])
             guard = evaluate_notification_guard(
                 now_utc=now_utc,
-                channel_consented=True,
-                is_urgent_transactional=r["channel"] in ("in_app", "email"),
+                opted_out_all=opted_out,
+                channel_consented=channel_consented,
+                is_urgent_transactional=is_urgent_txn,
             )
             if guard.allowed:
                 await svc_db.execute(
@@ -225,10 +273,14 @@ def _verify_cron_secret_or_raise(settings: Settings, header_secret: str | None, 
     secret = _effective_webhook_secret(settings)
     expected_sig = hmac.new(secret.encode("utf-8"), scope_name.encode("utf-8"), hashlib.sha256).hexdigest()
     provided = (header_secret or "").strip()
-    if not provided or (
-        not hmac.compare_digest(provided, secret)
-        and not hmac.compare_digest(provided, expected_sig)
-    ):
+    is_valid_sig = bool(provided) and hmac.compare_digest(provided, expected_sig)
+    # Reject raw shared secret in non-dev environments; require scoped HMAC signature
+    is_valid_raw = (
+        not settings.is_non_dev_env
+        and bool(provided)
+        and hmac.compare_digest(provided, secret)
+    )
+    if not (is_valid_sig or is_valid_raw):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid X-NaviSuRe-Cron-Secret.",

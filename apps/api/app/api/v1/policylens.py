@@ -47,6 +47,24 @@ async def _require_policylens_consent(db: AsyncSession, user_id: str) -> None:
         )
 
 
+async def _read_upload_capped(file: UploadFile, max_bytes: int = 15 * 1024 * 1024) -> bytes:
+    """Read an uploaded file in bounded chunks so oversized payloads cannot exhaust RAM."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"Document exceeds {max_bytes // (1024 * 1024)} MiB maximum limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/documents", status_code=status.HTTP_201_CREATED)
 async def upload_and_parse_policy_document(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
@@ -56,7 +74,7 @@ async def upload_and_parse_policy_document(
 ) -> dict[str, object]:
     """Validate PDF/DOCX magic bytes & 15 MiB limit, parse clauses with provenance, and persist under RLS."""
     await _require_policylens_consent(db, str(principal.user_id))
-    raw_bytes = await file.read()
+    raw_bytes = await _read_upload_capped(file)
     mime_type = file.content_type or "application/octet-stream"
     file_name = file.filename or "uploaded_policy.pdf"
 
@@ -112,7 +130,7 @@ async def upload_and_parse_policy_document(
         parsed.mime_type,
         raw_bytes,
         list(parsed.sections),
-        hf_token=settings.hf_token,
+        hf_token=settings.effective_ml_worker_auth_token,
         mode=settings.ml_worker_mode,
     )
     section_id_by_idx: dict[int, str] = {}
@@ -145,9 +163,7 @@ async def upload_and_parse_policy_document(
                         "sref": sec.section_ref,
                         "pver": parsed.parser_version,
                         "conf": sec.extraction_confidence,
-                        "rstat": "verified"
-                        if sec.extraction_confidence >= 0.8
-                        else "requires_human_review",
+                        "rstat": "requires_human_review",
                     },
                 )
             )
@@ -160,7 +176,7 @@ async def upload_and_parse_policy_document(
         await embed_texts_via_worker(
             settings.effective_ml_worker_url,
             [ch.chunk_text for ch in parsed.chunks],
-            hf_token=settings.hf_token,
+            hf_token=settings.effective_ml_worker_auth_token,
             mode=settings.ml_worker_mode,
         )
         if parsed.chunks and settings.effective_ml_worker_url
@@ -284,9 +300,11 @@ async def list_my_policy_documents(
                        parser_version, extraction_status::text AS extraction_status,
                        missing_information, created_at
                 FROM public.policy_documents
+                WHERE owner_user_id = CAST(:uid AS uuid)
                 ORDER BY created_at DESC
                 """
-                )
+                ),
+                {"uid": str(principal.user_id)},
             )
         )
         .mappings()
@@ -309,9 +327,9 @@ async def verify_policy_claim(
         (
             await db.execute(
                 text(
-                    "SELECT id, file_name FROM public.policy_documents WHERE id::text = :did OR document_code = :did"
+                    "SELECT id, file_name FROM public.policy_documents WHERE (id::text = :did OR document_code = :did) AND owner_user_id = CAST(:uid AS uuid)"
                 ),
-                {"did": doc_id},
+                {"did": doc_id, "uid": str(principal.user_id)},
             )
         )
         .mappings()
@@ -342,7 +360,7 @@ async def verify_policy_claim(
         settings.effective_ml_worker_url,
         premise_text,
         payload.claim_text,
-        hf_token=settings.hf_token,
+        hf_token=settings.effective_ml_worker_auth_token,
         mode=settings.ml_worker_mode,
     )
 

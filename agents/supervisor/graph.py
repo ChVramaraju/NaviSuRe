@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, TypedDict
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
 from agents.specialists import (
@@ -21,7 +22,7 @@ class AdvisorGraphState(TypedDict, total=False):
     locale: str
     scope: Literal["customer_advisor", "policylens"]
     policy_document_id: str | None
-    policy_chunks: list[tuple[str, int | None, str | None]]
+    policy_chunks: list[tuple[str, int | None, str | None] | tuple[str, int | None, str | None, str | None]]
     retrieval_method: str
     doc_extraction_status: str | None
     financial_summary: str | None
@@ -29,7 +30,6 @@ class AdvisorGraphState(TypedDict, total=False):
     conversation_history: list[tuple[str, str]]
     ml_intent_hint: str | None
     ml_intent_confidence: float
-    gemini_api_key: str
     gemini_model: str
 
     blocked_injection: bool
@@ -102,7 +102,12 @@ def _specialist_node(state: AdvisorGraphState) -> AdvisorGraphState:
     }
 
 
-def _synthesizer_node(state: AdvisorGraphState) -> AdvisorGraphState:
+def _synthesizer_node(state: AdvisorGraphState, config: RunnableConfig | None = None) -> AdvisorGraphState:
+    configurable = (config or {}).get("configurable") or {}
+    gemini_api_key = str(configurable.get("gemini_api_key") or "")
+    gemini_model = str(
+        configurable.get("gemini_model") or state.get("gemini_model") or "gemini-3.5-flash-lite"
+    )
     tool_out = SpecialistToolOutput(
         specialist=state.get("selected_specialist", "customer_advisory"),
         tool_name=state.get("tool_name", "explain_customer_guidance"),
@@ -115,8 +120,8 @@ def _synthesizer_node(state: AdvisorGraphState) -> AdvisorGraphState:
         locale=state.get("locale", "en"),
         tool_output=tool_out,
         conversation_history=state.get("conversation_history"),
-        gemini_api_key=state.get("gemini_api_key", ""),
-        gemini_model=state.get("gemini_model", "gemini-3.5-flash-lite"),
+        gemini_api_key=gemini_api_key,
+        gemini_model=gemini_model,
     )
     return {
         "assistant_reply": reply,

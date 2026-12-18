@@ -99,9 +99,9 @@ def test_langgraph_supervisor_routing_injection_guard_and_live_gemini_grounding(
             "locale": "en",
             "scope": "customer_advisor",
             "financial_summary": "Latest deterministic run (navisure-fin-engine-2026.1): protection_gap=15000000.00 INR.",
-            "gemini_api_key": cfg.gemini_api_key,
             "gemini_model": cfg.gemini_model,
-        }
+        },
+        config={"configurable": {"gemini_api_key": cfg.gemini_api_key, "gemini_model": cfg.gemini_model}},
     )
     assert fin_turn["selected_specialist"] == "life_cover_affordability"
     assert len(fin_turn["assistant_reply"]) > 15

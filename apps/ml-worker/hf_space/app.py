@@ -110,7 +110,13 @@ def _verify_safetensors_sha256(file_path: Path, expected_sha256: str | None) -> 
         while chunk := fh.read(4 * 1024 * 1024):
             h.update(chunk)
     digest = h.hexdigest().lower()
-    if expected_sha256 and digest != expected_sha256.lower():
+    if not expected_sha256:
+        app_env = os.getenv("APP_ENV", "production").strip().lower()
+        if app_env not in {"development", "dev", "test", "local"}:
+            raise RuntimeError(
+                f"SHA-256 manifest entry missing for {file_path.name}; refusing unverified weights in APP_ENV='{app_env}'."
+            )
+    elif digest != expected_sha256.lower():
         raise RuntimeError(
             f"SHA-256 verification failed for {file_path.name}: got {digest}, expected {expected_sha256}"
         )

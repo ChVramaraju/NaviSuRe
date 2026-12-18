@@ -195,7 +195,15 @@ async def _send_resend_email_raw(
 async def _process_single_outbox_row(conn: asyncpg.Connection, row: asyncpg.Record) -> str:
     """Process one claimed outbox event via guardrails, Resend (if email) and signed n8n webhook."""
     n8n_base = os.getenv("N8N_BASE_URL", "http://127.0.0.1:55678").rstrip("/")
-    webhook_secret = os.getenv("N8N_WEBHOOK_SECRET", "").strip() or "navisure-local-n8n-hmac-dev-key"
+    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    raw_webhook_secret = os.getenv("N8N_WEBHOOK_SECRET", "").strip()
+    if app_env not in {"development", "dev", "test", "local"} and (
+        not raw_webhook_secret or raw_webhook_secret == "navisure-local-n8n-hmac-dev-key"
+    ):
+        raise RuntimeError(
+            f"Refusing to dispatch outbox webhook in APP_ENV='{app_env}': N8N_WEBHOOK_SECRET is missing or uses a dev default."
+        )
+    webhook_secret = raw_webhook_secret or "navisure-local-n8n-hmac-dev-key"
     resend_key = os.getenv("RESEND_API_KEY", "").strip()
     resend_from = os.getenv("RESEND_FROM_EMAIL", "NaviSuRe <onboarding@resend.dev>")
 
@@ -232,7 +240,9 @@ async def _process_single_outbox_row(conn: asyncpg.Connection, row: asyncpg.Reco
             or 0
         )
 
-    channel_consented = True
+    is_urgent_txn = event_type.startswith(("consent.", "privacy.", "advisor.", "policylens."))
+    # Fail closed on missing notification preferences for non-urgent/optional channels.
+    channel_consented = bool(is_urgent_txn and channel in ("in_app", "email"))
     opted_out_all = False
     quiet_start = time(21, 0)
     quiet_end = time(8, 0)
@@ -261,7 +271,7 @@ async def _process_single_outbox_row(conn: asyncpg.Connection, row: asyncpg.Reco
         weekly_cap=weekly_cap,
         opted_out_all=opted_out_all,
         channel_consented=channel_consented,
-        is_urgent_transactional=event_type.startswith(("consent.", "privacy.", "advisor.", "policylens.")),
+        is_urgent_transactional=is_urgent_txn,
     )
 
     if decision.deferred_for_quiet_hours:

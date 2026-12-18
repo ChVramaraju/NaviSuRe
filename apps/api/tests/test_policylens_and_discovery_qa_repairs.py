@@ -114,6 +114,9 @@ class _FakeExecuteResult:
     def scalar_one_or_none(self) -> Any:
         return self._scalar
 
+    def first(self) -> Any:
+        return self._rows[0] if self._rows else None
+
 
 class _FakeRlsSession:
     """Deterministic fake AsyncSession exercising SQL orchestration without PostgreSQL."""
@@ -204,6 +207,9 @@ class _FakeRlsSession:
             did = str(p.get("did", ""))
             return _FakeExecuteResult(rows=list(self.chunks_by_doc.get(did, [])))
 
+        if "FROM public.recommendation_runs" in sql:
+            return _FakeExecuteResult(rows=[{"id": str(p.get("rid", "run-local-1"))}])
+
         if "FROM public.financial_calculation_runs" in sql:
             return _FakeExecuteResult(rows=[self.financial_run] if self.financial_run else [])
 
@@ -232,6 +238,7 @@ def _seed_sample_products(db: _FakeRlsSession) -> None:
         "product_name": "JanRakshak Pure Term Plan",
         "insurer_name": "Synthetic Life Co",
         "category": "pure_term",
+        "is_synthetic_fixture": True,
         "data_origin": "synthetic_demo",
         "pv_id": pv1,
         "source_url": "https://synthetic.example.com/janrakshak",
@@ -437,8 +444,8 @@ def test_specialist_routing_and_gemini_fallback_question_diversity(
             "locale": "en",
             "scope": "policylens",
             "policy_chunks": chunks,
-            "gemini_api_key": "dummy-gemini-key-for-fallback-test",
-        }
+        },
+        config={"configurable": {"gemini_api_key": "dummy-gemini-key-for-fallback-test"}},
     )
     res_surrender = advisor_supervisor_graph.invoke(
         {
@@ -446,8 +453,8 @@ def test_specialist_routing_and_gemini_fallback_question_diversity(
             "locale": "en",
             "scope": "policylens",
             "policy_chunks": chunks,
-            "gemini_api_key": "dummy-gemini-key-for-fallback-test",
-        }
+        },
+        config={"configurable": {"gemini_api_key": "dummy-gemini-key-for-fallback-test"}},
     )
     res_missing = advisor_supervisor_graph.invoke(
         {
@@ -455,8 +462,8 @@ def test_specialist_routing_and_gemini_fallback_question_diversity(
             "locale": "en",
             "scope": "policylens",
             "policy_chunks": chunks,
-            "gemini_api_key": "dummy-gemini-key-for-fallback-test",
-        }
+        },
+        config={"configurable": {"gemini_api_key": "dummy-gemini-key-for-fallback-test"}},
     )
     assert res_free["selected_specialist"] == "policy_auditor"
     assert "30 days" in res_free["assistant_reply"]

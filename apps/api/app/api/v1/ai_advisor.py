@@ -143,7 +143,9 @@ async def advisor_conversation_turn(
     effective_locale = lang_res.resolved_locale
     language_switched = lang_res.language_switched
 
-    policy_chunks: list[tuple[str, int | None, str | None]] = []
+    policy_chunks: list[
+        tuple[str, int | None, str | None] | tuple[str, int | None, str | None, str | None]
+    ] = []
     retrieval_method = "none"
     primary_extraction_status: str | None = None
     if payload.scope == "policylens":
@@ -203,7 +205,7 @@ async def advisor_conversation_turn(
             embed_res = await embed_texts_via_worker(
                 settings.effective_ml_worker_url,
                 [payload.message],
-                hf_token=settings.hf_token,
+                hf_token=settings.effective_ml_worker_auth_token,
                 mode=settings.ml_worker_mode,
             )
             embs = embed_res.get("embeddings") if isinstance(embed_res, dict) else None
@@ -302,7 +304,7 @@ async def advisor_conversation_turn(
                 settings.effective_ml_worker_url,
                 payload.message,
                 [c[0] for c in tagged_candidates],
-                hf_token=settings.hf_token,
+                hf_token=settings.effective_ml_worker_auth_token,
                 mode=settings.ml_worker_mode,
             )
             ranked_items = rerank_res.get("ranked") if isinstance(rerank_res, dict) else None
@@ -326,6 +328,7 @@ async def advisor_conversation_turn(
                 txt,
                 pg,
                 f"{d_name} · {sref}" if (did2 is not None and d_name and sref) else (sref or d_name),
+                d_name,
             )
             for txt, pg, sref, d_name in tagged_candidates
         ]
@@ -353,6 +356,19 @@ async def advisor_conversation_turn(
         else None
     )
 
+    cust_age_row = (
+        (
+            await db.execute(
+                text(
+                    "SELECT age_years FROM public.customer_profiles WHERE user_id = CAST(:uid AS uuid) LIMIT 1"
+                ),
+                {"uid": str(principal.user_id)},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    cust_age = int(cust_age_row["age_years"]) if (cust_age_row and cust_age_row["age_years"] is not None) else None
     product_rows = (
         (
             await db.execute(
@@ -367,10 +383,23 @@ async def advisor_conversation_turn(
                     FROM public.insurance_products p
                     JOIN public.insurers ins ON ins.id = p.insurer_id
                     JOIN public.product_versions pv ON pv.product_id = p.id AND pv.is_current = true
+                    WHERE pv.review_status = 'verified'
+                      AND (
+                        :allow_synth = true
+                        OR (p.is_synthetic_fixture = false AND p.publication_state = 'published_live')
+                      )
+                      AND (
+                        CAST(:cage AS integer) IS NULL
+                        OR (
+                          (pv.min_entry_age IS NULL OR pv.min_entry_age <= CAST(:cage AS integer))
+                          AND (pv.max_entry_age IS NULL OR pv.max_entry_age >= CAST(:cage AS integer))
+                        )
+                      )
                     ORDER BY p.is_synthetic_fixture ASC, p.product_name ASC
                     LIMIT 8
                     """
-                )
+                ),
+                {"allow_synth": not settings.is_non_dev_env, "cage": cust_age},
             )
         )
         .mappings()
@@ -490,7 +519,7 @@ async def advisor_conversation_turn(
     ml_intent = await classify_intent_via_worker(
         settings.effective_ml_worker_url,
         payload.message,
-        hf_token=settings.hf_token,
+        hf_token=settings.effective_ml_worker_auth_token,
         mode=settings.ml_worker_mode,
     )
     raw_conf = ml_intent.get("confidence", 0.0) if isinstance(ml_intent, dict) else 0.0
@@ -509,9 +538,13 @@ async def advisor_conversation_turn(
             "conversation_history": conversation_history,
             "ml_intent_hint": str(ml_intent["intent"]) if ml_intent else None,
             "ml_intent_confidence": ml_conf,
-            "gemini_api_key": settings.gemini_api_key,
-            "gemini_model": settings.gemini_model,
-        }
+        },
+        config={
+            "configurable": {
+                "gemini_api_key": settings.gemini_api_key,
+                "gemini_model": settings.gemini_model,
+            }
+        },
     )
 
     await db.execute(
@@ -678,29 +711,28 @@ async def advisor_portal_scoped_turn(
         "shared_shortlisted_plans": None,
     }
     if payload.appointment_id:
-        where_owner = (
-            "AND a.advisor_id = CAST(:aid AS uuid)"
-            if adv_row is not None and principal.role != "admin"
-            else ""
-        )
-        params: dict[str, object] = {"apid": payload.appointment_id}
-        if adv_row is not None and principal.role != "admin":
-            params["aid"] = str(adv_row["id"])
+        if adv_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the assigned advisor may access appointment-scoped customer briefs.",
+            )
         appt = (
             (
                 await db.execute(
                     text(
-                        f"""
+                        """
                         SELECT a.id, a.appointment_code, a.topic, a.share_financial_gap_summary,
                                a.share_horizon_and_dependents, a.share_shortlisted_plans,
-                               a.customer_notes, COALESCE(u.full_name, 'Client') AS customer_name
+                               a.customer_notes, COALESCE(u.full_name, 'Client') AS customer_name,
+                               public.navisure_has_consent(a.customer_user_id, 'insurance_suitability_matching'::public.consent_purpose) AS has_sharing_consent
                         FROM public.appointments a
                         LEFT JOIN public.users u ON u.id = a.customer_user_id
-                        WHERE (a.id::text = :apid OR a.appointment_code = :apid) {where_owner}
+                        WHERE (a.id::text = :apid OR a.appointment_code = :apid)
+                          AND a.advisor_id = CAST(:aid AS uuid)
                         LIMIT 1
                         """
                     ),
-                    params,
+                    {"apid": payload.appointment_id, "aid": str(adv_row["id"])},
                 )
             )
             .mappings()
@@ -711,24 +743,25 @@ async def advisor_portal_scoped_turn(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Assigned appointment not found or not accessible to this advisor.",
             )
-        # Never expose unconsented fields or private customer AI/PolicyLens records
+        active_share = bool(appt["has_sharing_consent"])
+        # Never expose unconsented fields, revoked-consent notes, or private AI/PolicyLens records
         scoped_brief = {
             "appointment_id": str(appt["id"]),
             "customer_display_name": str(appt["customer_name"]).split(" ")[0] + ".",
             "topic": str(appt["topic"]),
             "shared_financial_gap_summary": (
                 "Customer authorized sharing deterministic financial gap notes for this slot."
-                if appt["share_financial_gap_summary"]
+                if (active_share and appt["share_financial_gap_summary"])
                 else None
             ),
             "shared_horizon_and_dependents": (
                 f"Horizon/dependents sharing authorized. Notes: {str(appt['customer_notes'] or '')[:140]}"
-                if appt["share_horizon_and_dependents"]
+                if (active_share and appt["share_horizon_and_dependents"])
                 else None
             ),
             "shared_shortlisted_plans": (
                 "Customer authorized sharing shortlisted product selection."
-                if appt["share_shortlisted_plans"]
+                if (active_share and appt["share_shortlisted_plans"])
                 else None
             ),
         }
