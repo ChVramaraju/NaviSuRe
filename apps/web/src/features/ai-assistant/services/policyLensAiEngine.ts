@@ -12,6 +12,81 @@ export interface PolicyLensAiTurnParams {
   secondaryDocument?: PolicyLensDocumentAnalysis | null;
 }
 
+const PL_STOPWORDS = new Set([
+  "what",
+  "when",
+  "where",
+  "which",
+  "does",
+  "this",
+  "that",
+  "with",
+  "from",
+  "under",
+  "about",
+  "your",
+  "have",
+  "will",
+  "into",
+  "here",
+  "there",
+  "policy",
+  "document",
+  "clause",
+  "please",
+  "tell",
+  "show",
+  "cover",
+  "covered",
+  "guarantee",
+  "section",
+  "exact",
+]);
+
+const PL_GENERIC_TERMS = new Set([
+  "term",
+  "life",
+  "insurance",
+  "plan",
+  "india",
+  "indian",
+  "payable",
+  "pay",
+  "paid",
+  "amount",
+  "period",
+  "year",
+  "years",
+  "contract",
+]);
+
+const PL_SYNONYMS: Record<string, string[]> = {
+  "free-look": ["freelook", "free", "look", "cancel", "cancellation", "return"],
+  freelook: ["free-look", "free", "look", "cancel", "cancellation"],
+  grace: ["grace", "lapse", "lapsed", "unpaid", "due", "revival"],
+  surrender: ["surrender", "cancel", "refund", "paid-up", "paid", "value"],
+  gst: ["gst", "refund"],
+  tax: ["tax", "80c", "10(10d)"],
+  "80c": ["80c"],
+  suicide: ["suicide", "waiting", "12-month", "exclusion"],
+  waiting: ["waiting", "suicide", "month", "days", "exclusion"],
+  revival: ["revival", "reinstate", "reinstatement", "lapse"],
+  loan: ["loan", "borrow", "pledge"],
+  nominee: ["nominee", "beneficiary", "claimant"],
+  rider: ["rider", "accidental", "critical", "illness"],
+  portability: ["port", "portability", "employer", "resign", "leaving"],
+  helicopter: ["helicopter", "evacuation", "zurich", "overseas", "air"],
+  zurich: ["zurich", "overseas", "international", "evacuation"],
+};
+
+function tokenizePlQuery(text: string): string[] {
+  const raw = text
+    .toLowerCase()
+    .split(/[^a-z0-9\p{L}\p{N}-]+/u)
+    .filter((tok) => tok.length >= 2 && !PL_STOPWORDS.has(tok));
+  return Array.from(new Set(raw));
+}
+
 function buildQuote(
   doc: PolicyLensDocumentAnalysis,
   sectionIndex: number,
@@ -293,7 +368,98 @@ export function generatePolicyLensAiReply(
     };
   }
 
-  // 6. Default: "What does this policy cover?" / "Show exact wording"
+  // 6. Question-specific lexical section retrieval vs broad overview vs explicit Unknown
+  const isBroadOverviewQuery =
+    qLower.includes("summarize") ||
+    qLower.includes("summary") ||
+    qLower.includes("overview") ||
+    qLower.includes("exact wording") ||
+    qLower.includes("what is covered under this policy") ||
+    qLower.includes("what does this policy cover");
+
+  if (!isBroadOverviewQuery) {
+    const tokens = tokenizePlQuery(qLower);
+    const expandedTokens = new Set<string>(tokens);
+    for (const tok of tokens) {
+      for (const syn of PL_SYNONYMS[tok] ?? []) {
+        expandedTokens.add(syn);
+      }
+    }
+
+    const scoredSections = doc.sections
+      .map((sec, idx) => {
+        const haystack = `${sec.sectionName} ${sec.citation.sectionRef ?? ""} ${sec.verbatimWording} ${sec.plainLanguageSummary}`.toLowerCase();
+        const directHits = tokens.filter((t) => haystack.includes(t));
+        const specificDirectHits = directHits.filter((t) => !PL_GENERIC_TERMS.has(t));
+        const synHits = Array.from(expandedTokens).filter((t) => haystack.includes(t));
+        const score = directHits.length * 2 + synHits.length;
+        return {
+          sec,
+          idx,
+          score,
+          directCount: directHits.length,
+          specificDirectCount: specificDirectHits.length,
+        };
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    const specificQueryTokens = tokens.filter((t) => !PL_GENERIC_TERMS.has(t));
+    const best = scoredSections[0];
+    if (
+      !best ||
+      (specificQueryTokens.length > 0 && best.specificDirectCount === 0) ||
+      (tokens.length >= 2 && best.directCount === 0 && best.score < 2)
+    ) {
+      return {
+        messageId,
+        role: "assistant",
+        createdAt: now,
+        inputMode: params.inputMode,
+        dataOrigin: "simulated_local_preview",
+        content: `[Local Preview Simulation] **Unknown / Requires Review** — The extracted wording of ${doc.fileName} does not contain a clause answering "${params.question.trim()}". Do not assume unprinted benefits, tax deductions, or riders.`,
+        evidence: {
+          verdictLabel: "Unknown / Requires Review",
+          verbatimQuotes: [],
+          aiExplanationNote:
+            "No matching section was found in extracted document excerpts; escalate to human review or inspect the complete insurer policy bond.",
+          observationsOrConflicts: doc.conflictsDetected,
+          missingOrUnsupported: [
+            ...doc.missingInformation,
+            `No extracted wording found for query: "${params.question.trim().slice(0, 120)}".`,
+          ],
+        },
+        actions: [],
+      };
+    }
+
+    const topMatches = scoredSections.slice(0, 3).map((item) => item.idx);
+    for (const idx of topMatches) {
+      actions.push(jumpChipFor(idx));
+    }
+    const primarySec = doc.sections[topMatches[0]!]!;
+    return {
+      messageId,
+      role: "assistant",
+      createdAt: now,
+      inputMode: params.inputMode,
+      dataOrigin: "simulated_local_preview",
+      content: `[Local Preview Simulation] Based on **${primarySec.sectionName}**${primarySec.citation.sectionRef ? ` (${primarySec.citation.sectionRef})` : ""} in ${doc.fileName}: ${primarySec.plainLanguageSummary}`,
+      evidence: {
+        verdictLabel:
+          doc.extractionStatus === "requires_review" ? "Unknown / Requires Review" : "Supported",
+        verbatimQuotes: topMatches.map((idx) => buildQuote(doc, idx)),
+        aiExplanationNote: topMatches
+          .map((idx) => doc.sections[idx]!.plainLanguageSummary)
+          .join(" "),
+        observationsOrConflicts: doc.conflictsDetected,
+        missingOrUnsupported: doc.missingInformation,
+      },
+      actions,
+    };
+  }
+
+  // Broad overview ("What does this policy cover?" / "Summarize")
   const benefitIdx = doc.sections.findIndex((s) => s.category === "benefits");
   const chosenIdx = benefitIdx >= 0 ? benefitIdx : 0;
   if (doc.sections[chosenIdx]) {

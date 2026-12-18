@@ -368,7 +368,7 @@ export const recommendationService = {
     try {
       const requiredCover = context.needsApproachCoverInr ?? context.targetCoverGapInr;
       const payload = await apiFetchJson<unknown>(
-        { baseUrl },
+        { baseUrl, timeoutMs: 45_000 },
         "/api/v1/recommendations/evaluate",
         {
           method: "POST",
@@ -587,7 +587,7 @@ export const recommendationService = {
 
     try {
       const payload = await apiFetchJson<unknown>(
-        { baseUrl },
+        { baseUrl, timeoutMs: 45_000 },
         `/api/v1/recommendations/${encodeURIComponent(params.runId)}/qa`,
         {
           method: "POST",

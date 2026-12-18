@@ -30,6 +30,7 @@ import { ConversationalAssistantPanel } from "@/features/ai-assistant/components
 import type { AssistantActionChip } from "@/features/ai-assistant/model/aiAssistantTypes";
 import { generatePolicyLensAiReply } from "@/features/ai-assistant/services/policyLensAiEngine";
 import { submitLiveAdvisorTurn } from "@/features/ai-assistant/services/voiceApiClient";
+import { useAiAssistantStore } from "@/features/ai-assistant/store/useAiAssistantStore";
 import { D2ConsentGateCard } from "@/features/insurance-discovery/components/D2ConsentGateCard";
 import { useHydratedDiscoveryContext } from "@/features/insurance-discovery/hooks/useHydratedDiscoveryContext";
 import { getLiveApiBaseUrl } from "@/services/live-adapter";
@@ -93,7 +94,9 @@ export function PolicyAnalysisWorkbench({
   const doc = gated.analysis;
 
   const [verbatimOnly, setVerbatimOnly] = useState(false);
-  const [selectedSectionIdx, setSelectedSectionIdx] = useState(0);
+  const [sectionSelection, setSectionSelection] = useState({ analysisId, idx: 0 });
+  const selectedSectionIdx = sectionSelection.analysisId === analysisId ? sectionSelection.idx : 0;
+  const setSelectedSectionIdx = (idx: number) => setSectionSelection({ analysisId, idx });
   const [claimInput, setClaimInput] = useState("");
   const [claimBusy, setClaimBusy] = useState(false);
   const [reviewReason, setReviewReason] = useState("");
@@ -101,6 +104,12 @@ export function PolicyAnalysisWorkbench({
   const [docDownloadBusy, setDocDownloadBusy] = useState(false);
   const [docDownloadError, setDocDownloadError] = useState<string | null>(null);
   const liveConvIdRef = useRef<string | null>(null);
+  const setActivePolicyLensDocId = useAiAssistantStore((s) => s.setActivePolicyLensDocId);
+
+  useEffect(() => {
+    liveConvIdRef.current = null;
+    setActivePolicyLensDocId(analysisId);
+  }, [analysisId, setActivePolicyLensDocId]);
 
   const adapterOptions = useMemo(
     () => ({
@@ -717,6 +726,7 @@ export function PolicyAnalysisWorkbench({
 
           {/* Dedicated PolicyLens AI — Document-Scoped Assistant with Voice */}
           <ConversationalAssistantPanel
+            key={doc.analysisId}
             persona="policylens_ai"
             title="NaviSuRe PolicyLens AI — Your Policy Understanding Assistant"
             subtitle="Ask questions scoped strictly to the currently open document's extracted clauses, exclusions, claim verifier evidence, and missing schedules."

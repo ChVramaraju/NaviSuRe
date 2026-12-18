@@ -120,12 +120,13 @@ export function generateNaviSuReAiReply(
     };
   }
 
-  // 4. Lower-premium / affordability inquiry
+  // 4. Lower-premium / budget / affordability inquiry
   if (
     qLower.includes("affordable") ||
     qLower.includes("cheaper") ||
     qLower.includes("lower premium") ||
     qLower.includes("lower-premium") ||
+    qLower.includes("budget") ||
     qLower.includes("expensive") ||
     qLower.includes("cost")
   ) {
@@ -265,12 +266,13 @@ export function generateNaviSuReAiReply(
     };
   }
 
-  // 6. Why not recommended / exclusions / filtered out plans
+  // 6. Why not recommended / filtered out plans (preserve waiting-period exclusion queries for 7b)
   if (
-    qLower.includes("not recommended") ||
-    qLower.includes("excluded") ||
-    qLower.includes("filtered") ||
-    qLower.includes("exclusion")
+    (qLower.includes("not recommended") ||
+      qLower.includes("excluded") ||
+      qLower.includes("filtered") ||
+      (qLower.includes("exclusion") && !qLower.includes("waiting") && !qLower.includes("suicide"))) &&
+    !qLower.includes("waiting")
   ) {
     const excluded = params.evaluationRun?.nonRecommendedSummary ?? [];
     const sampleExcluded = excluded
@@ -322,7 +324,133 @@ export function generateNaviSuReAiReply(
     };
   }
 
+  // 7b. Product-specific Rider / Waiting / Surrender / Claim Ratio / Eligibility details
+  const mentionedProduct =
+    params.products.find((p) => qLower.includes(p.productName.toLowerCase())) ??
+    selectedCatalogProduct;
+  if (
+    mentionedProduct &&
+    (qLower.includes("rider") ||
+      qLower.includes("accidental") ||
+      qLower.includes("critical illness") ||
+      qLower.includes("waiting") ||
+      qLower.includes("suicide") ||
+      qLower.includes("surrender") ||
+      qLower.includes("paid-up") ||
+      qLower.includes("claim settlement") ||
+      qLower.includes("solvency"))
+  ) {
+    actions.push({
+      actionId: `act-dossier-${mentionedProduct.productId}`,
+      label: `Inspect ${mentionedProduct.productName} Dossier`,
+      type: "open_dossier",
+      productId: mentionedProduct.productId,
+    });
+    if (qLower.includes("rider") || qLower.includes("accidental") || qLower.includes("critical")) {
+      return {
+        messageId,
+        role: "assistant",
+        createdAt: now,
+        inputMode: params.inputMode,
+        dataOrigin: "simulated_local_preview",
+        content: `[Local Preview Simulation] For **${mentionedProduct.productName}**, documented rider options are: ${mentionedProduct.overlay.riderOptionsSummary}. Final availability remains ${STANDARD_UNDERWRITING_CAVEAT}`,
+        actions,
+      };
+    }
+    if (qLower.includes("surrender") || qLower.includes("paid-up")) {
+      return {
+        messageId,
+        role: "assistant",
+        createdAt: now,
+        inputMode: params.inputMode,
+        dataOrigin: "simulated_local_preview",
+        content: mentionedProduct.overlay.surrenderOrPaidUpNote
+          ? `[Local Preview Simulation] For **${mentionedProduct.productName}**, surrender / paid-up rule: ${mentionedProduct.overlay.surrenderOrPaidUpNote}`
+          : `[Local Preview Simulation] **Unknown / Not Verified** — surrender or paid-up values for ${mentionedProduct.productName} are not verified in the synthetic registry. Inspect the official insurer brochure or book an advisor consultation.`,
+        actions,
+      };
+    }
+    if (qLower.includes("claim settlement") || qLower.includes("solvency")) {
+      return {
+        messageId,
+        role: "assistant",
+        createdAt: now,
+        inputMode: params.inputMode,
+        dataOrigin: "simulated_local_preview",
+        content:
+          mentionedProduct.overlay.claimSettlementRatioPercent !== null
+            ? `[Local Preview Simulation] For **${mentionedProduct.productName}**, synthetic claim settlement reference is ${mentionedProduct.overlay.claimSettlementRatioPercent}%${mentionedProduct.overlay.solvencyRatioNote ? ` (Solvency: ${mentionedProduct.overlay.solvencyRatioNote})` : " (solvency ratio unverified)"}. Always cross-check current IRDAI filings.`
+            : `[Local Preview Simulation] **Unknown / Not Verified** — claim settlement ratio for ${mentionedProduct.productName} is not populated in this synthetic preview registry.`,
+        actions,
+      };
+    }
+    return {
+      messageId,
+      role: "assistant",
+      createdAt: now,
+      inputMode: params.inputMode,
+      dataOrigin: "simulated_local_preview",
+      content: `[Local Preview Simulation] For **${mentionedProduct.productName}**, waiting period & exclusion summary: ${mentionedProduct.overlay.waitingPeriodSummary}. Key notes: ${mentionedProduct.overlay.exclusionsToNote.join("; ")}.`,
+      actions,
+    };
+  }
+
+  // 7c. Tax / 80C / 10(10D) or Free-Look / Grace queries
+  if (qLower.includes("80c") || qLower.includes("10(10d)") || qLower.includes("tax")) {
+    return {
+      messageId,
+      role: "assistant",
+      createdAt: now,
+      inputMode: params.inputMode,
+      dataOrigin: "simulated_local_preview",
+      content:
+        "[Local Preview Simulation] Tax deductions (such as Section 80C or 10(10D) exemptions) depend on your chosen Indian tax regime (Old vs New), annual premium-to-sum-assured ratio, and active Income Tax Act rules — synthetic preview plans do not certify personal tax eligibility.",
+    };
+  }
+
+  if (qLower.includes("free-look") || qLower.includes("free look") || qLower.includes("grace period")) {
+    return {
+      messageId,
+      role: "assistant",
+      createdAt: now,
+      inputMode: params.inputMode,
+      dataOrigin: "simulated_local_preview",
+      content:
+        "[Local Preview Simulation] **Unknown / Not Verified** in catalogue summary — exact IRDAI free-look cancellation days and premium grace periods reside in the insurer's policy wording bond (verify in Product Dossier or inspect your uploaded wording in PolicyLens).",
+    };
+  }
+
   // 8. Default / Why recommended / What suits my family / What should I verify before purchase
+  const isRecommendationSummaryQuery =
+    qLower.includes("why") ||
+    qLower.includes("recommend") ||
+    qLower.includes("suit") ||
+    qLower.includes("fit") ||
+    qLower.includes("verify") ||
+    qLower.includes("top") ||
+    qLower.includes("family") ||
+    qLower.includes("gap") ||
+    qLower.includes("help") ||
+    qLower.length < 24;
+
+  if (selectedRec && !isRecommendationSummaryQuery) {
+    actions.push({
+      actionId: `act-dossier-${selectedRec.product.productId}`,
+      label: `Inspect ${selectedRec.product.productName} Dossier`,
+      type: "open_dossier",
+      productId: selectedRec.product.productId,
+    });
+    return {
+      messageId,
+      role: "assistant",
+      createdAt: now,
+      inputMode: params.inputMode,
+      dataOrigin: "simulated_local_preview",
+      content: `[Local Preview Simulation] **Unknown / Not Verified for "${q.slice(0, 120)}"** — The 14 synthetic benchmark plans in this preview do not contain verified evidence addressing that specific topic. Meanwhile, your top deterministic eligible match remains ${selectedRec.product.productName} (${selectedRec.compositeFitScore}/100). Open its Dossier or consult an advisor for verified insurer filings.`,
+      actions,
+    };
+  }
+
   if (selectedRec) {
     actions.push({
       actionId: `act-dossier-${selectedRec.product.productId}`,
