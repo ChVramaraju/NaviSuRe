@@ -175,8 +175,8 @@ class TestDatabaseFoundation(unittest.TestCase):
     def test_01_supabase_migration_parity_and_seed_counts(self) -> None:
         db_migs = sorted(MIGRATIONS_DIR.glob("0*.sql"))
         sb_migs = sorted(SUPABASE_MIGRATIONS_DIR.glob("202612130*.sql"))
-        self.assertEqual(len(db_migs), 14)
-        self.assertEqual(len(sb_migs), 14)
+        self.assertEqual(len(db_migs), 17)
+        self.assertEqual(len(sb_migs), 17)
         for dm, sm in zip(db_migs, sb_migs, strict=True):
             self.assertEqual(
                 hashlib.sha256(dm.read_bytes()).hexdigest(),

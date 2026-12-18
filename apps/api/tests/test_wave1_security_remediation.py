@@ -519,7 +519,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         vis_null = psql_exec(
             """
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
+            SET LOCAL request.jwt.claims = '{"role":"anon"}';
             SET LOCAL ROLE anon;
             SELECT public.navisure_advisor_slot_visible(NULL)::text;
             COMMIT;
@@ -530,7 +530,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         anon_unverified = psql_exec(
             f"""
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{{"role":"anon"}}', true);
+            SET LOCAL request.jwt.claims = '{{"role":"anon"}}';
             SET LOCAL ROLE anon;
             SELECT id::text FROM public.advisor_availability_slots WHERE id = '{slot_id}'::uuid;
             COMMIT;
@@ -541,7 +541,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         cust_unverified = psql_exec(
             f"""
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{claims_ca}', true);
+            SET LOCAL request.jwt.claims = '{claims_ca}';
             SET LOCAL ROLE authenticated;
             SELECT public.navisure_advisor_slot_visible('{adv_id}'::uuid)::text;
             COMMIT;
@@ -552,7 +552,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         owner_unverified = psql_exec(
             f"""
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{claims_adv}', true);
+            SET LOCAL request.jwt.claims = '{claims_adv}';
             SET LOCAL ROLE authenticated;
             SELECT count(*)::text FROM public.advisor_availability_slots WHERE id = '{slot_id}'::uuid;
             COMMIT;
@@ -565,7 +565,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         adm_upd = psql_exec(
             f"""
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{claims_adm}', true);
+            SET LOCAL request.jwt.claims = '{claims_adm}';
             SET LOCAL ROLE authenticated;
             UPDATE public.users SET account_status = 'suspended', suspension_reason = 'Wave1 admin check' WHERE id = '{cust_b}'::uuid;
             UPDATE public.advisors SET verification_stage = 'verified' WHERE id = '{adv_id}'::uuid;
@@ -580,7 +580,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         idor_book = psql_exec(
             f"""
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{claims_ca}', true);
+            SET LOCAL request.jwt.claims = '{claims_ca}';
             SET LOCAL ROLE authenticated;
             SELECT public.book_advisor_slot('{cust_b}'::uuid, '{adv_id}'::uuid, '{slot_id}'::uuid);
             COMMIT;
@@ -592,7 +592,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         anon_kyc = psql_exec(
             """
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
+            SET LOCAL request.jwt.claims = '{"role":"anon"}';
             SET LOCAL ROLE anon;
             SELECT contact_email, kyc_document_path, user_id FROM public.advisors LIMIT 1;
             COMMIT;
@@ -603,7 +603,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         anon_uid = psql_exec(
             """
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
+            SET LOCAL request.jwt.claims = '{"role":"anon"}';
             SET LOCAL ROLE anon;
             SELECT user_id FROM public.advisors LIMIT 1;
             COMMIT;
@@ -615,7 +615,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         anon_ok = psql_exec(
             f"""
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{{"role":"anon"}}', true);
+            SET LOCAL request.jwt.claims = '{{"role":"anon"}}';
             SET LOCAL ROLE anon;
             SELECT full_name FROM public.advisors WHERE id = '{adv_id}'::uuid;
             COMMIT;
@@ -626,7 +626,7 @@ def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str
         anon_slot_ok = psql_exec(
             f"""
             BEGIN;
-            SELECT set_config('request.jwt.claims', '{{"role":"anon"}}', true);
+            SET LOCAL request.jwt.claims = '{{"role":"anon"}}';
             SET LOCAL ROLE anon;
             SELECT id::text FROM public.advisor_availability_slots WHERE id = '{slot_id}'::uuid;
             COMMIT;
