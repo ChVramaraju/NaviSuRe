@@ -18,6 +18,11 @@
 
 This owner branch unifies NaviSuRe's **commercial Hugging Face model constellation & ZeroGPU Space worker**, **LangGraph Supervisor + 6 bounded specialists**, **PyMuPDF + RapidOCR document intelligence (`navisure_docintel`)**, **isolated Voice/PSTN service guard**, **Redis/ARQ transactional outbox + 8 migrated n8n Cloud workflows**, and the **formal engineering deliverables (`docs/final-deliverables/`)**.
 
+### Problem Solved & Core Purpose (`BFSI-02`)
+
+- **Problem Addressed:** Insurance AI assistants frequently fabricate coverage figures, expose policy claims without verbatim citations, risk commercial-licensing violations (`cc-by-nc-sa-4.0`), fail to block prompt injections, or send unconsented notifications at inappropriate hours.
+- **What This Workstream Solves:** Keeps deterministic arithmetic and hard suitability gates strictly outside LLMs, enforces commercial Apache-2.0/MIT model governance, grounds PolicyLens verification in PDF/OCR bounding spans + NLI entailment, locks unverified PSTN calling (`HTTP 423`), and enforces IST quiet hours & HMAC webhook signatures on outbox workflows.
+
 ---
 
 ## Hybrid CPU / ZeroGPU Inference & LangGraph Routing
@@ -95,12 +100,74 @@ sequenceDiagram
 
 ---
 
-## Verification & Local Commands
+## Environment, Data Locations, Running & Verification
+
+### 1. Environment Variables & Data / Artifact Locations
+
+| Variable Group | Key Variables | Purpose |
+|---|---|---|
+| **ML & HF ZeroGPU** | `HF_TOKEN`, `INDICBERT_HF_TOKEN`, `INDICBERT_FT_REPO_ID`, `ML_WORKER_URL`, `ML_WORKER_MODE`, `ML_ZEROGPU_DAILY_QUOTA_SECONDS`, `ML_DEVICE`, `ML_MAX_RESIDENT_MODELS`, `ML_PRELOAD_ON_STARTUP` | Controls HF Gradio ZeroGPU Space (`chvramaraju/navisure-ml-worker`), `300s/day` quota cap, and local CPU LRU cache |
+| **Agents & Voice Guard** | `GEMINI_API_KEY`, `GEMINI_MODEL`, `TELEPHONY_PROVIDER_ENABLED=false` | Supervisor synthesis (`gemini-3.5-flash-lite`) and PSTN telephony safety lock (`HTTP 423`) |
+| **Outbox & n8n Cloud** | `REDIS_URL`, `DATABASE_DIRECT_URL`, `N8N_CLOUD_URL`, `N8N_WEBHOOK_BASE_URL`, `N8N_WEBHOOK_SECRET` | Redis/ARQ outbox polling, `21:00–08:00 IST` quiet hours, and `X-NaviSuRe-Signature` HMAC webhooks |
+
+- **Data, Corpora & Artifact Locations:**
+  - Synthetic Training & Evaluation Corpus: `ml/datasets/synthetic_domain_corpus.py`.
+  - Model Registry & Benchmark Reports: `ml/registry/model_manifest.json`, `ml/evaluation/reports/*.json`, `apps/ml-worker/hf_space/artifacts_manifest.json`.
+  - Local Checkpoints Cache (gitignored): `models/cache/` (`*.safetensors` excluded from Git).
+  - Workflow Definitions & Cloud Migration Evidence: `automation/n8n/workflows/*.json` and `automation/n8n/migration-archive/`.
+
+### 2. Running Locally & Verification Commands
 
 ```bash
 # Lint all ML, Agents, DocIntel, Voice & Outbox code with Ruff
 ./apps/api/.venv/Scripts/ruff.exe check --config pyproject.toml agents automation document-intelligence ml apps/ml-worker apps/voice-service
 
-# Run ML Specialist & OOD Benchmarks (using configured checkpoints/HF Space)
+# Validate registry, eval report, HF artifacts & n8n workflow JSONs (matches CI check)
+python -c "import json, pathlib; [json.loads(p.read_text(encoding='utf-8')) for pat in ('ml/registry/*.json','ml/evaluation/reports/*.json','automation/n8n/workflows/*.json','apps/ml-worker/hf_space/artifacts_manifest.json') for p in sorted(pathlib.Path('.').glob(pat))]"
+
+# Run LangGraph Specialist Benchmark (6/6 routing accuracy + injection blocking)
 ./apps/api/.venv/Scripts/python.exe ml/evaluation/benchmark_specialists.py
+
+# Run OOD & 6-Model ML Benchmarks / Fine-Tuning (requires ML dependencies from apps/ml-worker/pyproject.toml)
+python ml/evaluation/benchmark_generalization.py
+python ml/evaluation/benchmark_all_six_models.py
+python ml/training/finetune_indicbert_intent.py
+python ml/training/finetune_minilm_semantic.py
+
+# Run Local ML Worker (:58002), Locked Voice Guard (:58001), or ARQ Outbox Worker
+cd apps/ml-worker && uvicorn server:app --host 127.0.0.1 --port 58002
+cd apps/voice-service && ../../apps/api/.venv/Scripts/uvicorn.exe app:app --host 127.0.0.1 --port 58001
+./apps/api/.venv/Scripts/arq.exe automation.workers.outbox_processor.WorkerSettings
 ```
+
+---
+
+## AI Usage & Transparency (Models, APIs, Agents & Coding Assistants)
+
+- **Models & APIs:** Combines the `6` commercial Hugging Face models above (`chvramaraju/navisure-ml-worker` Space via Gradio 5 + ZeroGPU) with **Google Gemini API** (`gemini-3.5-flash-lite`) for Supervisor synthesis, **LangGraph** (`1` Supervisor + `6` bounded specialists in `agents/`), **PyMuPDF + RapidOCR** (`document-intelligence/`), and the isolated PSTN telephony safety service (`apps/voice-service`, while browser 9-locale Sarvam/Gemini voice runs in `apps/api`).
+- **AI Coding Assistants:** AI coding assistants (including Antigravity / Gemini coding assistants) assisted with scaffolding, refactoring, benchmark script creation, and formal deliverable structuring during ZENITH 2K26, with all license checks, model evaluations, and guardrails verified by Team SyNtRax.
+
+---
+
+## Originality Declaration, Pre-Built Code & Licences
+
+- **Originality Declaration:** All agent graphs/specialists (`agents/`), document intelligence parsers (`document-intelligence/`), fine-tuning/benchmarking pipelines (`ml/`), Gradio ZeroGPU Space wrapper (`apps/ml-worker/`), voice safety gateway (`apps/voice-service/`), and ARQ/n8n workflow definitions (`automation/`) were originally authored by **Team SyNtRax** for **ZENITH 2K26 (BFSI-02)**. No code from prior projects, past hackathons, or other teams was reused.
+- **Open-Source Frameworks, Libraries & Model Licences:**
+
+| Component | Libraries / Checkpoints | Licence |
+|---|---|---|
+| **ML Inference & Training** | `torch`, `scikit-learn`, `numpy` (`BSD-3-Clause`); `transformers`, `sentence-transformers`, `datasets`, `accelerate`, `safetensors`, `gradio` (`Apache-2.0`) | `Apache-2.0` / `BSD-3-Clause` |
+| **6 Mandatory HF Models** | `MiniLM-L12` (`Apache-2.0`), `flan-t5-base` (`Apache-2.0`), `IndicBERTv2-MLM-only` (`MIT`), `bge-reranker-base` (`MIT`), `bart-large-mnli` (`MIT`), `impira/layoutlm-document-qa` (`MIT`) | `Apache-2.0` / `MIT` (`microsoft/layoutlmv3-base` `cc-by-nc-sa-4.0` blocked) |
+| **Agents & Services** | `langgraph`, `langchain-core`, `fastapi`, `pydantic`, `arq`, `redis`, `python-docx` (`MIT`); `httpx`, `uvicorn` (`BSD-3-Clause`) | `MIT` / `BSD-3-Clause` |
+| **DocIntel OCR & Automation** | `rapidocr-onnxruntime` (`Apache-2.0`), `pypdf` (`BSD-3-Clause`), `pymupdf` (dual `AGPL-3.0` / Commercial), `n8n` workflows (`automation/n8n/`) | `Apache-2.0` / `BSD` / `AGPL-3.0` (`pymupdf`) / n8n Sustainable Use License |
+
+> *Repository Licence Note:* No standalone root `LICENSE` file is bundled yet; all upstream libraries and model weights retain their declared licences.
+
+---
+
+## Limitations & Known Issues
+
+1. **Synthetic Training & Evaluation Scale:** `ml/datasets/synthetic_domain_corpus.py` uses small curated synthetic corpora (`72` train / `12` val / `12` test for IndicBERTv2; `30` train / `6` val / `6` test for MiniLM-L12), and `ml/registry/model_manifest.json` explicitly sets `cloud_production_deployed: false` until real labelled production data passes validation.
+2. **NLI & CPU Latency Bounds:** `facebook/bart-large-mnli` achieved `0.6667` verdict accuracy on `3` OOD cases (`generalization_and_agent_eval_report.json`); CPU fallback benchmarks showed `~23.7s` latency on `bge-reranker-base` (`pretrained_and_governance_report.json`). PolicyLens fails closed to `Unknown / Requires Human Review` on insufficient or illegible PDF evidence.
+3. **ZeroGPU Daily Quota & Cold Starts:** Hosted HF ZeroGPU Space enforces a shared `300 GPU-sec/day` quota (`SpaceQuotaLedger`) with cold starts up to `~65s`.
+4. **Gated Voice & External Automation Dependencies:** `apps/voice-service` deterministically returns `HTTP 423 Locked` (`TELEPHONY_PROVIDER_ENABLED=false`), and the ARQ/n8n Cloud pipeline requires live `REDIS_URL`, `DATABASE_DIRECT_URL`, and `N8N_WEBHOOK_SECRET` credentials.
