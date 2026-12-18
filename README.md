@@ -18,6 +18,11 @@
 
 This owner branch contains the complete **NaviSuRe user interface, monorepo package architecture, ADR-001 visual design system, autonomous WebGL particle intro, 9-language localization parity, dual API/Mock adapter layer, and Vercel deployment configuration** (`apps/web/` + `packages/*`).
 
+### Problem Solved & Core Purpose (`BFSI-02`)
+
+- **Problem Addressed:** Most insurance interfaces force households into English-only lead forms with hidden assumptions, blur marketing copy with policy clauses, and expose raw financial uncertainty poorly across mobile/desktop roles.
+- **What the Frontend Solves:** Provides a warm, WCAG 2.2 AA-targeted multi-role interface (Customer, Advisor, Admin) in `9` Indian languages with explicit DPDP consent controls, visual separation between verbatim PolicyLens evidence and AI summaries, tri-state discovery (`known` / `explicit_zero` / `unknown`), and clearly labeled `FutureShield` sensitivity visualizations.
+
 ---
 
 ## Monorepo Frontend Architecture & Workspace Graph
@@ -125,15 +130,72 @@ flowchart LR
   PUSH --> VERCEL["Vercel Build (Root: apps/web)\napps/web/vercel.json ignoreCommand:\nBuilds when package.json present; skips owner non-FE branches"]
 ```
 
-### Local Development
+### Local Development, Environment Variables & Data Locations
+
+#### 1. Key Environment Variables (`apps/web/.env.local`)
+
+| Variable | Example / Default | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_APP_ENV` | `development` | Frontend runtime environment (`development` \| `production`) |
+| `NEXT_PUBLIC_SERVICE_MODE` | `mock` \| `live` | `mock` runs standalone with synthetic fixtures; `live` connects to FastAPI + Supabase SSR |
+| `NEXT_PUBLIC_API_BASE_URL` | `http://127.0.0.1:58000/api/v1` | FastAPI gateway URL consumed by `live-adapter.ts` |
+| `NEXT_PUBLIC_APP_URL` | `https://syntraxapp.xyz` | Public site origin for OAuth redirects and metadata |
+| `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | Public Supabase project URL for browser SSR client |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `<anon-jwt>` | Browser-safe Supabase anon key (never place service role keys in `NEXT_PUBLIC_*`) |
+
+#### 2. Data, Fixtures & Localization Locations
+
+- **Synthetic Preview Fixtures (`mock` mode):** `apps/web/src/services/mock-data.ts`, `apps/web/src/features/policylens/model/syntheticPolicyFixtures.ts`, `apps/web/src/features/onboarding/ai/mockExtractionAdapter.ts`.
+- **9-Language Translation Catalogs (`next-intl`):** `apps/web/messages/{en,hi,te,ta,kn,ml,bn,mr,gu}.json`.
+- **Branding & Visual Verification Demos:** `apps/web/public/branding/` and `docs/design/demos/`.
+
+#### 3. Run & Test Commands
 
 ```bash
 cp apps/web/.env.example apps/web/.env.local
 pnpm install --frozen-lockfile
+
+# Run frontend locally (http://127.0.0.1:3000)
+pnpm --filter @navisure/web dev
+
+# Static checks, production build, Vitest unit/component tests & Playwright E2E
 pnpm typecheck
 pnpm lint
+pnpm build
 pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000
-pnpm --filter @navisure/web dev
+pnpm --filter @navisure/web test:e2e   # 20 specs in apps/web/e2e/ (requires Playwright Chromium)
 ```
 
-> Configure public runtime variables (`NEXT_PUBLIC_APP_ENV`, `NEXT_PUBLIC_SERVICE_MODE`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_URL`) in [`apps/web/.env.local`](apps/web/.env.example). Never place privileged server secrets in `NEXT_PUBLIC_*` keys.
+> Never place privileged server secrets in `NEXT_PUBLIC_*` keys.
+
+---
+
+## AI Usage & Transparency (Models, APIs, Agents & Coding Assistants)
+
+- **AI Surface Integration (Live Mode):** Connects via `apps/web/src/services/live-adapter.ts` and `@navisure/api-client` to `apps/api` for LangGraph Supervisor Advisor chats (`/advisor-ai`, `/advisor/ai`), 9-language Sarvam/Gemini Voice STT/TTS (`/voice`, `/advisor/voice` via Web Audio API), PolicyLens NLI/LayoutLM evidence views (`/policy-lens/[id]`, `/advisor/policylens`), and Admin 6-model HF ZeroGPU quota telemetry (`/admin/models`).
+- **Mock Preview Fallback:** When `NEXT_PUBLIC_SERVICE_MODE=mock`, `mockExtractionAdapter.ts` and `mock-adapter.ts` simulate extraction and responses strictly using labeled synthetic fixtures.
+- **AI Coding Assistants:** AI coding assistants (including Antigravity / Gemini coding assistants) were used during ZENITH 2K26 for UI component drafting, localization scaffolding, refactoring, and Vitest/Playwright test authoring, with all design tokens, accessibility checks, and code reviewed by Team SyNtRax.
+
+---
+
+## Originality Declaration, Pre-Built Code & Licences
+
+- **Originality Declaration:** All frontend routes, feature modules, shared workspace packages (`packages/*`), and `ADR-001` design tokens were originally written by **Team SyNtRax** for **ZENITH 2K26 (BFSI-02)**. No application code from past projects, prior hackathons, or other teams was copied.
+- **Open-Source Libraries & Templates Declared (`apps/web/package.json`):**
+
+| Category | Packages | Licence |
+|---|---|---|
+| **Core Framework & Styling** | `next`, `react`, `react-dom`, `tailwindcss`, `@tailwindcss/postcss`, `clsx`, `tailwind-merge`, `class-variance-authority`, `radix-ui` (shadcn-style primitive composition) | `MIT` |
+| **3D, Motion & Charts** | `three`, `@react-three/fiber`, `@react-three/drei`, `motion`, `recharts` (`MIT`); `gsap` + `ScrollTrigger` | `MIT` / GSAP Standard "No Charge" License |
+| **State, Forms, i18n & Auth** | `@tanstack/react-query`, `zustand`, `react-hook-form`, `@hookform/resolvers`, `zod`, `next-intl`, `@supabase/ssr`, `@supabase/supabase-js` (`MIT`); `lucide-react` | `MIT` / `ISC` (`lucide-react`) |
+| **Testing & A11y Tooling** | `vitest`, `@testing-library/react`, `@testing-library/jest-dom`, `jsdom`, `eslint` (`MIT`); `@playwright/test`, `@axe-core/playwright` (`Apache-2.0` / `MPL-2.0`) | Permissive OSS (`MIT` / `Apache-2.0` / `MPL-2.0`) |
+
+> *Repository Licence Note:* No standalone root `LICENSE` file is bundled yet; upstream packages remain under their declared licences.
+
+---
+
+## Limitations & Known Issues
+
+1. **Mock vs. Live Backend Dependency:** Standalone preview (`NEXT_PUBLIC_SERVICE_MODE=mock`) operates solely on clearly labeled synthetic fixtures; full persistence, PolicyLens PDF parsing, and real AI inference in `live` mode require a running FastAPI backend (`apps/api`) and Supabase project.
+2. **Browser Audio & WebGL Constraints:** Browser microphone capture (`/voice`, `/advisor/voice`) requires `localhost` or HTTPS permissions (`MediaRecorder`/Web Audio API). The WebGL particle intro honors `prefers-reduced-motion` and falls back cleanly on devices without WebGL acceleration.
+3. **E2E Prerequisites & Localization Review:** Running `pnpm --filter @navisure/web test:e2e` requires Chromium binaries installed (`pnpm --filter @navisure/web exec playwright install chromium`). Regional `9`-language insurance copy (`apps/web/messages/*.json`) awaits formal legal/IRDAI linguistic review prior to any real-world deployment.
