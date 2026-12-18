@@ -221,7 +221,10 @@ export const policyLensService = {
         ok: true,
         mode: "live_verified",
         data: parsed.data,
-        message: "Loaded verified live PolicyLens document.",
+        message:
+          parsed.data.dataOrigin === "live_verified"
+            ? "Loaded verified live PolicyLens document."
+            : "Loaded PolicyLens document (review required).",
       };
     } catch (err) {
       return formatLiveError(err, "Live PolicyLens document lookup");

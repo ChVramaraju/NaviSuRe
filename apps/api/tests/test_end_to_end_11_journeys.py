@@ -170,7 +170,7 @@ async def test_frontend_live_contracts_and_journeys_end_to_end(
         analysis_res = await client.get(f"/api/v1/policylens/analyses/{aid1}", headers=headers)
         assert analysis_res.status_code == 200
         a_json = analysis_res.json()
-        assert a_json["dataOrigin"] == "live_verified"
+        assert a_json["dataOrigin"] == "unverified_upload"
         assert len(a_json["sections"]) == 2
 
         comp = await client.post(

@@ -40,6 +40,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
+    cfg.validate_production_secrets()
     app = FastAPI(
         title=cfg.api_title,
         version=cfg.api_version,

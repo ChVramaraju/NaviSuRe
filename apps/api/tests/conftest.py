@@ -48,11 +48,14 @@ def psql_exec(
             with psycopg.connect(ci_db_url, autocommit=True) as conn:
                 cur = conn.execute(content)
                 out = ""
-                if cur.description is not None:
-                    rows = cur.fetchall()
-                    out = "\n".join(
-                        "|".join("" if v is None else str(v) for v in row) for row in rows
-                    )
+                while True:
+                    if cur.description is not None:
+                        rows = cur.fetchall()
+                        out = "\n".join(
+                            "|".join("" if v is None else str(v) for v in row) for row in rows
+                        )
+                    if not cur.nextset():
+                        break
             return subprocess.CompletedProcess(
                 args=["psycopg"], returncode=0, stdout=out, stderr=""
             )
@@ -94,6 +97,7 @@ def mint_test_jwt(user_id: str, secret: str) -> str:
         {
             "sub": user_id,
             "role": "authenticated",
+            "aud": "authenticated",
             "iat": int(now.timestamp()),
             "exp": int((now + timedelta(hours=1)).timestamp()),
         },

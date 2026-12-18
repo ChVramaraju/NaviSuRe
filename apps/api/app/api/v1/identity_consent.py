@@ -496,7 +496,7 @@ async def login_with_password(
     available_roles = ["customer"]
     if uid:
         acct_status: str | None = None
-        with contextlib.suppress(Exception):
+        try:
             async with open_service_session(settings) as svc_db:
                 row = (
                     await svc_db.execute(
@@ -506,6 +506,11 @@ async def login_with_password(
                 ).mappings().first()
                 if row:
                     acct_status = str(row["acct_status"])
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to verify account status. Please retry shortly.",
+            ) from exc
         if acct_status in ("suspended", "deactivated", "deletion_requested"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

@@ -464,7 +464,7 @@ async def list_model_registry(
     ml_health = (
         await probe_ml_worker_health(
             worker_url,
-            hf_token=settings.hf_token,
+            hf_token=settings.effective_ml_worker_auth_token,
             mode=settings.ml_worker_mode,
             timeout_seconds=settings.ml_worker_health_timeout_seconds,
         )
@@ -1590,7 +1590,7 @@ async def get_admin_platform_status(
             return None
         return await probe_ml_worker_health(
             ml_worker_url,
-            hf_token=settings.hf_token,
+            hf_token=settings.effective_ml_worker_auth_token,
             mode=settings.ml_worker_mode,
             timeout_seconds=settings.ml_worker_health_timeout_seconds,
         )

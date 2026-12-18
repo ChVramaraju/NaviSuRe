@@ -223,7 +223,7 @@ async def test_stage2_and_stage3_evidence_governance_and_admin_rbac(
 
         ana_res = await client.get(f"/api/v1/policylens/analyses/{aid}", headers=cust_headers)
         assert ana_res.status_code == 200
-        assert ana_res.json()["dataOrigin"] == "live_verified"
+        assert ana_res.json()["dataOrigin"] == "unverified_upload"
 
         vc_res = await client.post(
             f"/api/v1/policylens/analyses/{aid}/verify-claim",

@@ -88,6 +88,7 @@ async def test_phase_b_jit_provisioning_uuid_stability_collision_and_role_guards
             jwt_secret=jwt_secret,
             full_name="Ramaraju Chekuri",
             role="admin",  # Forged non-DB role must NOT elevate privileges
+            email_verified=True,
         )
         me_a = await client.get(
             "/api/v1/auth/me",
@@ -114,6 +115,7 @@ async def test_phase_b_jit_provisioning_uuid_stability_collision_and_role_guards
             email=email_a,
             jwt_secret=jwt_secret,
             full_name="Impostor User",
+            email_verified=True,
         )
         res_col = await client.get(
             "/api/v1/auth/me",

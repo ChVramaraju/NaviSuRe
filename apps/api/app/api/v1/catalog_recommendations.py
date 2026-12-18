@@ -221,7 +221,7 @@ async def evaluate_recommendations(
             settings.effective_ml_worker_url,
             f"Term life protection cover {payload.required_cover_inr} INR tenure {payload.preferred_tenure_years} years",
             passages,
-            hf_token=settings.hf_token,
+            hf_token=settings.effective_ml_worker_auth_token,
             mode=settings.ml_worker_mode,
         )
         raw_ranked = rerank_telemetry.get("ranked") if isinstance(rerank_telemetry, dict) else None

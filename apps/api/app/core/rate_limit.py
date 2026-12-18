@@ -11,7 +11,7 @@ import time
 from collections import defaultdict, deque
 
 import redis.asyncio as aioredis
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
@@ -70,7 +70,12 @@ async def is_token_revoked(token: str, settings: Settings) -> bool:
         try:
             val = await client.get(f"navisure:revoked_jwt:{digest}")
             return bool(val == "1")
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if settings.is_non_dev_env:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Session revocation store is temporarily unavailable.",
+                ) from exc
             return False
     return False
 

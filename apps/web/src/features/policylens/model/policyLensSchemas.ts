@@ -86,12 +86,12 @@ export const livePolicyAnalysisSchema = z.object({
   conflictsDetected: z.array(z.string()),
   missingInformation: z.array(z.string()),
   claims: z.array(livePolicyClaimVerdictSchema),
-  dataOrigin: z.literal("live_verified"),
+  dataOrigin: z.enum(["live_verified", "unverified_upload", "requires_review"]),
 });
 
 export const livePolicyUploadResponseSchema = z.object({
   jobId: z.string().min(1),
   analysisId: z.string().min(1),
   extractionStatus: z.enum(["queued", "extracting", "layout_analyzing", "completed", "requires_review"]),
-  dataOrigin: z.literal("live_verified"),
+  dataOrigin: z.enum(["live_verified", "unverified_upload", "requires_review"]),
 });

@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str = Field(default="")
     supabase_service_role_key: str = Field(default="")
     supabase_jwt_secret: str = Field(default="")
+    verification_proof_secret: str = Field(default="")
     supabase_jwt_audience: str = Field(default="authenticated")
     supabase_jwks_url: str = Field(default="http://localhost:54321/auth/v1/.well-known/jwks.json")
     redis_url: str = Field(default="")
@@ -69,6 +70,7 @@ class Settings(BaseSettings):
     n8n_webhook_base_url: str = Field(default="http://127.0.0.1:55678/webhook")
     n8n_webhook_secret: str = Field(default="")
     ml_worker_url: str = Field(default="")
+    ml_worker_api_key: str = Field(default="")
     hf_token: str = Field(default="")
     ml_worker_mode: str = Field(default="auto")
     ml_worker_health_timeout_seconds: float = Field(default=6.0)
@@ -85,6 +87,10 @@ class Settings(BaseSettings):
     telephony_provider_enabled: bool = Field(default=False)
 
     financial_engine_version: str = Field(default="navisure-fin-engine-2026.1")
+
+    @property
+    def effective_ml_worker_auth_token(self) -> str:
+        return self.ml_worker_api_key.strip() or self.hf_token.strip()
 
     @property
     def effective_ml_worker_url(self) -> str:
@@ -107,6 +113,37 @@ class Settings(BaseSettings):
             return False
         url = self.effective_ml_worker_url.lower()
         return ".hf.space" in url or "huggingface.co/spaces" in url
+
+    @property
+    def is_non_dev_env(self) -> bool:
+        return self.app_env.strip().lower() not in {"development", "dev", "test", "local"}
+
+    def validate_production_secrets(self) -> None:
+        """Fail closed at startup in staging/production when required secrets are missing or dev defaults."""
+        if not self.is_non_dev_env:
+            return
+        disallowed_literals = {
+            "navisure-local-n8n-hmac-dev-key",
+            "navisure-dev-ephemeral-signing-key",
+            "navisure_local_dev_only",
+        }
+        missing_or_weak: list[str] = []
+        jwt_sec = self.supabase_jwt_secret.strip()
+        if not jwt_sec or jwt_sec in disallowed_literals:
+            missing_or_weak.append("SUPABASE_JWT_SECRET")
+        vp_sec = self.verification_proof_secret.strip()
+        if not vp_sec or vp_sec in disallowed_literals or (jwt_sec and vp_sec == jwt_sec):
+            missing_or_weak.append("VERIFICATION_PROOF_SECRET")
+        n8n_sec = self.n8n_webhook_secret.strip()
+        if not n8n_sec or n8n_sec in disallowed_literals:
+            missing_or_weak.append("N8N_WEBHOOK_SECRET")
+        if "navisure_local_dev_only" in self.database_url:
+            missing_or_weak.append("DATABASE_URL")
+        if missing_or_weak:
+            joined = ", ".join(missing_or_weak)
+            raise RuntimeError(
+                f"Refusing to start in APP_ENV='{self.app_env}': missing or insecure default secret(s) for {joined}."
+            )
 
     @property
     def cors_origin_list(self) -> list[str]:

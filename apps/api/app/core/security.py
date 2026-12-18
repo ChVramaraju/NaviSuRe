@@ -52,7 +52,7 @@ def decode_bearer_token(token: str, settings: Settings) -> dict[str, Any]:
     """
     try:
         header = jwt.get_unverified_header(token)
-        unverified_claims = jwt.decode(
+        jwt.decode(
             token,
             options={
                 "verify_signature": False,
@@ -67,21 +67,22 @@ def decode_bearer_token(token: str, settings: Settings) -> dict[str, Any]:
             detail="Malformed bearer token",
         ) from exc
 
-    decode_kwargs: dict[str, Any] = {"leeway": 5}
-    if "aud" in unverified_claims and settings.supabase_jwt_audience:
+    decode_kwargs: dict[str, Any] = {
+        "leeway": 5,
+        "options": {"require": ["exp", "sub"], "verify_aud": False},
+    }
+    if settings.supabase_jwt_audience:
         decode_kwargs["audience"] = settings.supabase_jwt_audience
-        decode_kwargs["options"] = {"verify_aud": True}
-    else:
-        decode_kwargs["options"] = {"verify_aud": False}
+        decode_kwargs["options"] = {"require": ["exp", "sub", "aud"], "verify_aud": True}
 
     supa_url = settings.supabase_url.strip().rstrip("/")
     if (
-        "iss" in unverified_claims
-        and supa_url
+        supa_url
         and "localhost" not in supa_url
         and "127.0.0.1" not in supa_url
     ):
         decode_kwargs["issuer"] = f"{supa_url}/auth/v1"
+        decode_kwargs["options"]["require"].append("iss")
 
     alg = str(header.get("alg", ""))
     if alg in ("ES256", "RS256"):
@@ -149,8 +150,11 @@ async def _jit_provision_supabase_user(
     app_meta = claims.get("app_metadata")
     app_dict = app_meta if isinstance(app_meta, dict) else {}
 
-    # Reject explicitly unverified email identities before any user provisioning
-    if claims.get("email_verified") is False or meta_dict.get("email_verified") is False:
+    # Require explicit email_verified=true (in claim or user_metadata) before JIT provisioning
+    email_verified_flag = (
+        claims.get("email_verified") is True or meta_dict.get("email_verified") is True
+    )
+    if not email_verified_flag:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="A verified email address is required before provisioning a NaviSuRe account.",
@@ -333,8 +337,8 @@ async def lookup_db_principal(
     claim_email = str(claims.get("email") or "").strip().lower()
     claim_meta = claims.get("user_metadata")
     email_verified_ok = (
-        claims.get("email_verified") is not False
-        and not (isinstance(claim_meta, dict) and claim_meta.get("email_verified") is False)
+        claims.get("email_verified") is True
+        or (isinstance(claim_meta, dict) and claim_meta.get("email_verified") is True)
     )
     resolved_email = row["email"]
     if (

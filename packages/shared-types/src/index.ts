@@ -329,7 +329,7 @@ export interface PolicyLensDocumentAnalysis {
   conflictsDetected: string[];
   missingInformation: string[];
   claims: PolicyClaimVerification[];
-  dataOrigin: DataOrigin;
+  dataOrigin: DataOrigin | "unverified_upload" | "requires_review";
 }
 
 export interface AdvisorMessage {

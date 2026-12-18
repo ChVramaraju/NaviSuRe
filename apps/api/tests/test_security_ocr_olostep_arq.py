@@ -230,7 +230,8 @@ async def test_security_ocr_olostep_and_automation_paths(
             json={"productId": "syn-prod-01", "question": "Does this cover term death benefit?"},
         )
         assert qa_res.status_code == 200
-        assert qa_res.json()["dataOrigin"] == "live_verified_llm"
+        assert qa_res.json()["dataOrigin"] == "synthetic_demo"
+        assert qa_res.json()["citations"][0]["reviewStatus"] == "requires_human_review"
 
         # 6. Scheduled cron secret enforcement + signed execution
         unauth_cron = await client.post("/api/v1/automation/scheduled/appointment-reminders")
