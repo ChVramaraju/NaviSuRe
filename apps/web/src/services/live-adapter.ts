@@ -242,14 +242,20 @@ interface RawAuthMeResponse {
 export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
   readonly mode = "live" as const;
   private readonly tokenProvider: () => Promise<string | null>;
+  private readonly timeoutMs?: number;
 
-  constructor(options?: { getAccessToken?: () => Promise<string | null> }) {
+  constructor(options?: { getAccessToken?: () => Promise<string | null>; timeoutMs?: number }) {
     this.tokenProvider = options?.getAccessToken ?? getBrowserAccessToken;
+    this.timeoutMs = options?.timeoutMs;
   }
 
   private config() {
     ensureBrowserAuthTokenProviderRegistered();
-    return { baseUrl: getLiveApiBaseUrl(), getAccessToken: this.tokenProvider };
+    return {
+      baseUrl: getLiveApiBaseUrl(),
+      getAccessToken: this.tokenProvider,
+      timeoutMs: this.timeoutMs,
+    };
   }
 
   async getAuthCapabilities(): Promise<AuthProviderCapabilities> {
@@ -350,7 +356,7 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
     const raw = await apiFetchJson<RawConsentRow[] | { consents?: RawConsentRow[] }>(
       this.config(),
       "/api/v1/consents",
-      { method: "GET" },
+      { method: "GET", headers: { Authorization: `Bearer ${token}` } },
     );
     const rows = Array.isArray(raw) ? raw : Array.isArray(raw?.consents) ? raw.consents : [];
     return rows.map((row) => ({
@@ -393,7 +399,10 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
         existing_covers?: CustomerDiscoveryProfile["existingCovers"];
         snapshot_payload?: unknown;
       } | null;
-    }>(this.config(), "/api/v1/onboarding/profile", { method: "GET" });
+    }>(this.config(), "/api/v1/onboarding/profile", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    });
     const prof = raw.profile;
     if (!prof) {
       return null;
@@ -455,7 +464,7 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
       const raw = await apiFetchJson<Array<Record<string, unknown>>>(
         this.config(),
         "/api/v1/financial-engine/runs",
-        { method: "GET" },
+        { method: "GET", headers: { Authorization: `Bearer ${token}` } },
       );
       if (!Array.isArray(raw)) return [];
       return raw.map((row) => {
@@ -567,7 +576,10 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
             data_origin?: RecommendationRun["dataOrigin"];
           }>;
         } | null;
-      }>(this.config(), "/api/v1/recommendations/runs/latest", { method: "GET" });
+      }>(this.config(), "/api/v1/recommendations/runs/latest", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const raw = payload?.run;
       if (!raw) return null;
       const ranked = Array.isArray(raw.ranked_candidates) ? raw.ranked_candidates : [];
@@ -633,7 +645,7 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
       const rows = await apiFetchJson<PolicyLensDocumentAnalysis[]>(
         this.config(),
         "/api/v1/policylens/analyses",
-        { method: "GET" },
+        { method: "GET", headers: { Authorization: `Bearer ${token}` } },
       );
       return Array.isArray(rows) ? rows : [];
     } catch (err) {
@@ -758,7 +770,7 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
       const raw = await apiFetchJson<{ preferences?: Record<string, unknown> }>(
         this.config(),
         "/api/v1/notifications",
-        { method: "GET" },
+        { method: "GET", headers: { Authorization: `Bearer ${token}` } },
       );
       const p = raw.preferences ?? {};
       return {
@@ -798,6 +810,7 @@ export class LiveNaviSureServiceAdapter implements NaviSureServiceAdapter {
 
 export function createLiveServiceAdapter(options?: {
   getAccessToken?: () => Promise<string | null>;
+  timeoutMs?: number;
 }): LiveNaviSureServiceAdapter {
   return new LiveNaviSureServiceAdapter(options);
 }

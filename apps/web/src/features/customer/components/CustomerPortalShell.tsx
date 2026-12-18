@@ -213,6 +213,7 @@ export function CustomerPortalShell({
                     <li key={item.id}>
                       <Link
                         href={item.href}
+                        prefetch={false}
                         data-testid={`portal-nav-${item.id}`}
                         aria-current={isCurrent ? "page" : undefined}
                         onClick={() => setMobileOpen(false)}

@@ -189,6 +189,13 @@ function SidebarNavGroup({
               <li key={item.id}>
                 <Link
                   href={item.href}
+                  prefetch={
+                    item.href === "/recommendations" ||
+                    item.href === "/policy-lens" ||
+                    item.href === "/needs-analysis"
+                      ? undefined
+                      : false
+                  }
                   aria-current={item.active ? "page" : undefined}
                   onClick={onNavigate}
                   className={`group flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-xs font-medium transition-all motion-reduce:transition-none ${

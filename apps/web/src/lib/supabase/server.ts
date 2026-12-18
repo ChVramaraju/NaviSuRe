@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import type { User } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 export interface ServerSupabaseAuthState {
   user: User | null;
@@ -47,7 +48,7 @@ export async function createSupabaseServerClient() {
  * Always calls `supabase.auth.getUser()` first so expired/revoked tokens are rejected
  * or refreshed via Supabase Auth rather than trusting raw cookie contents.
  */
-export async function getServerSupabaseAuthState(): Promise<ServerSupabaseAuthState> {
+async function resolveServerSupabaseAuthStateUncached(): Promise<ServerSupabaseAuthState> {
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return { user: null, accessToken: null, authError: "supabase_unconfigured" };
@@ -93,6 +94,8 @@ export async function getServerSupabaseAuthState(): Promise<ServerSupabaseAuthSt
     };
   }
 }
+
+export const getServerSupabaseAuthState = cache(resolveServerSupabaseAuthStateUncached);
 
 export async function getServerSupabaseAccessToken(): Promise<string | null> {
   const state = await getServerSupabaseAuthState();

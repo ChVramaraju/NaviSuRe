@@ -65,6 +65,7 @@ export interface NaviSureServiceAdapter {
 export interface HttpClientConfig {
   baseUrl: string;
   getAccessToken?: () => Promise<string | null>;
+  timeoutMs?: number;
 }
 
 let defaultAccessTokenProvider: (() => Promise<string | null>) | null = null;
@@ -90,21 +91,43 @@ export async function apiFetchJson<T>(
   init?: RequestInit,
 ): Promise<T> {
   const tokenProvider = config.getAccessToken ?? defaultAccessTokenProvider;
-  const token = tokenProvider ? await tokenProvider() : null;
   const headers = new Headers(init?.headers);
   headers.set("Accept", "application/json");
   const isFormDataBody = typeof FormData !== "undefined" && init?.body instanceof FormData;
   if (init?.body && !isFormDataBody && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
+  if (!headers.has("Authorization") && tokenProvider) {
+    const token = await tokenProvider();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
   }
 
-  const response = await fetch(resolveApiEndpointUrl(config.baseUrl, path), {
-    ...init,
-    headers,
-  });
+  const effectiveTimeoutMs = config.timeoutMs ?? 30_000;
+  const signal =
+    init?.signal ??
+    (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" && effectiveTimeoutMs > 0
+      ? AbortSignal.timeout(effectiveTimeoutMs)
+      : undefined);
+
+  let response: Response;
+  try {
+    response = await fetch(resolveApiEndpointUrl(config.baseUrl, path), {
+      ...init,
+      headers,
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      throw new ApiClientError(
+        `Request timed out after ${effectiveTimeoutMs} ms`,
+        504,
+        "TIMEOUT",
+      );
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     let serverDetail = "";

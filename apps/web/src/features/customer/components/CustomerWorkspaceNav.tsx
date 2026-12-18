@@ -83,6 +83,7 @@ export function CustomerWorkspaceNav({
             <li key={item.href}>
               <Link
                 href={item.href}
+                prefetch={false}
                 aria-current={isCurrent ? "page" : undefined}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors motion-reduce:transition-none",

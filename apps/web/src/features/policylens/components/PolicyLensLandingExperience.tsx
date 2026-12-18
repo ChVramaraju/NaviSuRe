@@ -485,6 +485,7 @@ export function PolicyLensLandingExperience({
                 <div className="flex items-center justify-between border-t border-border/60 pt-3">
                   <Link
                     href={`/policy-lens/${doc.analysisId}`}
+                    prefetch={false}
                     data-testid={`open-policylens-doc-${doc.analysisId}`}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90"
                   >

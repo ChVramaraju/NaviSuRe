@@ -11,8 +11,8 @@ let cachedFaviconBytes: Uint8Array | null = null;
 function loadFaviconBytes(): Uint8Array | null {
   if (cachedFaviconBytes) return cachedFaviconBytes;
   for (const candidate of FAVICON_CANDIDATES) {
-    if (existsSync(candidate)) {
-      cachedFaviconBytes = new Uint8Array(readFileSync(candidate));
+    if (existsSync(/*turbopackIgnore: true*/ candidate)) {
+      cachedFaviconBytes = new Uint8Array(readFileSync(/*turbopackIgnore: true*/ candidate));
       return cachedFaviconBytes;
     }
   }
