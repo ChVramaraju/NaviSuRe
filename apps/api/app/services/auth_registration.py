@@ -58,12 +58,21 @@ class RegisterCompleteRequest(BaseModel):
 
 
 def _signing_secret(settings: Settings) -> str:
-    raw = (
-        settings.supabase_jwt_secret.strip()
-        or settings.supabase_service_role_key.strip()
-        or "navisure-dev-ephemeral-signing-key"
-    )
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    """Return dedicated verification-proof signing secret (never derived from SUPABASE_JWT_SECRET)."""
+    vp_secret = settings.verification_proof_secret.strip()
+    jwt_secret = settings.supabase_jwt_secret.strip()
+    if settings.is_non_dev_env:
+        if (
+            not vp_secret
+            or vp_secret == "navisure-dev-ephemeral-signing-key"
+            or (jwt_secret and vp_secret == jwt_secret)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Dedicated verification-proof signing secret is not configured.",
+            )
+        return vp_secret
+    return vp_secret or "navisure-dev-ephemeral-signing-key"
 
 
 def _otp_digest(email: str, code: str, settings: Settings) -> str:

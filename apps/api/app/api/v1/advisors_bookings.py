@@ -494,6 +494,27 @@ def _validate_kyc_document_bytes(
     return f"kyc/{ck[:16]}_{safe_name}", ck, raw
 
 
+async def _delete_storage_object_safe(settings: Settings, object_path: str) -> None:
+    """Best-effort compensating deletion for an object uploaded by the current request."""
+    if not object_path or "supabase.co" not in settings.supabase_url or not settings.supabase_service_role_key.strip():
+        return
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=10.0) as client:
+            await client.delete(
+                f"{settings.supabase_url.rstrip('/')}/storage/v1/object/policy-documents/{object_path}",
+                headers={
+                    "Authorization": f"Bearer {settings.supabase_service_role_key}",
+                    "apikey": settings.supabase_service_role_key,
+                },
+            )
+    except Exception as cleanup_exc:  # noqa: BLE001
+        import logging as _logging
+
+        _logging.getLogger(__name__).warning(
+            "Compensating KYC storage cleanup failed (%s).", type(cleanup_exc).__name__
+        )
+
+
 @router.post("/advisor/onboarding", status_code=status.HTTP_201_CREATED)
 async def submit_advisor_onboarding_kyc(
     payload: AdvisorOnboardingPayload,
@@ -505,14 +526,18 @@ async def submit_advisor_onboarding_kyc(
     kyc_path, kyc_ck, raw_bytes = _validate_kyc_document_bytes(
         payload.kyc_document_name, payload.kyc_document_b64
     )
+    if kyc_path is not None:
+        kyc_path = f"kyc/{principal.user_id}/{kyc_path.removeprefix('kyc/')}"
+    uploaded_kyc_path: str | None = None
     if (
         raw_bytes is not None
+        and kyc_path is not None
         and "supabase.co" in settings.supabase_url
         and settings.supabase_service_role_key.strip()
     ):
         try:
             async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
-                await client.post(
+                st_res = await client.post(
                     f"{settings.supabase_url.rstrip('/')}/storage/v1/object/policy-documents/{kyc_path}",
                     headers={
                         "Authorization": f"Bearer {settings.supabase_service_role_key}",
@@ -522,106 +547,177 @@ async def submit_advisor_onboarding_kyc(
                     },
                     content=raw_bytes,
                 )
-        except Exception:  # noqa: BLE001
-            pass
-    existing = (
-        (
-            await db.execute(
-                text("SELECT id, advisor_code, verification_stage::text AS verification_stage FROM public.advisors WHERE user_id = :uid"),
-                {"uid": str(principal.user_id)},
-            )
-        )
-        .mappings()
-        .first()
-    )
+                if st_res.status_code not in (200, 201):
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Failed to store advisor KYC document in private storage.",
+                    )
+                uploaded_kyc_path = kyc_path
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            import logging as _logging
 
-    if existing is None:
-        adv_code = f"adv-live-{secrets.token_hex(4)}"
-        row = (
+            _logging.getLogger(__name__).warning(
+                "Advisor KYC storage upload failed (%s).", type(exc).__name__
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Private storage is temporarily unavailable for KYC upload.",
+            ) from exc
+    try:
+        existing = (
             (
                 await db.execute(
-                    text(
-                        """
-                    INSERT INTO public.advisors (
-                      advisor_code, user_id, full_name, contact_email, city_region,
-                      credential_reference, verification_stage, checklist_reviewed,
-                      specializations, languages, years_experience, guidance_approach,
-                      kyc_document_name, kyc_document_path, kyc_document_checksum,
-                      kyc_review_status, submitted_at, is_synthetic_fixture, data_origin
-                    )
-                    VALUES (
-                      :acode, :uid, :fname, :email, :city, :cred,
-                      'pending_admin_review', false,
-                      :specs, CAST(:langs AS public.supported_locale[]), :yrs, :app,
-                      :kname, :kpath, :kck,
-                      'submitted_pending_review', now(), false, 'live_verified'
-                    )
-                    RETURNING id, advisor_code, verification_stage::text AS verification_stage,
-                              kyc_review_status, checklist_reviewed
-                    """
-                    ),
-                    {
-                        "acode": adv_code,
-                        "uid": str(principal.user_id),
-                        "fname": payload.full_name,
-                        "email": principal.email or f"{principal.user_id}@navisure.local",
-                        "city": payload.city_region,
-                        "cred": payload.credential_reference,
-                        "specs": payload.specializations,
-                        "langs": payload.languages,
-                        "yrs": payload.years_experience,
-                        "app": payload.guidance_approach,
-                        "kname": payload.kyc_document_name,
-                        "kpath": kyc_path,
-                        "kck": kyc_ck,
-                    },
+                    text("SELECT id, advisor_code, verification_stage::text AS verification_stage FROM public.advisors WHERE user_id = :uid"),
+                    {"uid": str(principal.user_id)},
                 )
             )
             .mappings()
-            .one()
+            .first()
         )
-    else:
-        row = (
-            (
-                await db.execute(
-                    text(
+
+        if existing is None:
+            adv_code = f"adv-live-{secrets.token_hex(4)}"
+            row = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                        INSERT INTO public.advisors (
+                          advisor_code, user_id, full_name, contact_email, city_region,
+                          credential_reference, verification_stage, checklist_reviewed,
+                          specializations, languages, years_experience, guidance_approach,
+                          kyc_document_name, kyc_document_path, kyc_document_checksum,
+                          kyc_review_status, submitted_at, is_synthetic_fixture, data_origin
+                        )
+                        VALUES (
+                          :acode, :uid, :fname, :email, :city, :cred,
+                          'pending_admin_review', false,
+                          :specs, CAST(:langs AS public.supported_locale[]), :yrs, :app,
+                          :kname, :kpath, :kck,
+                          'submitted_pending_review', now(), false, 'live_verified'
+                        )
+                        RETURNING id, advisor_code, verification_stage::text AS verification_stage,
+                                  kyc_review_status, checklist_reviewed
                         """
-                    UPDATE public.advisors
-                    SET full_name = :fname,
-                        city_region = :city,
-                        credential_reference = :cred,
-                        specializations = :specs,
-                        languages = CAST(:langs AS public.supported_locale[]),
-                        years_experience = :yrs,
-                        guidance_approach = :app,
-                        kyc_document_name = :kname,
-                        kyc_document_path = :kpath,
-                        kyc_document_checksum = :kck,
-                        kyc_review_status = 'submitted_pending_review',
-                        submitted_at = COALESCE(submitted_at, now())
-                    WHERE id = :aid
-                    RETURNING id, advisor_code, verification_stage::text AS verification_stage,
-                              kyc_review_status, checklist_reviewed
-                    """
-                    ),
-                    {
-                        "aid": str(existing["id"]),
-                        "fname": payload.full_name,
-                        "city": payload.city_region,
-                        "cred": payload.credential_reference,
-                        "specs": payload.specializations,
-                        "langs": payload.languages,
-                        "yrs": payload.years_experience,
-                        "app": payload.guidance_approach,
-                        "kname": payload.kyc_document_name,
-                        "kpath": kyc_path,
-                        "kck": kyc_ck,
-                    },
+                        ),
+                        {
+                            "acode": adv_code,
+                            "uid": str(principal.user_id),
+                            "fname": payload.full_name,
+                            "email": principal.email or f"{principal.user_id}@navisure.local",
+                            "city": payload.city_region,
+                            "cred": payload.credential_reference,
+                            "specs": payload.specializations,
+                            "langs": payload.languages,
+                            "yrs": payload.years_experience,
+                            "app": payload.guidance_approach,
+                            "kname": payload.kyc_document_name,
+                            "kpath": kyc_path,
+                            "kck": kyc_ck,
+                        },
+                    )
                 )
+                .mappings()
+                .one()
             )
-            .mappings()
-            .one()
-        )
+        else:
+            existing_stage = str(existing["verification_stage"])
+            # Downgrade verified advisors through service context so column governance keeps
+            # blocking arbitrary self-transitions while preventing post-verification KYC swaps.
+            if existing_stage == "verified":
+                async with open_service_session(settings) as svc_db:
+                    row = (
+                        (
+                            await svc_db.execute(
+                                text(
+                                    """
+                                UPDATE public.advisors
+                                SET full_name = :fname,
+                                    city_region = :city,
+                                    credential_reference = :cred,
+                                    specializations = :specs,
+                                    languages = CAST(:langs AS public.supported_locale[]),
+                                    years_experience = :yrs,
+                                    guidance_approach = :app,
+                                    kyc_document_name = :kname,
+                                    kyc_document_path = :kpath,
+                                    kyc_document_checksum = :kck,
+                                    kyc_review_status = 'submitted_pending_review',
+                                    verification_stage = 'pending_admin_review',
+                                    checklist_reviewed = false,
+                                    submitted_at = COALESCE(submitted_at, now())
+                                WHERE id = :aid AND user_id = :uid
+                                RETURNING id, advisor_code, verification_stage::text AS verification_stage,
+                                          kyc_review_status, checklist_reviewed
+                                """
+                                ),
+                                {
+                                    "aid": str(existing["id"]),
+                                    "uid": str(principal.user_id),
+                                    "fname": payload.full_name,
+                                    "city": payload.city_region,
+                                    "cred": payload.credential_reference,
+                                    "specs": payload.specializations,
+                                    "langs": payload.languages,
+                                    "yrs": payload.years_experience,
+                                    "app": payload.guidance_approach,
+                                    "kname": payload.kyc_document_name,
+                                    "kpath": kyc_path,
+                                    "kck": kyc_ck,
+                                },
+                            )
+                        )
+                        .mappings()
+                        .one()
+                    )
+            else:
+                row = (
+                    (
+                        await db.execute(
+                            text(
+                                """
+                            UPDATE public.advisors
+                            SET full_name = :fname,
+                                city_region = :city,
+                                credential_reference = :cred,
+                                specializations = :specs,
+                                languages = CAST(:langs AS public.supported_locale[]),
+                                years_experience = :yrs,
+                                guidance_approach = :app,
+                                kyc_document_name = :kname,
+                                kyc_document_path = :kpath,
+                                kyc_document_checksum = :kck,
+                                kyc_review_status = 'submitted_pending_review',
+                                submitted_at = COALESCE(submitted_at, now())
+                            WHERE id = :aid
+                            RETURNING id, advisor_code, verification_stage::text AS verification_stage,
+                                      kyc_review_status, checklist_reviewed
+                            """
+                            ),
+                            {
+                                "aid": str(existing["id"]),
+                                "fname": payload.full_name,
+                                "city": payload.city_region,
+                                "cred": payload.credential_reference,
+                                "specs": payload.specializations,
+                                "langs": payload.languages,
+                                "yrs": payload.years_experience,
+                                "app": payload.guidance_approach,
+                                "kname": payload.kyc_document_name,
+                                "kpath": kyc_path,
+                                "kck": kyc_ck,
+                            },
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+    except Exception:
+        if uploaded_kyc_path is not None:
+            await _delete_storage_object_safe(settings, uploaded_kyc_path)
+        raise
     return dict(row)
 
 

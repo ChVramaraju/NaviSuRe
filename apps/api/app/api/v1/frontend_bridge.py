@@ -222,7 +222,9 @@ async def put_customer_consents_bulk(
     payload: CustomerConsentsBulkPayload,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[AsyncSession, Depends(get_rls_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, object]:
+    revoked_purposes: list[str] = []
     for item in payload.consents:
         tmpl = (
             (
@@ -253,6 +255,8 @@ async def put_customer_consents_bulk(
                 )
                 ON CONFLICT (user_id, purpose) DO UPDATE
                   SET granted = EXCLUDED.granted,
+                      template_version = EXCLUDED.template_version,
+                      source_surface = EXCLUDED.source_surface,
                       granted_at = CASE WHEN EXCLUDED.granted THEN now() ELSE customer_consents.granted_at END,
                       revoked_at = CASE WHEN EXCLUDED.granted THEN NULL ELSE now() END
                 """
@@ -280,6 +284,35 @@ async def put_customer_consents_bulk(
                 "act": "granted" if effective_grant else "revoked",
             },
         )
+        if not effective_grant:
+            revoked_purposes.append(item.purpose)
+    if revoked_purposes:
+        # Insert server-authored consent.revoked outbox events via service context
+        # since 0016 restricts direct customer INSERT on public.outbox_events.
+        async with open_service_session(settings) as svc_db:
+            for purpose in revoked_purposes:
+                await svc_db.execute(
+                    text(
+                        """
+                        INSERT INTO public.outbox_events (
+                          idempotency_key, aggregate_type, aggregate_id, event_type, channel,
+                          template_key, recipient_user_id, payload
+                        )
+                        VALUES (
+                          :ikey, 'consent', :uid, 'consent.revoked', 'in_app',
+                          'consent_revoked_v1', :uid, CAST(:payload AS jsonb)
+                        )
+                        ON CONFLICT (idempotency_key) DO NOTHING
+                        """
+                    ),
+                    {
+                        "ikey": f"consent-rev-{principal.user_id}-{purpose}-{secrets.token_hex(4)}",
+                        "uid": str(principal.user_id),
+                        "payload": json.dumps(
+                            {"purpose": purpose, "source_surface": "settings_privacy"}
+                        ),
+                    },
+                )
     return {"status": "saved_live", "updatedAt": datetime.now(UTC).isoformat()}
 
 
@@ -891,7 +924,31 @@ async def recommendation_plan_qa(
         )
     ).scalar_one()
     question = str(payload.get("question", "")).strip() or "Explain key suitability & exclusions."
-    product_id = str(payload.get("productId", "")).strip() or "syn-prod-01"
+    product_id = str(payload.get("productId", "")).strip()
+    if not product_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="productId is required for recommendation Q&A.",
+        )
+    if run_id != "latest":
+        owned_run = (
+            await db.execute(
+                text(
+                    """
+                    SELECT id FROM public.recommendation_runs
+                    WHERE (id::text = :rid OR run_code = :rid)
+                      AND user_id = CAST(:uid AS uuid)
+                    LIMIT 1
+                    """
+                ),
+                {"rid": run_id, "uid": str(principal.user_id)},
+            )
+        ).first()
+        if owned_run is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Recommendation run not found for this user.",
+            )
     if not has_ai:
         return {
             "turnId": f"qa-{secrets.token_hex(4)}",
@@ -901,7 +958,7 @@ async def recommendation_plan_qa(
             "status": "paused_consent_required",
             "citations": [],
             "underwritingCaveat": "Subject to Insurer Medical & Financial Underwriting",
-            "dataOrigin": "live_verified_llm",
+            "dataOrigin": "paused_consent_required",
             "createdAt": datetime.now(UTC).isoformat(),
         }
 
@@ -910,7 +967,7 @@ async def recommendation_plan_qa(
             await db.execute(
                 text(
                     """
-                    SELECT p.product_code, p.product_name, ins.display_name AS insurer_name,
+                    SELECT p.product_code, p.product_name, p.is_synthetic_fixture, ins.display_name AS insurer_name,
                            pv.id AS pv_id, pv.source_url, pv.product_version, pv.checksum,
                            pv.uin, pv.product_type, pv.min_entry_age, pv.max_entry_age,
                            pv.min_sum_assured_inr, pv.max_sum_assured_inr,
@@ -1060,6 +1117,22 @@ async def recommendation_plan_qa(
             "gemini_model": settings.gemini_model,
         }
     )
+    is_synth = (
+        bool(prod.get("is_synthetic_fixture")) or str(prod.get("data_origin", "")) == "synthetic_demo"
+        if prod
+        else False
+    )
+    has_verified_ev = bool(prod and ev_rows and not is_synth)
+    provider_used = str(res.get("provider_used") or "")
+    qa_data_origin = (
+        "synthetic_demo"
+        if is_synth
+        else (
+            "live_verified_llm"
+            if provider_used.startswith("gemini:")
+            else "deterministic_grounded_fallback"
+        )
+    )
     citations = (
         [
             {
@@ -1069,7 +1142,7 @@ async def recommendation_plan_qa(
                 "productVersion": prod["product_version"],
                 "retrievalTimestamp": datetime.now(UTC).isoformat(),
                 "checksum": prod["checksum"],
-                "reviewStatus": "verified",
+                "reviewStatus": "verified" if has_verified_ev else "requires_human_review",
             }
         ]
         if prod
@@ -1087,7 +1160,7 @@ async def recommendation_plan_qa(
         ),
         "citations": citations,
         "underwritingCaveat": "Subject to Insurer Medical & Financial Underwriting",
-        "dataOrigin": "live_verified_llm",
+        "dataOrigin": qa_data_origin,
         "createdAt": datetime.now(UTC).isoformat(),
     }
 
@@ -1171,7 +1244,21 @@ async def policylens_frontend_upload(
 ) -> dict[str, object]:
     """Upload to Supabase Storage (`policy-documents`) when live + persist sections & chunks under RLS."""
     await _require_policylens_consent(db, str(principal.user_id))
-    raw_bytes = await file.read()
+    chunks: list[bytes] = []
+    total_read = 0
+    max_upload = 15 * 1024 * 1024
+    while True:
+        part = await file.read(1024 * 1024)
+        if not part:
+            break
+        total_read += len(part)
+        if total_read > max_upload:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Document exceeds 15 MiB maximum limit.",
+            )
+        chunks.append(part)
+    raw_bytes = b"".join(chunks)
     mime_type = file.content_type or "application/octet-stream"
     file_name = file.filename or "policy.pdf"
 
@@ -1186,6 +1273,7 @@ async def policylens_frontend_upload(
     ext = ".docx" if file_name.lower().endswith(".docx") else ".pdf"
     storage_path = f"{principal.user_id}/{doc_code}{ext}"
 
+    uploaded_storage_path: str | None = None
     # Upload raw binary to private Supabase Storage bucket when cloud service key is configured
     if settings.supabase_service_role_key and "supabase.co" in settings.supabase_url:
         async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
@@ -1203,163 +1291,184 @@ async def policylens_frontend_upload(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail="Failed to store policy document in private Supabase Storage.",
                 )
+            uploaded_storage_path = storage_path
 
-    doc_row = (
-        (
-            await db.execute(
-                text(
-                    """
-                INSERT INTO public.policy_documents (
-                  document_code, owner_user_id, file_name, mime_type, file_size_bytes,
-                  storage_object_path, checksum, publisher, source_url, document_version,
-                  parser_version, extraction_status, conflicts_detected, missing_information, data_origin
+    async def _cleanup_uploaded_policy_object(obj_path: str) -> None:
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=10.0) as client:
+                await client.delete(
+                    f"{settings.supabase_url}/storage/v1/object/policy-documents/{obj_path}",
+                    headers={
+                        "apikey": settings.supabase_service_role_key,
+                        "Authorization": f"Bearer {settings.supabase_service_role_key}",
+                    },
                 )
-                VALUES (
-                  :dcode, :uid, :fname, :mime, :fsize, :spath,
-                  :cksum, 'Customer Uploaded Policy', 'urn:navisure:upload:' || :dcode,
-                  'customer-upload-1.0', :pver, CAST(:ext_status AS public.policylens_extraction_status),
-                  :conflicts, :missing, 'live_verified'
-                )
-                RETURNING id, document_code, extraction_status::text AS extraction_status
-                """
-                ),
-                {
-                    "dcode": doc_code,
-                    "uid": str(principal.user_id),
-                    "fname": parsed.file_name,
-                    "mime": parsed.mime_type,
-                    "fsize": parsed.file_size_bytes,
-                    "spath": storage_path,
-                    "cksum": parsed.checksum,
-                    "pver": parsed.parser_version,
-                    "ext_status": "completed" if (parsed.sections and not parsed.ocr_failed) else "requires_review",
-                    "conflicts": parsed.conflicts_detected,
-                    "missing": parsed.missing_information,
-                },
+        except Exception as cleanup_exc:  # noqa: BLE001
+            import logging as _logging
+
+            _logging.getLogger(__name__).warning(
+                "Compensating PolicyLens storage cleanup failed (%s).", type(cleanup_exc).__name__
             )
-        )
-        .mappings()
-        .one()
-    )
-    doc_id = str(doc_row["id"])
 
-    ml_summaries, layout_qa_res = await enhance_parsed_policy_sections_via_worker(
-        settings.effective_ml_worker_url,
-        parsed.mime_type,
-        raw_bytes,
-        list(parsed.sections),
-        hf_token=settings.hf_token,
-        mode=settings.ml_worker_mode,
-    )
-    sec_ids: dict[int, str] = {}
-    for sec in parsed.sections:
-        sec_summary = ml_summaries.get(sec.section_index, sec.plain_language_summary)
-        s_row = (
+    try:
+        doc_row = (
             (
                 await db.execute(
                     text(
                         """
-                    INSERT INTO public.policy_document_sections (
-                      document_id, section_index, section_name, category,
-                      verbatim_wording, plain_language_summary, page_number,
-                      section_ref, parser_version, extraction_confidence, review_status
+                    INSERT INTO public.policy_documents (
+                      document_code, owner_user_id, file_name, mime_type, file_size_bytes,
+                      storage_object_path, checksum, publisher, source_url, document_version,
+                      parser_version, extraction_status, conflicts_detected, missing_information, data_origin
                     )
                     VALUES (
-                      CAST(:did AS uuid), :sidx, :sname, :cat, :verb, :sum,
-                      :pg, :sref, :pver, :conf, :rstat
+                      :dcode, :uid, :fname, :mime, :fsize, :spath,
+                      :cksum, 'Customer Uploaded Policy', 'urn:navisure:upload:' || :dcode,
+                      'customer-upload-1.0', :pver, CAST(:ext_status AS public.policylens_extraction_status),
+                      :conflicts, :missing, 'live_verified'
                     )
-                    RETURNING id
+                    RETURNING id, document_code, extraction_status::text AS extraction_status
                     """
                     ),
                     {
-                        "did": doc_id,
-                        "sidx": sec.section_index,
-                        "sname": sec.section_name,
-                        "cat": sec.category,
-                        "verb": sec.verbatim_wording,
-                        "sum": sec_summary,
-                        "pg": sec.page_number,
-                        "sref": sec.section_ref,
+                        "dcode": doc_code,
+                        "uid": str(principal.user_id),
+                        "fname": parsed.file_name,
+                        "mime": parsed.mime_type,
+                        "fsize": parsed.file_size_bytes,
+                        "spath": storage_path,
+                        "cksum": parsed.checksum,
                         "pver": parsed.parser_version,
-                        "conf": sec.extraction_confidence,
-                        "rstat": "verified"
-                        if sec.extraction_confidence >= 0.8
-                        else "requires_human_review",
+                        "ext_status": "completed" if (parsed.sections and not parsed.ocr_failed) else "requires_review",
+                        "conflicts": parsed.conflicts_detected,
+                        "missing": parsed.missing_information,
                     },
                 )
             )
             .mappings()
             .one()
         )
-        sec_ids[sec.section_index] = str(s_row["id"])
+        doc_id = str(doc_row["id"])
 
-    embed_res = (
-        await embed_texts_via_worker(
+        ml_summaries, layout_qa_res = await enhance_parsed_policy_sections_via_worker(
             settings.effective_ml_worker_url,
-            [ch.chunk_text for ch in parsed.chunks],
-            hf_token=settings.hf_token,
+            parsed.mime_type,
+            raw_bytes,
+            list(parsed.sections),
+            hf_token=settings.effective_ml_worker_auth_token,
             mode=settings.ml_worker_mode,
         )
-        if parsed.chunks and settings.effective_ml_worker_url
-        else None
-    )
-    embeddings = (
-        embed_res.get("embeddings")
-        if isinstance(embed_res, dict) and isinstance(embed_res.get("embeddings"), list)
-        else None
-    )
-    has_pgvec = bool(
-        (await db.execute(text("SELECT public.navisure_has_pgvector()"))).scalar_one()
-    )
-    for idx, ch in enumerate(parsed.chunks):
-        vec_literal: str | None = None
-        if has_pgvec and isinstance(embeddings, list) and idx < len(embeddings):
-            emb_row = embeddings[idx]
-            if isinstance(emb_row, list) and len(emb_row) == 384:
-                vec_literal = "[" + ",".join(f"{float(v):.6f}" for v in emb_row) + "]"
-        if vec_literal is not None:
-            await db.execute(
-                text(
-                    """
-                    INSERT INTO public.evidence_chunks (
-                      document_id, section_id, chunk_index, chunk_text, page_number, section_ref, checksum, embedding
+        sec_ids: dict[int, str] = {}
+        for sec in parsed.sections:
+            sec_summary = ml_summaries.get(sec.section_index, sec.plain_language_summary)
+            s_row = (
+                (
+                    await db.execute(
+                        text(
+                            """
+                        INSERT INTO public.policy_document_sections (
+                          document_id, section_index, section_name, category,
+                          verbatim_wording, plain_language_summary, page_number,
+                          section_ref, parser_version, extraction_confidence, review_status
+                        )
+                        VALUES (
+                          CAST(:did AS uuid), :sidx, :sname, :cat, :verb, :sum,
+                          :pg, :sref, :pver, :conf, :rstat
+                        )
+                        RETURNING id
+                        """
+                        ),
+                        {
+                            "did": doc_id,
+                            "sidx": sec.section_index,
+                            "sname": sec.section_name,
+                            "cat": sec.category,
+                            "verb": sec.verbatim_wording,
+                            "sum": sec_summary,
+                            "pg": sec.page_number,
+                            "sref": sec.section_ref,
+                            "pver": parsed.parser_version,
+                            "conf": sec.extraction_confidence,
+                            "rstat": "requires_human_review",
+                        },
                     )
-                    VALUES (
-                      CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext, :pg, :sref, :cksum, CAST(:emb AS vector(384))
-                    )
-                    """
-                ),
-                {
-                    "did": doc_id,
-                    "sid": sec_ids[ch.section_index],
-                    "cidx": ch.chunk_index,
-                    "ctext": ch.chunk_text,
-                    "pg": ch.page_number,
-                    "sref": ch.section_ref,
-                    "cksum": ch.checksum,
-                    "emb": vec_literal,
-                },
+                )
+                .mappings()
+                .one()
             )
-        else:
-            await db.execute(
-                text(
-                    """
-                    INSERT INTO public.evidence_chunks (
-                      document_id, section_id, chunk_index, chunk_text, page_number, section_ref, checksum
-                    )
-                    VALUES (CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext, :pg, :sref, :cksum)
-                    """
-                ),
-                {
-                    "did": doc_id,
-                    "sid": sec_ids[ch.section_index],
-                    "cidx": ch.chunk_index,
-                    "ctext": ch.chunk_text,
-                    "pg": ch.page_number,
-                    "sref": ch.section_ref,
-                    "cksum": ch.checksum,
-                },
+            sec_ids[sec.section_index] = str(s_row["id"])
+
+        embed_res = (
+            await embed_texts_via_worker(
+                settings.effective_ml_worker_url,
+                [ch.chunk_text for ch in parsed.chunks],
+                hf_token=settings.effective_ml_worker_auth_token,
+                mode=settings.ml_worker_mode,
             )
+            if parsed.chunks and settings.effective_ml_worker_url
+            else None
+        )
+        embeddings = (
+            embed_res.get("embeddings")
+            if isinstance(embed_res, dict) and isinstance(embed_res.get("embeddings"), list)
+            else None
+        )
+        has_pgvec = bool(
+            (await db.execute(text("SELECT public.navisure_has_pgvector()"))).scalar_one()
+        )
+        for idx, ch in enumerate(parsed.chunks):
+            vec_literal: str | None = None
+            if has_pgvec and isinstance(embeddings, list) and idx < len(embeddings):
+                emb_row = embeddings[idx]
+                if isinstance(emb_row, list) and len(emb_row) == 384:
+                    vec_literal = "[" + ",".join(f"{float(v):.6f}" for v in emb_row) + "]"
+            if vec_literal is not None:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO public.evidence_chunks (
+                          document_id, section_id, chunk_index, chunk_text, page_number, section_ref, checksum, embedding
+                        )
+                        VALUES (
+                          CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext, :pg, :sref, :cksum, CAST(:emb AS vector(384))
+                        )
+                        """
+                    ),
+                    {
+                        "did": doc_id,
+                        "sid": sec_ids[ch.section_index],
+                        "cidx": ch.chunk_index,
+                        "ctext": ch.chunk_text,
+                        "pg": ch.page_number,
+                        "sref": ch.section_ref,
+                        "cksum": ch.checksum,
+                        "emb": vec_literal,
+                    },
+                )
+            else:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO public.evidence_chunks (
+                          document_id, section_id, chunk_index, chunk_text, page_number, section_ref, checksum
+                        )
+                        VALUES (CAST(:did AS uuid), CAST(:sid AS uuid), :cidx, :ctext, :pg, :sref, :cksum)
+                        """
+                    ),
+                    {
+                        "did": doc_id,
+                        "sid": sec_ids[ch.section_index],
+                        "cidx": ch.chunk_index,
+                        "ctext": ch.chunk_text,
+                        "pg": ch.page_number,
+                        "sref": ch.section_ref,
+                        "cksum": ch.checksum,
+                    },
+                )
+    except Exception:
+        if uploaded_storage_path is not None:
+            await _cleanup_uploaded_policy_object(uploaded_storage_path)
+        raise
 
     return {
         "jobId": f"job-{doc_code}",
@@ -1368,7 +1477,7 @@ async def policylens_frontend_upload(
         "ocrFailed": parsed.ocr_failed,
         "layoutQaUsed": bool(layout_qa_res),
         "flanT5Summarized": bool(ml_summaries),
-        "dataOrigin": "live_verified",
+        "dataOrigin": "unverified_upload" if doc_row["extraction_status"] == "completed" else "requires_review",
     }
 
 
@@ -1387,10 +1496,12 @@ async def list_policylens_analyses(
                            publisher, source_url, document_version, retrieval_timestamp,
                            checksum, parser_version, conflicts_detected, missing_information
                     FROM public.policy_documents
+                    WHERE owner_user_id = CAST(:uid AS uuid)
                     ORDER BY created_at DESC
                     LIMIT 30
                     """
-                )
+                ),
+                {"uid": str(principal.user_id)},
             )
         )
         .mappings()
@@ -1492,7 +1603,15 @@ async def list_policylens_analyses(
                     }
                     for c in claims_by_doc.get(did, [])
                 ],
-                "dataOrigin": "live_verified",
+                "dataOrigin": (
+                    "live_verified"
+                    if (
+                        doc["extraction_status"] == "completed"
+                        and bool(secs_by_doc.get(did))
+                        and all(s["review_status"] == "verified" for s in secs_by_doc.get(did, []))
+                    )
+                    else ("unverified_upload" if doc["extraction_status"] == "completed" else "requires_review")
+                ),
             }
         )
     return items
@@ -1514,10 +1633,11 @@ async def get_policylens_analysis(
                        publisher, source_url, document_version, retrieval_timestamp,
                        checksum, parser_version, conflicts_detected, missing_information
                 FROM public.policy_documents
-                WHERE id::text = :aid OR document_code = :aid
+                WHERE (id::text = :aid OR document_code = :aid)
+                  AND owner_user_id = CAST(:uid AS uuid)
                 """
                 ),
-                {"aid": analysis_id},
+                {"aid": analysis_id, "uid": str(principal.user_id)},
             )
         )
         .mappings()
@@ -1607,7 +1727,15 @@ async def get_policylens_analysis(
             }
             for c in claim_rows
         ],
-        "dataOrigin": "live_verified",
+        "dataOrigin": (
+            "live_verified"
+            if (
+                doc["extraction_status"] == "completed"
+                and bool(sec_rows)
+                and all(s["review_status"] == "verified" for s in sec_rows)
+            )
+            else ("unverified_upload" if doc["extraction_status"] == "completed" else "requires_review")
+        ),
     }
 
 
@@ -1792,9 +1920,9 @@ async def escalate_policylens_human_review(
         (
             await db.execute(
                 text(
-                    "SELECT id FROM public.policy_documents WHERE id::text = :aid OR document_code = :aid"
+                    "SELECT id FROM public.policy_documents WHERE (id::text = :aid OR document_code = :aid) AND owner_user_id = CAST(:uid AS uuid)"
                 ),
-                {"aid": analysis_id},
+                {"aid": analysis_id, "uid": str(principal.user_id)},
             )
         )
         .mappings()
