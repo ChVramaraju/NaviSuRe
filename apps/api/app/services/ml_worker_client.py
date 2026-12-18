@@ -21,6 +21,8 @@ from typing import Any
 
 import httpx
 
+from app.core.config import is_trusted_hf_space_url
+
 _ML_TIMEOUT = httpx.Timeout(timeout=65.0, connect=3.0)
 _HEALTH_TIMEOUT = httpx.Timeout(timeout=6.0, connect=2.5)
 
@@ -343,12 +345,11 @@ def reset_ml_runtime_ledger_for_tests(daily_limit_seconds: float = 300.0) -> Non
 
 def _is_hf_gradio_url(base_url: str, mode: str = "auto") -> bool:
     norm_mode = mode.strip().lower()
-    if norm_mode == "hf_gradio":
-        return True
     if norm_mode == "rest":
         return False
-    low = base_url.lower()
-    return ".hf.space" in low or "huggingface.co/spaces" in low
+    if norm_mode in {"auto", "hf_gradio"}:
+        return is_trusted_hf_space_url(base_url)
+    return False
 
 
 def _build_headers(hf_token: str, request_id: str) -> dict[str, str]:
@@ -505,7 +506,10 @@ async def probe_ml_worker_health(
                 return parsed
 
             if sc in {401, 403}:
-                msg = f"Authentication failed probing ML worker (HTTP {sc}); check HF_TOKEN."
+                msg = (
+                    f"Authentication failed probing ML worker (HTTP {sc}); "
+                    "check ML_WORKER_API_KEY (or HF_TOKEN for private HF Space)."
+                )
                 _RUNTIME_LEDGER.record_probe_outcome(worker_status="configured", error=msg)
                 return None
 

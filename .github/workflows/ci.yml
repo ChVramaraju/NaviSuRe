@@ -127,3 +127,8 @@ jobs:
           pnpm typecheck
           pnpm lint
           pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000
+      - name: Build Next.js production bundle
+        if: steps.check_fe.outputs.present == 'true'
+        env:
+          NEXT_PUBLIC_SERVICE_MODE: mock
+        run: pnpm --filter @navisure/web build

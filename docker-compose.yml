@@ -65,6 +65,7 @@ services:
     environment:
       HF_HUB_OFFLINE: "1"
       ML_PRELOAD_ON_STARTUP: "0"
+      ML_WORKER_API_KEY: ${ML_WORKER_API_KEY:-}
     volumes:
       - "${USERPROFILE}/.cache/huggingface:/root/.cache/huggingface:ro"
       - "./models/cache:/workspace/models/cache:ro"
@@ -99,6 +100,7 @@ services:
       SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
       SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+      VERIFICATION_PROOF_SECRET: ${VERIFICATION_PROOF_SECRET:-}
       SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-http://localhost:54321/auth/v1/.well-known/jwks.json}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OLOSTEP_API_KEY: ${OLOSTEP_API_KEY:-}
@@ -106,6 +108,7 @@ services:
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
       ML_WORKER_URL: ${ML_WORKER_URL:-http://navisure-ml-worker:8002}
+      ML_WORKER_API_KEY: ${ML_WORKER_API_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

@@ -291,6 +291,166 @@ def test_f06_ml_worker_requires_auth(monkeypatch: pytest.MonkeyPatch) -> None:
         assert ok.status_code == 200
 
 
+def test_m2_ml_worker_key_separated_from_hf_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.ml_worker_client import _build_headers
+
+    mod = _load_ml_worker_module()
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("ML_WORKER_API_KEY", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "hf_only_hub_download_token_value")
+
+    client = TestClient(mod.app)
+    assert client.get("/health").status_code == 200
+    # HF_TOKEN alone must NOT satisfy ML worker auth (fails closed 503 even if Bearer HF_TOKEN sent)
+    assert client.post("/v1/embed", json={"texts": ["hello"]}).status_code == 503
+    assert (
+        client.post(
+            "/v1/embed",
+            json={"texts": ["hello"]},
+            headers={"Authorization": "Bearer hf_only_hub_download_token_value"},
+        ).status_code
+        == 503
+    )
+
+    # Placeholder value must fail closed (503) in production without echoing the value
+    placeholder = "<replace-with-secure-ml-worker-api-key>"
+    monkeypatch.setenv("ML_WORKER_API_KEY", placeholder)
+    resp_ph = client.post(
+        "/v1/embed",
+        json={"texts": ["hello"]},
+        headers={"Authorization": f"Bearer {placeholder}"},
+    )
+    assert resp_ph.status_code == 503
+    assert placeholder not in resp_ph.text
+
+    # Dedicated key configured: HF_TOKEN and wrong key rejected (401), dedicated key accepted (200)
+    dedicated = "dedicated-ml-worker-prod-key-abc123"
+    monkeypatch.setenv("ML_WORKER_API_KEY", dedicated)
+    assert client.post("/v1/embed", json={"texts": ["hello"]}).status_code == 401
+    assert (
+        client.post(
+            "/v1/embed",
+            json={"texts": ["hello"]},
+            headers={"Authorization": "Bearer hf_only_hub_download_token_value"},
+        ).status_code
+        == 401
+    )
+    with patch.object(mod, "_load_minilm", return_value=SimpleNamespace(encode=lambda t, **k: [[0.1, 0.2]])):
+        ok = client.post(
+            "/v1/embed",
+            json={"texts": ["hello"]},
+            headers={"Authorization": f"Bearer {dedicated}"},
+        )
+        assert ok.status_code == 200
+
+    # API Settings: self-hosted REST worker NEVER falls back to HF_TOKEN
+    rest_hf_only = Settings(
+        app_env="production",
+        supabase_jwt_secret="j" * 40,
+        verification_proof_secret="v" * 40,
+        n8n_webhook_secret="n" * 40,
+        database_url="postgresql+asyncpg://user:realpass@db.example:5432/navisure",
+        ml_worker_url="https://ml.internal.example.com",
+        ml_worker_mode="rest",
+        ml_worker_api_key="",
+        hf_token="hf_only_hub_download_token_value",
+    )
+    assert rest_hf_only.effective_ml_worker_auth_token == ""
+    assert "Authorization" not in _build_headers(rest_hf_only.effective_ml_worker_auth_token, "req-1")
+    with pytest.raises(RuntimeError) as exc_missing:
+        rest_hf_only.validate_production_secrets()
+    assert "ML_WORKER_API_KEY" in str(exc_missing.value)
+    assert "hf_only_hub_download_token_value" not in str(exc_missing.value)
+
+    # Placeholder rejected by Settings.validate_production_secrets()
+    rest_placeholder = rest_hf_only.model_copy(update={"ml_worker_api_key": placeholder})
+    with pytest.raises(RuntimeError) as exc_ph:
+        rest_placeholder.validate_production_secrets()
+    assert "ML_WORKER_API_KEY" in str(exc_ph.value)
+    assert placeholder not in str(exc_ph.value)
+
+    # Dedicated key accepted and sent in Authorization header
+    rest_ok = rest_hf_only.model_copy(update={"ml_worker_api_key": dedicated})
+    rest_ok.validate_production_secrets()
+    assert rest_ok.effective_ml_worker_auth_token == dedicated
+    hdrs = _build_headers(rest_ok.effective_ml_worker_auth_token, "req-2")
+    assert hdrs["Authorization"] == f"Bearer {dedicated}"
+
+    # Private HF Space gateway continues using HF_TOKEN for Hugging Face access
+    hf_space = rest_hf_only.model_copy(
+        update={
+            "ml_worker_url": "https://chvramaraju-navisure-ml-worker.hf.space",
+            "ml_worker_mode": "hf_gradio",
+            "ml_worker_api_key": dedicated,
+        }
+    )
+    assert hf_space.is_hf_space_worker is True
+    assert hf_space.effective_ml_worker_auth_token == "hf_only_hub_download_token_value"
+    hf_space.validate_production_secrets()
+
+    # Conflicting edge case: self-hosted REST URL + hf_gradio mode must NOT select HF_TOKEN
+    # and must fail closed in production without echoing secrets.
+    from app.services.ml_worker_client import _is_hf_gradio_url
+
+    conflict_rest = rest_hf_only.model_copy(
+        update={
+            "ml_worker_url": "https://ml.internal.example.com",
+            "ml_worker_mode": "hf_gradio",
+            "ml_worker_api_key": "",
+            "hf_token": "hf_only_hub_download_token_value",
+        }
+    )
+    assert conflict_rest.is_hf_space_worker is False
+    assert _is_hf_gradio_url(conflict_rest.effective_ml_worker_url, "hf_gradio") is False
+    assert conflict_rest.effective_ml_worker_auth_token == ""
+    with pytest.raises(RuntimeError) as exc_conflict:
+        conflict_rest.validate_production_secrets()
+    assert "ML_WORKER_MODE" in str(exc_conflict.value)
+    assert "hf_only_hub_download_token_value" not in str(exc_conflict.value)
+
+    # Spoofed/non-HTTPS/malformed URLs must NEVER be classified as HF Space
+    for bad_url in (
+        "https://evil.example/.hf.space",
+        "https://evil.example/huggingface.co/spaces/foo",
+        "https://foo.hf.space.evil.example",
+        "http://chvramaraju-navisure-ml-worker.hf.space",
+        "https://ml.example:badport",
+        "not-a-valid-url",
+    ):
+        probe = rest_hf_only.model_copy(
+            update={
+                "ml_worker_url": bad_url,
+                "ml_worker_mode": "auto",
+                "ml_worker_api_key": "",
+                "hf_token": "hf_only_hub_download_token_value",
+            }
+        )
+        assert probe.is_hf_space_worker is False, f"Unexpectedly trusted {bad_url}"
+        assert _is_hf_gradio_url(bad_url, "auto") is False
+        assert probe.effective_ml_worker_auth_token == ""
+        with pytest.raises(RuntimeError):
+            probe.validate_production_secrets()
+
+    # Unknown mode fails closed in production
+    bad_mode = rest_ok.model_copy(update={"ml_worker_mode": "weird_mode"})
+    assert bad_mode.is_hf_space_worker is False
+    with pytest.raises(RuntimeError) as exc_mode:
+        bad_mode.validate_production_secrets()
+    assert "ML_WORKER_MODE" in str(exc_mode.value)
+
+    # Development localhost configuration remains functional
+    dev_cfg = Settings(
+        app_env="development",
+        ml_worker_url="http://127.0.0.1:58002",
+        ml_worker_mode="auto",
+        ml_worker_api_key="",
+        hf_token="hf_only_hub_download_token_value",
+    )
+    assert dev_cfg.is_hf_space_worker is False
+    assert dev_cfg.effective_ml_worker_auth_token == ""
+    dev_cfg.validate_production_secrets()
+
+
 def test_db_wave1_f01_f02_f03_f14a_new03(pg18_test_settings: tuple[Settings, str]) -> None:
     _settings, _secret = pg18_test_settings
     cust_a = str(uuid.uuid4())

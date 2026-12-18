@@ -229,24 +229,38 @@ def ml_health() -> dict[str, object]:
     }
 
 
+_DISALLOWED_ML_WORKER_KEYS = {
+    "<replace-with-secure-ml-worker-api-key>",
+    "navisure_local_dev_only",
+    "navisure-local-n8n-hmac-dev-key",
+    "navisure-dev-ephemeral-signing-key",
+}
+
+
 def _require_ml_worker_auth(
     authorization: str | None = Header(default=None),
 ) -> None:
-    """Enforce bearer authentication on `/v1/*` inference endpoints.
+    """Enforce dedicated bearer authentication (`ML_WORKER_API_KEY`) on `/v1/*` endpoints.
 
-    Always verifies when `ML_WORKER_API_KEY` (or `HF_TOKEN`) is configured.
+    Never falls back to `HF_TOKEN` (which is reserved strictly for Hugging Face Hub access).
     In non-dev environments (`APP_ENV` not in development/dev/test/local), fails
-    closed (`HTTP 503`) if no worker key is configured.
+    closed (`HTTP 503`) if `ML_WORKER_API_KEY` is missing or uses an insecure placeholder.
     """
-    expected = (os.getenv("ML_WORKER_API_KEY", "").strip() or os.getenv("HF_TOKEN", "").strip())
+    expected = os.getenv("ML_WORKER_API_KEY", "").strip()
     app_env = os.getenv("APP_ENV", "development").strip().lower()
+    is_non_dev = app_env not in {"development", "dev", "test", "local"}
     if not expected:
-        if app_env not in {"development", "dev", "test", "local"}:
+        if is_non_dev:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="ML worker authentication secret is not configured.",
             )
         return
+    if is_non_dev and expected in _DISALLOWED_ML_WORKER_KEYS:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ML worker authentication secret uses an insecure default.",
+        )
     provided = ""
     if authorization and authorization.lower().startswith("bearer "):
         provided = authorization[7:].strip()
