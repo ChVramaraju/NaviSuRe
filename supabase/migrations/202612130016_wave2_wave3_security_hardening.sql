@@ -6,7 +6,6 @@
 --          cross-assigning customer/advisor IDs, or customers self-confirming/completing appointments)
 --   F-14a: Expanded DPDP erasure in execute_dpdp_account_deletion() covering customer discovery,
 --          PolicyLens documents, and AI history while preserving WORM audit logs
---   F-17:  Keep model_registry_entries commercial replacement consistent (idempotent repair)
 
 -- -----------------------------------------------------------------------------
 -- 1. F-14a: Prevent customers from forging arbitrary outbox_events rows via PostgREST
@@ -181,12 +180,3 @@ $$;
 
 REVOKE ALL ON FUNCTION public.execute_dpdp_account_deletion(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.execute_dpdp_account_deletion(uuid, text) TO service_role;
-
--- -----------------------------------------------------------------------------
--- 4. F-17: Idempotently block/remove mislabeled legacy layoutlmv3-base seed row
--- -----------------------------------------------------------------------------
-DELETE FROM public.model_registry_entries
-WHERE model_id = 'microsoft/layoutlmv3-base'
-  AND EXISTS (
-    SELECT 1 FROM public.model_registry_entries WHERE model_id = 'impira/layoutlm-document-qa'
-  );
