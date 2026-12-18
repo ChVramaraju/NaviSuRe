@@ -18,6 +18,11 @@
 
 This owner branch owns the **complete relational, vector, transactional, and Row-Level Security (RLS) system of record** for NaviSuRe (`database/`), engineered for hosted Supabase PostgreSQL 18 and verified end-to-end against isolated PostgreSQL 18 clusters (`database/tests/test_database_foundation.py` & GitHub Actions `pgvector/pgvector:0.8.7-pg18-trixie`).
 
+### Problem Solved & Core Purpose (`BFSI-02`)
+
+- **Problem Addressed:** Insurance advisory apps often suffer from silent PII leaks, client-side role spoofing, concurrent appointment double-booking races, mutable audit logs, and LLM/ML recommendations bypassing eligibility constraints.
+- **What the Database Layer Solves:** Enforces `FORCE ROW LEVEL SECURITY` across every public table, role anti-escalation and WORM audit triggers inside PostgreSQL itself, `btree_gist` exclusion + atomic booking RPCs, structural foreign-key gates ensuring ML only sees hard-filter-eligible plans, and `pgvector` (`384-d`) policy evidence storage.
+
 ---
 
 ## Logical Entity-Relationship Architecture (`53 Tables`)
@@ -101,3 +106,64 @@ Verified aggregate objects compiled across migrations `0001..0014`:
 - **Verification Queries (`database/policies/rls_verification_queries.sql`):** Confirms every `public` table satisfies `relrowsecurity = true AND relforcerowsecurity = true AND policy_count > 0`.
 - **Rollbacks (`database/rollbacks/`):** `0014_rollback_real_insurance_ecosystem.sql` (non-destructive 0014 rollback) & `down_all.sql` (clean test cluster teardown).
 - **Automated Verification (`CI + Local PG18`):** GitHub Actions spins up `pgvector/pgvector:0.8.7-pg18-trixie`, applies the `auth` schema shim + migrations `0001..0014` + seeds, and runs `rls_verification_queries.sql`. Local suite [`database/tests/test_database_foundation.py`](database/tests/test_database_foundation.py) tests concurrency slot races, escalation blockers, rollback, and `pg_dump`/`pg_restore`.
+
+---
+
+## Environment Setup, Data Locations & Verification Commands
+
+### 1. Environment Variables & Data Locations
+
+- **Templates:** [`database/.env.example`](database/.env.example) and [`supabase/.env.example`](supabase/.env.example) (copied to gitignored `.env`).
+
+| Variable | Purpose / Default |
+|---|---|
+| `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | Local PostgreSQL 18 target (`127.0.0.1:5432` / `55432`, DB `navisure`) |
+| `NAVISURE_TEST_PG_PORT`, `NAVISURE_REQUIRE_PGVECTOR` | Ephemeral test cluster port (`55432`) and pgvector check toggle |
+| `CI_DATABASE_URL` | Connection string used in GitHub Actions PG18 verification |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_PASSWORD` | Hosted or local Supabase Auth/DB configuration |
+
+- **Schema & Data Locations:**
+  - Migrations: `database/migrations/0001..0014` and mirrored `supabase/migrations/202612130001..0014`.
+  - Synthetic Seeds: `database/seeds/001_synthetic_fixtures.sql` and `supabase/seed.sql`.
+  - Policies, Rollbacks & Contracts: `database/policies/rls_verification_queries.sql`, `database/rollbacks/`, and `database/contracts/backend_db_contracts.py`.
+
+### 2. How to Run & Test Locally
+
+```bash
+# 1. Configure untracked env files
+cp database/.env.example database/.env
+cp supabase/.env.example supabase/.env
+
+# 2. Spin up PG18 + pgvector container and apply migrations + seed + RLS check
+docker run -d --name navisure-pg18 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=local_pg_pw -e POSTGRES_DB=navisure -p 55432:5432 pgvector/pgvector:0.8.7-pg18-trixie
+# Apply the minimal auth.users shim (outside hosted Supabase), migrations 0001..0014, 001_synthetic_fixtures.sql, and rls_verification_queries.sql
+
+# 3. Run disposable PostgreSQL 18 foundation, concurrency, RLS & pg_dump/pg_restore suite
+python -m unittest database/tests/test_database_foundation.py
+```
+
+---
+
+## AI Usage & Transparency (Models, APIs, Agents & Coding Assistants)
+
+- **AI Persistence & Vector Governance:** Stores `384`-dimensional `MiniLM-L12` policy chunk embeddings in `document_chunks` (`vector(384)` HNSW), tracks `policy_claim_checks` entailment verdicts and human-review flags, records `ml_model_registry` entries (revision pins, license compliance, deployment states for all `6` HF models), minimizes conversation state in `ai_sessions`, and gates AI access via `navisure_has_consent`.
+- **AI Coding Assistants:** AI coding assistants (including Antigravity / Gemini coding assistants) were used during ZENITH 2K26 for SQL schema drafting, migration structuring, and test scaffolding, with all RLS policies, triggers, and security-barrier views verified by Team SyNtRax.
+
+---
+
+## Originality Declaration, Pre-Built Code & Licences
+
+- **Originality Declaration:** All SQL migrations (`0001..0014`), RLS policies, PL/pgSQL security functions, triggers, atomic booking RPCs, synthetic seed scripts, and database tests in `database/` and `supabase/` were originally authored by **Team SyNtRax** for **ZENITH 2K26 (BFSI-02)**. No prior-hackathon or other-team code was reused.
+- **Open-Source Engines, Extensions & Drivers Declared:**
+  - **PostgreSQL 18**, **`pgvector`**, **`btree_gist`**, **`pgcrypto`**, **`pg_trgm`** — `PostgreSQL License`.
+  - **`psycopg`** (CI / Python verification driver) — `LGPL-3.0`.
+  - **Supabase Auth Schema Shim (`AUTH_LOCAL_SHIM_SQL`)** — minimal local/CI `auth.users` stub written for standalone PG18 testing outside hosted Supabase.
+  - *Repository Licence Note:* No standalone root `LICENSE` file is bundled yet; database components retain their upstream licences.
+
+---
+
+## Limitations & Known Issues
+
+1. **Windows PG18 Binary Default in Python Test Suite:** `database/tests/test_database_foundation.py` defaults to `C:\Program Files\PostgreSQL\18\bin` (`initdb.exe`/`psql.exe`) and skips if local PG18 binaries are missing; Linux/CI environments verify the full SQL/RLS pipeline via `pgvector/pgvector:0.8.7-pg18-trixie` in `.github/workflows/ci.yml`.
+2. **Standalone `auth.users` Shim Requirement:** Running migrations outside hosted Supabase Auth requires creating the minimal `auth.users` table shim before `0002..0014`.
+3. **Synthetic Seed Baseline:** All `14` products, `200` customer profiles, and `15` advisors in `database/seeds/001_synthetic_fixtures.sql` / `supabase/seed.sql` are strictly synthetic demo fixtures (`supabase/seed.sql` also retains initial baseline `not_deployed` registry entries ahead of `001_synthetic_fixtures.sql` / `0014` updates).
