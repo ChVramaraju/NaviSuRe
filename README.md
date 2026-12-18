@@ -31,6 +31,11 @@ Unlike opaque lead-generation aggregators or black-box chatbots, NaviSuRe enforc
 3. **Evidence-Grounded PolicyLens (`navisure_docintel` + `pgvector` + NLI + Layout QA)** — Verbatim extracted policy clauses remain visually and architecturally separated from AI plain-language summaries (`google/flan-t5-base`), NLI support verdicts (`facebook/bart-large-mnli`), and layout-aware QA (`impira/layoutlm-document-qa`, MIT license). Unsupported claims fail closed as `Unknown / Requires Human Review`.
 4. **PostgreSQL 18 Force-RLS & DPDP Consent Boundaries** — Supabase Auth + PostgreSQL 18 enforce `FORCE ROW LEVEL SECURITY` across all **53 tables** (`100` RLS policies), GiST slot locking (`btree_gist`) + atomic booking RPCs, purpose-scoped DPDP consents, anti-escalation triggers, and WORM `audit_logs`.
 
+### Problem Solved & Core Purpose (`BFSI-02`)
+
+- **Problem Addressed:** Indian households frequently face under-insurance or mis-sold policies driven by opaque commission incentives, black-box coverage calculators, dense insurance policy jargon/exclusions, and English-only interfaces with weak consent protections.
+- **What NaviSuRe Delivers:** A transparent, multilingual (`9` Indian locales), consent-first advisory workflow that computes deterministic protection gaps (`Needs Approach` + `HLV`) and hypothetical `FutureShield` shocks, screens products via auditable hard eligibility rules before ML ranking, verifies uploaded policy claims against verbatim PDF/OCR clauses (`PolicyLens`), and hands off cleanly to verified human advisors without double-booking races.
+
 ---
 
 ## End-to-End Platform Architecture
@@ -281,19 +286,112 @@ cp database/.env.example database/.env
 # Fill in your PostgreSQL, Supabase, Gemini, Sarvam, Olostep, Resend, Hugging Face, and n8n credentials locally.
 ```
 
-### 2. Local Development & Verification Commands
+<details>
+<summary><b>Key Environment Variables & Runtime Modes Reference</b></summary>
+
+| Group | Key Variables | Purpose & Default Behavior |
+|---|---|---|
+| **Runtime & CORS** | `APP_ENV`, `CORS_ORIGINS`, `NEXT_PUBLIC_APP_URL`, `API_PUBLIC_URL`, `FINANCIAL_ENGINE_VERSION` | Controls environment mode, CORS allowlist, and deterministic engine tag (`navisure-fin-engine-2026.1`) |
+| **PostgreSQL & Supabase** | `DATABASE_URL`, `DATABASE_DIRECT_URL`, `PG_TEST_DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWKS_URL` | Async/sync PG18 connections (`asyncpg` / `psycopg`), Supabase Auth JWKS (`ES256`/`HS256`), and private Storage |
+| **Frontend Runtime (`apps/web`)** | `NEXT_PUBLIC_SERVICE_MODE` (`mock` \| `live`), `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `mock` serves clearly labeled synthetic preview data; `live` connects to FastAPI (`:58000`) + Supabase SSR |
+| **AI & Multilingual Voice** | `GEMINI_API_KEY`, `GEMINI_MODEL`, `SARVAM_API_KEY`, `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `HF_TOKEN`, `ML_WORKER_URL`, `ML_WORKER_MODE` | Gemini LLM/voice fallback, Sarvam 9-locale speech (`saaras:v3`/`bulbul:v3`), and private HF ZeroGPU Space |
+| **Ingestion, Email & Automation** | `OLOSTEP_API_KEY`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `REDIS_URL`, `N8N_WEBHOOK_BASE_URL`, `N8N_WEBHOOK_SECRET` | Insurer brochure crawling, branded Resend emails, Redis rate limiting + ARQ outbox, and signed n8n Cloud webhooks |
+| **Capability Safety Gates** | `TELEPHONY_PROVIDER_ENABLED=false`, `SMS_PROVIDER_ENABLED=false`, `WHATSAPP_PROVIDER_ENABLED=false`, `GOOGLE_CALENDAR_ENABLED=false` | Keeps unverified PSTN calling (`HTTP 423`), SMS, WhatsApp, and Calendar sync safely locked until verified |
+
+</details>
+
+### 2. Data, Synthetic Fixtures & Artifact Locations
+
+| Asset Category | Repository / Storage Location | Description |
+|---|---|---|
+| **Database Schema & Seeds** | `database/migrations/0001..0014`, `database/seeds/001_synthetic_fixtures.sql`, `supabase/seed.sql` | PostgreSQL 18 schema + deterministic synthetic demo seed (`14` fictional products, `200` customer profiles, `15` advisors) |
+| **Frontend Preview Fixtures & i18n** | `apps/web/src/services/mock-data.ts`, `apps/web/src/features/policylens/model/syntheticPolicyFixtures.ts`, `apps/web/src/features/onboarding/ai/mockExtractionAdapter.ts`, `apps/web/messages/*.json` | Client-side mock mode fixtures (clearly labeled synthetic) and `9`-language `next-intl` catalogs |
+| **ML Datasets, Registry & Eval Reports** | `ml/datasets/synthetic_domain_corpus.py`, `ml/registry/model_manifest.json`, `ml/evaluation/reports/*.json`, `apps/ml-worker/hf_space/artifacts_manifest.json` | Synthetic domain corpora, revision-pinned HF model registry, SHA-256 checkpoint manifests, and benchmark outputs |
+| **Runtime Uploads & Model Cache** | Supabase Storage (private bucket) + PostgreSQL `document_chunks`, `models/cache/` (gitignored), `automation/n8n/migration-archive/` | PolicyLens PDFs/chunks (`vector(384)`), local HF checkpoints (`*.safetensors` gitignored), and archived n8n Cloud workflows |
+
+### 3. Running Locally (Full Stack)
+
+```bash
+# Option A: Start supporting local Postgres 18 (pgvector), Redis & n8n containers
+docker compose up -d navisure-db navisure-redis navisure-n8n
+
+# Option B: Run FastAPI Gateway (from apps/api, reads root .env or apps/api/.env)
+cd apps/api && .venv/Scripts/uvicorn.exe app.main:app --host 127.0.0.1 --port 58000 --reload
+
+# Start Next.js 16 Frontend (from repo root; set apps/web/.env.local to mock or live)
+pnpm --filter @navisure/web dev
+
+# Optional: Run ARQ Outbox Worker, Local ML Worker (:58002, requires ML deps from apps/ml-worker/pyproject.toml), or Locked Voice Guard (:58001)
+./apps/api/.venv/Scripts/arq.exe automation.workers.outbox_processor.WorkerSettings
+cd apps/ml-worker && uvicorn server:app --host 127.0.0.1 --port 58002
+cd apps/voice-service && ../../apps/api/.venv/Scripts/uvicorn.exe app:app --host 127.0.0.1 --port 58001
+```
+
+### 4. Local Development & Verification Commands
 
 ```bash
 # Frontend Workspace (pnpm 10 + Node 22)
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm lint
+pnpm build
 pnpm --filter @navisure/web exec vitest run --maxWorkers=1 --testTimeout=30000
+pnpm --filter @navisure/web test:e2e   # Requires Playwright Chromium installed
 
 # Backend & Python Workspace (Python 3.13 + Ruff + Mypy + Pytest)
 ./apps/api/.venv/Scripts/ruff.exe check agents automation document-intelligence ml apps/api apps/ml-worker apps/voice-service
 cd apps/api && .venv/Scripts/mypy.exe app && .venv/Scripts/pytest.exe -v
+# Note: apps/api/tests defaults to local Windows PG18 binaries (C:\Program Files\PostgreSQL\18\bin) unless CI_DATABASE_URL is set.
+
+# Database RLS & Isolation Suite (requires local PostgreSQL 18 binaries or CI PG18 container + rls_verification_queries.sql)
+./apps/api/.venv/Scripts/python.exe -m unittest database/tests/test_database_foundation.py
+
+# ML & LangGraph Specialist Benchmarks
+./apps/api/.venv/Scripts/python.exe ml/evaluation/benchmark_specialists.py
+# Requires ML dependencies from apps/ml-worker/pyproject.toml (torch, transformers, sentence-transformers, scikit-learn):
+python ml/evaluation/benchmark_generalization.py
+python ml/evaluation/benchmark_all_six_models.py
 ```
+
+---
+
+## AI Usage & Transparency (Models, APIs, Agents & Coding Assistants)
+
+- **Deterministic Financial Separation:** All HLV, Needs Approach, protection-gap, affordability, and FutureShield arithmetic runs exclusively in Python `Decimal` (`apps/api/app/domain/financial_engine/`). LLMs and ML models never calculate authoritative coverage or bypass deterministic hard eligibility filters (`apps/api/app/domain/recommendations/rules_engine.py`).
+- **External AI APIs:**
+  - **Google Gemini API** (`gemini-3.5-flash-lite` for Supervisor synthesis & STT fallback; `gemini-3.8-flash-lite-tts` for TTS fallback).
+  - **Sarvam AI Speech API** (`saaras:v3` STT and `bulbul:v3` TTS across all `9` supported Indian languages).
+  - **Hugging Face Private ZeroGPU Space** (`chvramaraju/navisure-ml-worker`) hosting the `6` commercial models listed in the constellation table above (`2` CPU-resident, `4` `@spaces.GPU`).
+  - **Olostep Web Scraping API** for admin-gated insurer catalog ingestion (`apps/api/app/services/olostep_ingestion.py`).
+- **Conversational Agent Architecture (`agents/`):** `1` LangGraph Supervisor (`agents/supervisor/graph.py`) routing across `6` bounded specialist tools (`financial_discovery`, `life_cover_affordability`, `insurance_discovery`, `policy_auditor`, `customer_advisory`, `appointment_followup`) with prompt-injection blocking and PolicyLens scope isolation.
+- **AI Coding Assistants Used During Development:** AI coding assistants (including Antigravity / Gemini coding assistants) were used during the ZENITH 2K26 hackathon to accelerate UI scaffolding, documentation drafting, refactoring, and test authoring. All architectural boundaries, deterministic financial formulas, PostgreSQL RLS policies, license checks, and verification runs were reviewed and validated by **Team SyNtRax**.
+
+---
+
+## Originality Declaration, Pre-Built Code & Licences
+
+- **Hackathon Originality Declaration:** All NaviSuRe application source code (`apps/`, `packages/`, `agents/`, `document-intelligence/`, `database/`, `ml/`, `automation/`) was authored originally by **Team SyNtRax** for **ZENITH 2K26 (BFSI-02)**. No application code from past projects, prior hackathons, or other teams was reused.
+- **Pre-Built Libraries, Templates & Models Declared with Licences:** Standard open-source frameworks, UI primitives (Next.js App Router, FastAPI, Radix UI + `class-variance-authority` shadcn-style component primitives), and pre-trained Hugging Face checkpoints were used under their respective licences:
+
+| Category | Components / Packages / Models | Licence |
+|---|---|---|
+| **Frontend & UI** | Next.js, React, Tailwind CSS v4, Radix UI, CVA, Three.js / React Three Fiber / Drei, Motion, Recharts, TanStack Query, Zustand, Zod, `next-intl`, `@supabase/ssr` (`MIT`); Lucide React (`ISC`); GSAP + ScrollTrigger | `MIT` / `ISC` / GSAP Standard "No Charge" License |
+| **Backend, Agents & DocIntel** | FastAPI, Pydantic, SQLAlchemy, PyJWT, httpx, LangGraph, LangChain Core, ARQ, Redis (`MIT` / `BSD`); `pypdf` (`BSD-3-Clause`), `rapidocr-onnxruntime` (`Apache-2.0`), `python-docx` (`MIT`); PyMuPDF (`pymupdf`) | Permissive `MIT`/`BSD`/`Apache-2.0`; PyMuPDF dual `AGPL-3.0` / Commercial |
+| **Database & Automation** | PostgreSQL 18 & `pgvector` (`PostgreSQL License`), `psycopg` (`LGPL-3.0`), n8n Cloud / workflows (`automation/n8n/`) | `PostgreSQL License` / `LGPL-3.0` / n8n Sustainable Use License |
+| **ML Frameworks & 6 HF Models** | `torch` (`BSD-3-Clause`), `transformers` / `sentence-transformers` / `accelerate` / `gradio` (`Apache-2.0`); `MiniLM-L12` (`Apache-2.0`), `flan-t5-base` (`Apache-2.0`), `IndicBERTv2-MLM-only` (`MIT`), `bge-reranker-base` (`MIT`), `bart-large-mnli` (`MIT`), `impira/layoutlm-document-qa` (`MIT`) | `Apache-2.0` / `MIT` / `BSD-3-Clause` (`microsoft/layoutlmv3-base` `cc-by-nc-sa-4.0` explicitly blocked) |
+
+> *Repository Licence Note:* No standalone root `LICENSE` file is bundled in the repository yet; all third-party libraries and model checkpoints follow their declared upstream licences above.
+
+---
+
+## Limitations & Known Issues
+
+1. **Synthetic Demonstration Data & Small ML Fine-Tuning Splits:** All catalog plans (`14` fictional products), customer profiles (`200`), and advisors (`15`) in `database/seeds/001_synthetic_fixtures.sql` / `supabase/seed.sql` / frontend `mock-data.ts` are strictly synthetic. Fine-tuned `IndicBERTv2` (`72` train / `12` val / `12` test) and `MiniLM-L12` (`30` train / `6` val / `6` test) were adapted on synthetic domain corpora (`ml/datasets/synthetic_domain_corpus.py`), and `ml/registry/model_manifest.json` explicitly sets `cloud_production_deployed: false` until real labelled production data passes review.
+2. **Externally Gated Channels:** PSTN voice telephony (`apps/voice-service`, `TELEPHONY_PROVIDER_ENABLED=false`) deterministically returns `HTTP 423 Locked`; `SMS_PROVIDER_ENABLED=false` (DLT pending), `WHATSAPP_PROVIDER_ENABLED=false` (Meta/BSP templates pending), and `GOOGLE_CALENDAR_ENABLED=false` remain intentionally disabled until provider and Indian regulatory verification complete.
+3. **Free-Tier Hugging Face ZeroGPU Quota & Latency:** `chvramaraju/navisure-ml-worker` enforces a shared `300 GPU-sec/day` quota (`SpaceQuotaLedger`), can incur cold-start latencies up to `~65s`, and falls back to CPU/deterministic templates when exhausted (CPU benchmark observed `~23.7s` for `bge-reranker-base` in `ml/evaluation/reports/pretrained_and_governance_report.json`).
+4. **PolicyLens NLI & Multilingual Parity Bounds:** `facebook/bart-large-mnli` scored `0.6667` across `3` curated OOD cases (`generalization_and_agent_eval_report.json`); OCR accuracy depends on uploaded scan legibility, and unsupported/ambiguous claims fail closed to `Unknown / Requires Human Review`. Uniform real-world parity across all `9` Indian languages has not yet been benchmarked at production scale.
+5. **Local Database Test Environment & Browser Constraints:** `database/tests/test_database_foundation.py` and `apps/api/tests/conftest.py` expect Windows PostgreSQL 18 binaries at `C:\Program Files\PostgreSQL\18\bin` for ephemeral cluster tests unless `CI_DATABASE_URL` is configured (for `apps/api` tests). Browser microphone capture requires `localhost` or HTTPS (`MediaRecorder` / Web Audio permissions), and Playwright E2E requires browser binaries installed.
+6. **Non-Advisory Regulatory Disclaimer:** NaviSuRe is an educational hackathon prototype (ZENITH 2K26 / BFSI-02), not an IRDAI-licensed insurance intermediary or audited financial/legal advice service.
 
 ---
 
